@@ -20,6 +20,7 @@ export class Clouds {
   hidden = false; // by the weather, for the menu
   waits = true;   // with the film, while nobody would see it
   time = null;    // of the newest picture
+  later = null;   // a newer one, which waits for the hours before it while a film is on the globe
   steps = [];     // the pictures before it, oldest first: { time, map, flow, reach }
   film = 0;       // seconds since it started
   held = null;    // the time at which it is stopped by hand
@@ -69,29 +70,28 @@ export class Clouds {
 
   async take({ updated, west, north, south, picture: words }) {
     const map = await image(words);
-    this.newest?.dispose();
-    this.newest = map;
-    const time = Date.parse(updated);
-    if (this.held === this.time) this.held &&= time; // whoever looks at the newest keeps looking at it
-    this.time = time;
-    this.drop();
-    this.mesh.material.uniforms.frame.value.set(west * RAD, mercator(north), mercator(north) - mercator(south));
+    this.later?.map.dispose();
+    this.later = { time: Date.parse(updated), map, frame: [west * RAD, mercator(north), mercator(north) - mercator(south)] };
+    if (!this.ready) this.turn();
     this.tried = 0;
     this.check();
   }
 
-  drop() {
-    for (const { map, flow } of this.steps) { map.dispose(); flow.dispose(); }
-    this.steps = [];
-    this.film = 0;
-    this.show(); // so that the picture lets go of them
+  /** Go over to the newer picture, with the hours before it if they are here. */
+  turn(steps = []) {
+    const { time, map, frame } = this.later, gone = [this.newest, ...this.steps.flatMap(step => [step.map, step.flow])];
+    if (this.held === this.time) this.held &&= time; // whoever looks at the newest keeps looking at it
+    Object.assign(this, { time, newest: map, steps, film: 0, later: null });
+    this.mesh.material.uniforms.frame.value.set(...frame);
+    this.show(); // so that the globe lets go of the old ones
+    for (const texture of gone) texture?.dispose();
   }
 
   /** Fetch the hours before the newest picture, if they are wanted and not there yet. */
   async check() {
-    if (!this.wanted || !this.filming || !this.time || this.steps.length || this.busy || this.waits || document.hidden || Date.now() - (this.tried ?? 0) < AGAIN) return;
+    if (!this.wanted || !this.filming || !this.time || this.steps.length && !this.later || this.busy || this.waits || document.hidden || Date.now() - (this.tried ?? 0) < AGAIN) return;
     this.busy = true;
-    const time = this.time, steps = [];
+    const { time } = this.later ?? this, steps = [];
     let all = false;
     try {
       const answer = await fetch(new URL('../data/clouds-past.json', import.meta.url), { cache: 'no-cache', signal: AbortSignal.timeout(300000) });
@@ -109,9 +109,11 @@ export class Clouds {
       console.warn(error);
     }
     this.busy = false;
-    if (this.time === time) this.tried = Date.now();
-    if (all && this.time === time) Object.assign(this, { steps, film: 0 });
-    else for (const { map, flow } of steps) { map?.dispose(); flow?.dispose(); }
+    const right = (this.later ?? this).time === time;
+    if (right) this.tried = Date.now();
+    if (right && this.later) this.turn(all ? steps : []);
+    else if (right && all) Object.assign(this, { steps, film: 0 });
+    if (!right || !all) for (const { map, flow } of steps) { map?.dispose(); flow?.dispose(); }
     this.changed();
     this.check(); // a newer picture may have come meanwhile
   }
@@ -122,8 +124,11 @@ export class Clouds {
   /** Whether it moves, so that frames are needed even when nothing else changes. */
   get playing() { return this.ready && (this.held === null || this.film !== this.place(this.held)); }
 
-  /** Whether it is stopped before the newest picture. */
-  get behind() { return this.ready && this.held !== null && this.held < this.time; }
+  /** Whether nobody has stopped it. */
+  get running() { return this.ready && this.held === null; }
+
+  /** Whether it shows a time before the newest picture. */
+  get behind() { return this.ready && (this.held ?? this.moment) < this.time; }
 
   /** Where in the film a time is, in seconds. */
   place(time) { return START + (time - this.steps[0].time) / HOUR * PACE; }
@@ -142,6 +147,14 @@ export class Clouds {
     const next = by > 0 ? times.find(time => time > now + near) : times.findLast(time => time < now - near);
     if (this.held === null) this.film = this.place(this.moment);
     this.held = next ?? times.at(by > 0 ? -1 : 0);
+    this.changed();
+  }
+
+  /** Stop at the newest picture. */
+  rest() {
+    if (!this.ready) return;
+    this.held = this.time;
+    this.film = this.place(this.time);
     this.changed();
   }
 
@@ -177,6 +190,7 @@ export class Clouds {
     const goal = this.wanted && !hidden && this.time && Date.now() - this.time < LAST ? 1 : 0;
     shown.value = goal > now ? Math.min(goal, now + dt / .4) : Math.max(goal, now - dt / .4);
     this.mesh.visible = shown.value > 0;
+    if (this.later && !this.ready) this.turn(); // nothing to wait for any more
     if (!this.ready) this.film = 0;
     else if (this.held === null) this.film += dt;
     else {

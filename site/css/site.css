@@ -142,7 +142,9 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 
 #film, #readout { color: var(--quiet); font-variant-numeric: tabular-nums; text-shadow: var(--halo); }
 #readout { margin: 0; min-height: 1.4em; white-space: nowrap; pointer-events: none; }
-#film { z-index: 1; min-height: 44px; margin: -10px 0 -10px 6px; gap: 18px; background: linear-gradient(var(--shade), var(--shade)) center / 100% 28px no-repeat; white-space: nowrap; }
+#film { position: relative; z-index: 1; min-height: 44px; margin: -10px 0 -10px 6px; gap: 18px; background: none; white-space: nowrap; outline: none; }
+#film::before { content: ''; position: absolute; z-index: -1; inset: 8px -6px; border-radius: 4px; background: var(--shade); }
+#film:focus-visible::before { outline: 2px solid var(--ink); }
 #film:hover { color: var(--ink); }
 #film:has(+ #time[hidden]) { margin: -10px 0 -20px -2px; gap: 6px; }
 #time .pause, #time.playing .play, #film .pause, #film.playing .play { display: none; }

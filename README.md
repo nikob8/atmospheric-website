@@ -62,12 +62,12 @@ None of these are for safety decisions.
 | Key | What it does |
 | --- | --- |
 | Left, right | One picture back or on, and stop there. The clouds go from one satellite picture to the next, an hour apart, and the forecast goes in steps of three hours. With pressure lines and clouds together, it is one line of time: right from the newest clouds goes into the forecast, and left from now goes into the clouds of the past hours. |
-| Space | Play or pause |
+| Space | Pause whatever is playing, or play again what was last used |
 | Up, down, and Shift with left or right | Turn the globe. When nothing can play, left and right do so without Shift |
 | +, −, 0 | Zoom in, zoom out, and the whole globe |
 | Enter | What is in the middle of the globe |
 
-For the keys that turn, zoom and ask, click the globe first.
+For the keys that turn, zoom and ask, click the globe first. A button, a switch or the picker for the levels keeps its own keys while it has the focus: Space presses it, and the arrows pick a level.
 
 ## Files
 

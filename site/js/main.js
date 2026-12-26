@@ -138,25 +138,41 @@ function start() {
   $('zoom-in').addEventListener('click', () => controls.zoomBy(1.9));
   $('zoom-out').addEventListener('click', () => controls.zoomBy(1 / 1.9));
   $('zoom-home').addEventListener('click', () => controls.home());
-  $('film').addEventListener('click', () => clouds.play(clouds.held !== null));
+  $('film').addEventListener('click', () => (used = clouds).play(!clouds.running));
+  for (const type of ['click', 'input']) $('time').addEventListener(type, () => { used = weather.forecast; });
 
   // The keys for what can play. One line of time runs from the clouds of the past hours to the end of the forecast.
 
+  let used = weather.forecast; // or the clouds: what was last played, paused or stepped through
+  const ahead = () => weather.on && weather.forecast.usable;
+
   /** One picture on, or with -1 back. Returns whether there was anything to step through. */
   function step(by) {
-    const { forecast } = weather, ahead = weather.on && forecast.usable;
-    if (clouds.ready && (!ahead || forecast.wanted === forecast.first && (by < 0 || clouds.behind))) clouds.step(by);
-    else if (ahead) forecast.go(forecast.wanted + by);
-    else return false;
+    const { forecast } = weather;
+    if (clouds.ready && (!ahead() || forecast.wanted === forecast.first && (by < 0 || clouds.behind))) {
+      if (forecast.playing) forecast.play(false);
+      (used = clouds).step(by);
+    } else if (ahead()) {
+      clouds.rest(); // so that nothing moves on by itself
+      (used = forecast).go(forecast.wanted + by);
+    } else return false;
     return true;
+  }
+
+  /** What Space acts on: all that is running, or else the last one used. */
+  function spaced() {
+    const running = [weather.forecast.playing && weather.forecast, clouds.running && clouds].filter(Boolean);
+    if (running.length) return { on: false, what: running };
+    return { on: true, what: clouds.ready && (!ahead() || used === clouds) ? [clouds] : ahead() ? [weather.forecast] : [] };
   }
   addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio') return; // the arrows pick a level there
-    const { forecast } = weather, way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (way ? !step(way) : e.key !== ' ' || e.target.matches('button, input, a')) return; // Space presses those
+    const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (way ? !step(way) : e.key !== ' ' || e.target.matches('button, input:not([type=range]), a')) return; // Space presses those
     if (!way && !e.repeat) {
-      if (weather.on && forecast.usable && !clouds.behind) forecast.play(!forecast.playing);
-      else clouds.play(clouds.held !== null);
+      const { on, what } = spaced();
+      for (const one of what) one.play(on);
+      used = what[0] ?? used;
     }
     e.preventDefault();
     e.stopPropagation(); // the globe turns with the arrows too
@@ -216,9 +232,13 @@ function start() {
     if ($('readout').textContent !== words) $('readout').textContent = words;
     const age = clouds.words, line = $('film'), shifted = line.hidden !== !age;
     if ($('film-age').textContent !== age) $('film-age').textContent = age;
-    const does = `${clouds.held === null ? 'Pause' : 'Play'} (Space). The arrow keys go one picture back or on`;
-    if (line.title !== does) { line.title = does; line.classList.toggle('playing', clouds.held === null); }
     line.hidden = !age;
+    line.classList.toggle('playing', clouds.held === null);
+    const { what } = spaced();
+    for (const [button, film, plays] of [[line, clouds, clouds.held === null], [$('time-play'), weather.forecast, weather.forecast.playing]]) {
+      const does = `${plays ? 'Pause' : 'Play'}${what.includes(film) ? ' (Space)' : ''}. The arrow keys go one step back or on`;
+      if (button.title !== does) button.title = does;
+    }
     if (shifted) measure();
     drawn = now;
     const alive = weather.blowing || clouds.playing;
