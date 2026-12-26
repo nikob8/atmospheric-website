@@ -138,6 +138,29 @@ function start() {
   $('zoom-in').addEventListener('click', () => controls.zoomBy(1.9));
   $('zoom-out').addEventListener('click', () => controls.zoomBy(1 / 1.9));
   $('zoom-home').addEventListener('click', () => controls.home());
+  $('film').addEventListener('click', () => clouds.play(clouds.held !== null));
+
+  // The keys for what can play. One line of time runs from the clouds of the past hours to the end of the forecast.
+
+  /** One picture on, or with -1 back. Returns whether there was anything to step through. */
+  function step(by) {
+    const { forecast } = weather, ahead = weather.on && forecast.usable;
+    if (clouds.ready && (!ahead || forecast.wanted === forecast.first && (by < 0 || clouds.behind))) clouds.step(by);
+    else if (ahead) forecast.go(forecast.wanted + by);
+    else return false;
+    return true;
+  }
+  addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio') return; // the arrows pick a level there
+    const { forecast } = weather, way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (way ? !step(way) : e.key !== ' ' || e.target.matches('button, input, a')) return; // Space presses those
+    if (!way && !e.repeat) {
+      if (weather.on && forecast.usable && !clouds.behind) forecast.play(!forecast.playing);
+      else clouds.play(clouds.held !== null);
+    }
+    e.preventDefault();
+    e.stopPropagation(); // the globe turns with the arrows too
+  }, true);
 
   // Drawing
 
@@ -191,8 +214,11 @@ function start() {
     if (outlines.ready) $('message').textContent = '';
     const words = read();
     if ($('readout').textContent !== words) $('readout').textContent = words;
-    const age = clouds.words, line = $('film'), shifted = !line.textContent !== !age;
-    if (line.textContent !== age) line.textContent = age;
+    const age = clouds.words, line = $('film'), shifted = line.hidden !== !age;
+    if ($('film-age').textContent !== age) $('film-age').textContent = age;
+    const does = `${clouds.held === null ? 'Pause' : 'Play'} (Space). The arrow keys go one picture back or on`;
+    if (line.title !== does) { line.title = does; line.classList.toggle('playing', clouds.held === null); }
+    line.hidden = !age;
     if (shifted) measure();
     drawn = now;
     const alive = weather.blowing || clouds.playing;

@@ -1,5 +1,5 @@
-// Names of countries and US states. They appear once you zoom in, the largest
-// first, and never overlap each other.
+// Names of countries, and the two letters of US states. They appear once you zoom
+// in, the largest first, and never overlap each other.
 
 import { FONT, overlaps, write } from './overlay.js';
 
@@ -30,8 +30,8 @@ export class Names {
       pen.font = FONT(SIZE);
       const wide = lines => Math.max(...lines.map(l => pen.measureText(l).width)) / 2;
       this.places = rows.map(r => {
-        const forms = [split(r.n), ...(r.p ? [[r.p]] : [])]; // a state can also be written as its postal code
-        return { lon: r.lon * RAD, lat: r.lat * RAD, from: r.z, tall: r.h, wide: r.w, state: !!r.p, split: !!r.s, forms: forms.map(lines => ({ lines, half: wide(lines) })) };
+        const lines = r.p ? [r.p] : split(r.n); // p is the postal code of a state
+        return { lon: r.lon * RAD, lat: r.lat * RAD, from: r.z, tall: r.h, wide: r.w, state: !!r.p, split: !!r.s, lines, half: wide(lines) };
       });
       changed();
     }).catch(console.warn);
@@ -53,20 +53,15 @@ export class Names {
       const at = view.project(place.lon, place.lat);
       if (at.facing < .2) continue;
       const size = place.tall * perDegree, room = place.wide * perDegree * .95;
-      for (const [i, { lines, half }] of place.forms.entries()) {
-        const tall = lines.length * LEADING, fits = half * 2 < room && tall < size * .7;
-        // A name wider than its country waits until closer in. A state's name does too, and its code stands in.
-        if (!fits && (place.state || place.from + 1 > level)) continue;
-        if (place.state && i === 0 && place.from + .9 > level) continue;
-        // On the country, or beneath it when the country is a speck compared with its name.
-        const y = fits || size > tall * 2.5 ? at.y : at.y + size / 2 + tall / 2 + 2;
-        const box = [at.x - half - 5, y - tall / 2 - 3, at.x + half + 5, y + tall / 2 + 3];
-        if (box[2] < 0 || box[0] > view.width || box[3] < 0 || box[1] > view.height || overlaps(box, taken)) continue;
-        taken.push(box);
-        pen.globalAlpha = shown * Math.min(1, (at.facing - .2) / .3);
-        lines.forEach((line, n) => write(pen, line, at.x, y + (n - (lines.length - 1) / 2) * LEADING, place.state ? '#8b949c' : '#a9b2ba'));
-        break;
-      }
+      const { lines, half } = place, tall = lines.length * LEADING, fits = half * 2 < room && tall < size * .7;
+      if (!fits && (place.state || place.from + 1 > level)) continue; // a name wider than its country waits until closer in
+      // On the country, or beneath it when the country is a speck compared with its name.
+      const y = fits || size > tall * 2.5 ? at.y : at.y + size / 2 + tall / 2 + 2;
+      const box = [at.x - half - 5, y - tall / 2 - 3, at.x + half + 5, y + tall / 2 + 3];
+      if (box[2] < 0 || box[0] > view.width || box[3] < 0 || box[1] > view.height || overlaps(box, taken)) continue;
+      taken.push(box);
+      pen.globalAlpha = shown * Math.min(1, (at.facing - .2) / .3);
+      lines.forEach((line, n) => write(pen, line, at.x, y + (n - (lines.length - 1) / 2) * LEADING, place.state ? '#8b949c' : '#a9b2ba'));
     }
   }
 }

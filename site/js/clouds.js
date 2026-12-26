@@ -10,7 +10,8 @@ import { surface } from './surface.js';
 
 const RAD = Math.PI / 180, HOUR = 3600000;
 const LAST = 24 * HOUR; // an older picture is not shown at all
-const PACE = 1.6, REST = 2.2, BACK = .8; // seconds for an hour of the film, at its end, and to fade back to its start
+const PACE = 1.6, REST = 2.2, BACK = .8, START = REST + BACK; // seconds for an hour of the film, at its end, to fade back to its start, and both
+const STEP = 5; // times as fast from one picture to another by hand
 const AGAIN = 50000; // before another try, when the hours before did not arrive
 const mercator = lat => Math.asinh(Math.tan(lat * RAD));
 const image = (words, format) => picture(new Blob([Uint8Array.from(atob(words), c => c.charCodeAt(0))], { type: 'image/webp' }), format);
@@ -21,6 +22,7 @@ export class Clouds {
   time = null;    // of the newest picture
   steps = [];     // the pictures before it, oldest first: { time, map, flow, reach }
   film = 0;       // seconds since it started
+  held = null;    // the time at which it is stopped by hand
   mesh = surface({
     order: 1.5,
     uniforms: {
@@ -49,6 +51,7 @@ export class Clouds {
     this.changed = changed;
     this.feed = new Feed('../data/clouds.json', data => this.take(data), changed);
     this.mesh.visible = false;
+    this.still = matchMedia('(prefers-reduced-motion: reduce)');
   }
 
   set on(on) {
@@ -60,6 +63,7 @@ export class Clouds {
   set moving(moving) {
     this.filming = moving;
     this.film = 0;
+    this.held = null;
     this.check();
   }
 
@@ -67,9 +71,11 @@ export class Clouds {
     const map = await image(words);
     this.newest?.dispose();
     this.newest = map;
+    const time = Date.parse(updated);
+    if (this.held === this.time) this.held &&= time; // whoever looks at the newest keeps looking at it
+    this.time = time;
     this.drop();
     this.mesh.material.uniforms.frame.value.set(west * RAD, mercator(north), mercator(north) - mercator(south));
-    this.time = Date.parse(updated);
     this.tried = 0;
     this.check();
   }
@@ -110,13 +116,39 @@ export class Clouds {
     this.check(); // a newer picture may have come meanwhile
   }
 
-  /** Whether the film is running, so that frames are needed even when nothing else changes. */
-  get playing() { return this.mesh.visible && this.filming && this.steps.length > 0; }
+  /** Whether there is a film on the globe, running or stopped. */
+  get ready() { return this.mesh.visible && this.filming && this.steps.length > 0; }
+
+  /** Whether it moves, so that frames are needed even when nothing else changes. */
+  get playing() { return this.ready && (this.held === null || this.film !== this.place(this.held)); }
+
+  /** Whether it is stopped before the newest picture. */
+  get behind() { return this.ready && this.held !== null && this.held < this.time; }
+
+  /** Where in the film a time is, in seconds. */
+  place(time) { return START + (time - this.steps[0].time) / HOUR * PACE; }
+
+  /** Stop the film, or let it go on. */
+  play(on) {
+    if (!this.ready) return;
+    this.film = on && this.moment === this.time ? REST : this.place(this.moment); // from the newest picture back to the start without a rest
+    this.held = on ? null : this.moment;
+    this.changed();
+  }
+
+  /** Stop at the next picture from the satellites, or with -1 at the one before. */
+  step(by) {
+    const times = [...this.steps.map(s => s.time), this.time], now = this.held ?? this.moment, near = 60000;
+    const next = by > 0 ? times.find(time => time > now + near) : times.findLast(time => time < now - near);
+    if (this.held === null) this.film = this.place(this.moment);
+    this.held = next ?? times.at(by > 0 ? -1 : 0);
+    this.changed();
+  }
 
   /** Set the pictures for a moment of the film: first it rests on the newest one, then fades back, and then plays. */
   show() {
-    const { uniforms: u } = this.mesh.material, steps = this.playing ? this.steps : [], times = [...steps.map(s => s.time), this.time];
-    const long = (times.at(-1) - times[0]) / HOUR * PACE, now = this.film % (REST + BACK + long);
+    const { uniforms: u } = this.mesh.material, steps = this.ready ? this.steps : [], times = [...steps.map(s => s.time), this.time];
+    const now = steps.length ? this.film % this.place(this.time) : 0;
     u.map.value = this.newest;
     u.next.value = u.flow.value = null;
     u.part.value = u.reach.value = 0;
@@ -125,8 +157,8 @@ export class Clouds {
     u.next.value = steps[0].map;
     u.flow.value = steps[0].flow;
     u.part.value = Math.min(1, (now - REST) / BACK);
-    if (u.part.value < 1) return;
-    this.moment = times[0] + (now - REST - BACK) / PACE * HOUR;
+    if (now < START) return;
+    this.moment = times[0] + (now - START) / PACE * HOUR;
     const i = Math.max(0, times.findLastIndex(time => time <= this.moment)), step = steps[Math.min(i, steps.length - 1)];
     u.map.value = step.map;
     u.next.value = steps[steps.indexOf(step) + 1]?.map ?? this.newest;
@@ -145,14 +177,20 @@ export class Clouds {
     const goal = this.wanted && !hidden && this.time && Date.now() - this.time < LAST ? 1 : 0;
     shown.value = goal > now ? Math.min(goal, now + dt / .4) : Math.max(goal, now - dt / .4);
     this.mesh.visible = shown.value > 0;
-    this.film = this.playing ? this.film + dt : 0;
+    if (!this.ready) this.film = 0;
+    else if (this.held === null) this.film += dt;
+    else {
+      this.held = Math.max(this.held, this.steps[0].time); // after a while in which a newer picture came
+      const goal = this.place(this.held), left = goal - this.film, far = STEP * dt;
+      this.film = !this.film || this.still.matches || Math.abs(left) <= far ? goal : this.film + Math.sign(left) * far;
+    }
     if (this.mesh.visible) this.show();
     return shown.value !== goal;
   }
 
   /** How old the clouds on the globe are, for the line under it while the film runs. */
   get words() {
-    if (!this.playing) return '';
+    if (!this.ready) return '';
     const minutes = Math.round((Date.now() - this.moment) / 600000) * 10;
     return `Clouds ${minutes < 60 ? '' : `${Math.floor(minutes / 60)} h `}${`${minutes % 60}`.padStart(2, '0')} min ago`;
   }
