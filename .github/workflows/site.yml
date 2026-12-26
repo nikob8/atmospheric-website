@@ -18,7 +18,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
@@ -34,6 +34,28 @@ jobs:
       - name: Fetch new ones
         timeout-minutes: 6
         run: python3 tools/update_events.py site/data
+      # A weather forecast takes a while to make and lasts six hours, so it is kept between runs.
+      - name: Start from the last weather forecast
+        id: weather
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@v5
+        with:
+          path: site/data/gfs
+          key: gfs-newest # no such key, so that the latest one that starts with gfs- is used
+          restore-keys: gfs-
+      - name: Fetch a new one, if there is one
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          python3 -m venv /tmp/python
+          /tmp/python/bin/pip install --quiet --disable-pip-version-check -r tools/requirements.txt
+          /tmp/python/bin/python tools/update_weather.py site/data/gfs
+      - name: Keep it for the next time
+        if: ${{ !cancelled() && hashFiles('site/data/gfs/index.json') != '' && steps.weather.outputs.cache-matched-key != format('gfs-{0}', hashFiles('site/data/gfs/index.json')) }}
+        uses: actions/cache/save@v5
+        with:
+          path: site/data/gfs
+          key: gfs-${{ hashFiles('site/data/gfs/index.json') }}
       # From here on even if that failed: the site works with the last live files, or none.
       - uses: actions/upload-pages-artifact@v4
         if: ${{ !cancelled() }}

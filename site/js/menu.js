@@ -9,18 +9,26 @@ const make = (tag, text = '', props = {}) => Object.assign(document.createElemen
 
 export class Menu {
   /**
-   * groups: { name, layers }. A layer has an id, a name, whether it starts on, and set(on). It may have
-   * a note, or a function that returns one; list(), which returns { name, detail, at, go } rows to pick from, `at` being the age of what go() uses;
+   * groups: { name, note, layers }, where note is a function and may be left out. A layer has an id, a name,
+   * whether it starts on, and set(on). It may have a note, or a function that returns one; not, the ids of
+   * layers it cannot be on together with; list(), which returns { name, detail, at, go } rows to pick from, `at` being the age of what go() uses;
    * and forget, for a switch that starts the same way on every visit.
    */
   constructor(groups, changed) {
+    this.groups = groups;
     this.layers = groups.flatMap(g => g.layers);
     const saved = Object(memory.get('localStorage', 'globe.layers'));
+    const turn = (layer, on) => {
+      layer.set(on);
+      layer.box.checked = on;
+      if (!layer.forget) saved[layer.id] = on;
+    };
     for (const group of groups) {
       const set = make('fieldset');
       set.append(make('legend', group.name));
+      if (group.note) set.append(group.small = make('p'));
       for (const layer of group.layers) {
-        const row = make('label'), text = make('span', layer.name), box = make('input', '', { type: 'checkbox', id: `layer-${layer.id}` });
+        const row = make('label'), text = make('span', layer.name), box = layer.box = make('input', '', { type: 'checkbox', id: `layer-${layer.id}` });
         box.setAttribute('role', 'switch');
         if (layer.note) text.append(layer.small = make('small'));
         row.append(text, box);
@@ -30,9 +38,9 @@ export class Menu {
         layer.set(box.checked);
         box.addEventListener('change', () => {
           const on = box.checked;
-          layer.set(on);
-          box.checked = on;
-          if (!layer.forget) { saved[layer.id] = on; memory.set('localStorage', 'globe.layers', saved); }
+          for (const other of this.layers) if (on && other.box.checked && layer.not?.includes(other.id)) turn(other, false);
+          turn(layer, on);
+          memory.set('localStorage', 'globe.layers', saved);
           this.refresh();
           changed();
         });
@@ -59,6 +67,7 @@ export class Menu {
   /** Bring notes and lists up to date. */
   refresh() {
     if (!this.open) return;
+    for (const group of this.groups) if (group.note) group.small.textContent = group.note();
     for (const layer of this.layers) {
       if (layer.note) layer.small.textContent = typeof layer.note === 'function' ? layer.note() : layer.note;
       if (!layer.list) continue;

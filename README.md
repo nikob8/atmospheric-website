@@ -1,12 +1,15 @@
 # Atmospheric website
 
-An interactive black Earth with live fires, cyclones and storm warnings. Plain HTML, CSS and
+An interactive black Earth with live fires, cyclones and storm warnings, and a five-day weather
+forecast. Plain HTML, CSS and
 JavaScript, with no build step. `site/` is the whole website.
 
 To see it on your own computer, fetch the live files once and start a small web server, because
 browsers block modules opened from disk:
 
     python3 tools/update_events.py site/data
+    pip install -r tools/requirements.txt
+    python3 tools/update_weather.py site/data/gfs
     python3 -m http.server --directory site
 
 Then open http://localhost:8000.
@@ -21,8 +24,18 @@ every three minutes.
 If nothing is committed for 60 days, GitHub pauses the schedule of a public repository. To start it
 again, open Actions, choose Site, and press Enable workflow.
 
+The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
+00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
+hour. The job downloads only the few fields the globe shows, about 190 MB, and shrinks them to 24 MB.
+The page fetches one time at a time, 80 to 240 kB for each layer. No server is needed for this.
+
+A new version of GFS is planned for late 2027, and NOAA has said that its folders and file names will
+change. `FILE` in `tools/update_weather.py` is what to change then. Until that is done, the site keeps
+the last forecast, says that it is old, and the job fails.
+
 | Layer | Source | Good to know |
 | --- | --- | --- |
+| Temperature, wind, pressure | [NOAA GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/), a point every 28 km | Every 3 hours, from now to 5 days ahead. A forecast, not a measurement, also for now. Wind and pressure are kept at every second point. Ripples of under 1 hPa are smoothed out of the pressure. |
 | Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/), VIIRS on NOAA-20 and NOAA-21 | Heat of any kind, so also volcanoes and gas flares. A few hours behind. Low-confidence detections are left out. A dot is a square of about a kilometre, and its card counts the detections in it. |
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
 | US storm warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Tornado and severe thunderstorm warnings only. |
@@ -37,9 +50,13 @@ None of these are for safety decisions.
 - `site/js/view.js`: where the camera is, and the maths between the screen and the Earth
 - `site/js/controls.js`: mouse, touch and keyboard
 - `site/js/fires.js`, `cyclones.js`, `warnings.js`: the live layers, each with a `feed.js`
+- `site/js/weather.js`: the weather layers. `forecast.js` has their data and the time that is showing,
+  `field-build.js` unpacks a file, `ramp.js` holds a colour scale, `streaks.js` draws the moving wind, and
+  `timebar.js` is the time slider and the key to the colours
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
+- `tools/update_weather.py`: fetches the weather forecast and shrinks it
 - `tools/build_outlines.py`: rebuilds the outlines and names from Natural Earth
 
 ## Adding a layer
@@ -56,7 +73,7 @@ None of these are for safety decisions.
 Call `changed()` whenever something should be drawn again. Nothing is drawn while nothing changes.
 
 Angles are in radians. Drawing order: 0 the black Earth, 1 daylight, 2 to 4 fields, 5 grid,
-10 to 13 outlines, 20 points, 21 storm lines.
+10 to 13 outlines, 20 points, 21 storm lines. Of the weather, 2 is colours, 3 pressure lines and 4 wind.
 
 - **A field on a latitude and longitude grid**, such as a weather model, is a `surface()` with the
   data as a texture. Its shader gets the point on the Earth for every pixel, poles included.
@@ -69,8 +86,19 @@ Angles are in radians. Drawing order: 0 the black Earth, 1 daylight, 2 to 4 fiel
 - **Words and symbols** are drawn flat, by an object with `visible(view)` and `paint(pen, view, taken)`
   that is passed to `overlay.draw()`.
 
+## Adding a weather field
+
+1. In `tools/update_weather.py`, add its GRIB messages to `MESSAGES` and how to store it to `FIELDS`. The
+   names of the messages are in the `.idx` file beside each GFS file. Convert its unit in `make()`.
+2. In `site/js/weather.js`, add a layer with `shade()`, a `Ramp` of colours, and its words in `key`,
+   `read()` and `lines()`.
+3. In `main.js`, add it to the Weather group of the menu. Only one layer of colours can be on at a time, so
+   list the others in its `not`. Lines may go over any of them.
+
 ## Credits
 
+- Weather: made from NOAA's Global Forecast System, public domain, accessed from
+  https://registry.opendata.aws/noaa-gfs-bdp-pds. NOAA does not endorse this site.
 - Outlines: Natural Earth 5.1.2, public domain. Dashed borders are the ones Natural Earth marks as
   disputed, indefinite or a line of control.
 - Drawing: three.js 0.185.1, MIT licence, loaded from jsDelivr.
