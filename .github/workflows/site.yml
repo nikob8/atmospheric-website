@@ -18,7 +18,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
@@ -28,7 +28,7 @@ jobs:
         id: pages
       - name: Start from the live files the site has now, in case a source is down
         run: |
-          for file in fires cyclones; do
+          for file in fires cyclones clouds; do
             curl -sfL "${{ steps.pages.outputs.base_url }}/data/$file.json" -o "/tmp/$file.json" && mv "/tmp/$file.json" "site/data/$file.json" || true
           done
       - name: Fetch new ones
@@ -56,6 +56,10 @@ jobs:
         with:
           path: site/data/gfs
           key: gfs-${{ hashFiles('site/data/gfs/index.json') }}
+      - name: Fetch the newest clouds
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: /tmp/python/bin/python tools/update_clouds.py site/data
       # From here on even if that failed: the site works with the last live files, or none.
       - uses: actions/upload-pages-artifact@v4
         if: ${{ !cancelled() }}

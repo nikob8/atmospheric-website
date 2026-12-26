@@ -37,10 +37,8 @@ export class Daylight {
     const goal = this.on ? 1 : 0, now = shared.daylight.value;
     shared.daylight.value = goal > now ? Math.min(goal, now + dt / .4) : Math.max(goal, now - dt / .4);
     this.mesh.visible = shared.daylight.value > 0;
-    if (this.mesh.visible) {
-      const { lon, lat } = overhead(new Date());
-      shared.sun.value.set(...toVector(lon, lat));
-    }
+    const { lon, lat } = overhead(new Date()); // also for the night lights
+    shared.sun.value.set(...toVector(lon, lat));
     return shared.daylight.value !== goal;
   }
 }
