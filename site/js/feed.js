@@ -47,7 +47,7 @@ export class Feed {
       this.failed = false;
       const updated = data.updated ?? data.generated_at;
       if (updated !== this.stamp) {
-        this.take(data);
+        await this.take(data);
         this.stamp = updated;
         this.updated = new Date(updated);
       }

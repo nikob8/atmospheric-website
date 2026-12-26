@@ -1,8 +1,8 @@
 # Atmospheric website
 
-An interactive black Earth with live fires, cyclones and storm warnings, and a five-day weather
-forecast. Plain HTML, CSS and
-JavaScript, with no build step. `site/` is the whole website.
+An interactive black Earth with the clouds as satellites see them now, city lights at night, live
+cyclones, storm warnings and fires, and a five-day weather forecast. Plain HTML, CSS and JavaScript, with no
+build step. `site/` is the whole website.
 
 To see it on your own computer, fetch the live files once and start a small web server, because
 browsers block modules opened from disk:
@@ -10,18 +10,19 @@ browsers block modules opened from disk:
     python3 tools/update_events.py site/data
     python3 -m http.server --directory site
 
-Then open http://localhost:8000. For the weather layers, also make a forecast. This needs Python 3.12 or
+Then open http://localhost:8000. For the clouds and the weather layers, also fetch those. This needs Python 3.12 or
 newer, and on a Mac, macOS 15 or newer:
 
     python3 -m venv .venv
     .venv/bin/pip install -r tools/requirements.txt
+    .venv/bin/python tools/update_clouds.py site/data
     .venv/bin/python tools/update_weather.py site/data/gfs
 
 On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 
 ## How it stays live
 
-`.github/workflows/site.yml` runs on GitHub twice an hour. It fetches new fires and cyclones and
+`.github/workflows/site.yml` runs on GitHub twice an hour. It fetches new clouds, fires and cyclones and
 publishes the site to GitHub Pages. If a source is down, the site keeps what it last said, and the
 menu shows how old it is. US storm warnings last less than an hour, so the page fetches those itself,
 every three minutes.
@@ -38,7 +39,8 @@ time at a time, 90 to 450 kB for each layer. No server is needed for this. GitHu
 
 A new version of GFS is planned for late 2027, and NOAA has said that its folders and file names will
 change. `FILE` in `tools/update_weather.py` is what to change then. Until that is done, the site keeps
-the last forecast, says that it is old, and the job fails.
+the last forecast, says that it is old, and the job fails. The clouds need GFS
+too, to know how warm the ground is, and disappear after a day without it.
 
 | Layer | Source | Good to know |
 | --- | --- | --- |
@@ -46,8 +48,10 @@ the last forecast, says that it is old, and the job fails.
 | Precipitation | The same | How much falls at that moment, from 0.1 mm an hour, and as what. Snow is counted as water. For some showers, mostly in the tropics, the model does not say what falls: those are shown as rain, or as snow below 1.5 °C. |
 | Wind, height, vorticity at a level | The same | 850, 700, 500 and 300 mb, and 200 mb for wind. Where the ground is higher than a level in the standard atmosphere, nothing is shown. Vorticity is relative to the Earth, a little smoothed, and coloured so that turning the way storms do is orange in both hemispheres. That fades out within 3° of the equator, where neither way is a storm's. |
 | Pressure, height lines | The same | Ripples of under 1 mb, or 8 m, are smoothed out. Every second height line is stronger and says its height in tens of metres. |
+| Clouds | [NOAA GMGSI](https://registry.opendata.aws/noaa-gmgsi/), all the weather satellites over the equator in one infrared picture, a point every 8 km | One an hour, about 40 minutes after the hour. Works by day and night. Clouds are what looks colder than the ground should be by GFS, so low cloud and fog, which are nearly as warm, show faintly or not at all. Nothing is seen near the poles. A picture older than a day is not shown. |
 | Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/), VIIRS on NOAA-20 and NOAA-21 | Heat of any kind, so also volcanoes and gas flares. A few hours behind. Low-confidence detections are left out. A dot is a square of about a kilometre, and its card counts the detections in it. |
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
+| Night lights | [NASA Black Marble 2016](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps), a point every 3 km | Not live: a map of a year of clear nights. Shown only where the sun is down now. |
 | US storm warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Tornado and severe thunderstorm warnings only. |
 
 None of these are for safety decisions.
@@ -60,6 +64,7 @@ None of these are for safety decisions.
 - `site/js/view.js`: where the camera is, and the maths between the screen and the Earth
 - `site/js/controls.js`: mouse, touch and keyboard
 - `site/js/fires.js`, `cyclones.js`, `warnings.js`: the live layers, each with a `feed.js`
+- `site/js/clouds.js`, `nightlights.js`: pictures of the whole Earth, drawn with `picture.js`
 - `site/js/weather.js`: the weather layers and their levels. `weather-draw.js` has their colours and lines,
   `forecast.js` their data and the time that is showing, `field-build.js` unpacks a file, `ramp.js` holds a
   colour scale, `streaks.js` draws the moving wind, and `timebar.js` is the time slider, the key to the
@@ -67,7 +72,9 @@ None of these are for safety decisions.
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
+- `tools/update_clouds.py`: fetches the newest satellite picture and finds the clouds in it
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it
+- `tools/build_night_lights.py`: rebuilds the night lights from NASA's map
 - `tools/build_outlines.py`: rebuilds the outlines and names from Natural Earth
 
 ## Adding a layer
@@ -83,7 +90,7 @@ None of these are for safety decisions.
 
 Call `changed()` whenever something should be drawn again. Nothing is drawn while nothing changes.
 
-Angles are in radians. Drawing order: 0 the black Earth, 1 daylight, 2 to 4 fields, 5 grid,
+Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 daylight, 1.5 clouds, 2 to 4 fields, 5 grid,
 10 to 13 outlines, 20 points, 21 storm lines. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
 
 - **A field on a latitude and longitude grid**, such as a weather model, is a `surface()` with the
@@ -91,6 +98,8 @@ Angles are in radians. Drawing order: 0 the black Earth, 1 daylight, 2 to 4 fiel
   `daylight.js` is a small example. Use plain linear filtering, without mipmaps. Keep the field at
   about 60% opacity or darker: outlines are drawn by keeping the brighter colour, so grey borders
   disappear over a bright field.
+- **A picture that goes once around the Earth** is a `surface()` too, with `look()` from `picture.js`, which
+  keeps it calm from far away and smooth from close by.
 - **Outlines and tracks** are `lineMesh()`.
 - **Many small points**, such as fires, are `dotMesh()`. It hides the ones behind the Earth, which
   ordinary three.js points do not.
@@ -112,6 +121,9 @@ Angles are in radians. Drawing order: 0 the black Earth, 1 daylight, 2 to 4 fiel
 
 - Weather: made from NOAA's Global Forecast System, public domain, accessed from
   https://registry.opendata.aws/noaa-gfs-bdp-pds. NOAA does not endorse this site.
+- Clouds: made from NOAA's Global Mosaic of Geostationary Satellite Imagery, public domain, accessed from
+  https://registry.opendata.aws/noaa-gmgsi, and from GFS. NOAA does not endorse this site.
+- Night lights: NASA Earth Observatory, Black Marble 2016.
 - Outlines: Natural Earth 5.1.2, public domain. Dashed borders are the ones Natural Earth marks as
   disputed, indefinite or a line of control.
 - Drawing: three.js 0.185.1, MIT licence, loaded from jsDelivr.

@@ -1,6 +1,7 @@
-# Live files, made by tools/update_events.py and tools/update_weather.py
+# Live files, made by the tools/update_*.py scripts
 site/data/fires.json
 site/data/cyclones.json
+site/data/clouds.json
 site/data/gfs/
 __pycache__/
 .venv/
