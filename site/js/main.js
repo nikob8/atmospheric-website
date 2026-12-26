@@ -52,16 +52,24 @@ function start() {
   const card = new Card(() => { measure(); changed(); }), timebar = new Timebar(weather, () => { measure(); changed(); });
   /** The fires at a place, or else its weather. */
   const about = (place, near) => {
-    const here = weather.about(place, where(place));
+    const name = where(place);
     return () => {
       const fire = fires.about(place, near);
-      return fire ? { ...fire, lines: [...fire.lines, ...weather.lines(place)] } : here?.() ?? null;
+      return fire ? { ...fire, lines: [...fire.lines, ...weather.lines(place)] } : weather.about(place, name);
     };
+  };
+  let moving = 0;
+  const settle = () => { clearTimeout(moving); $('card').style.pointerEvents = ''; };
+  /** The middle of the larger part of the globe that the card leaves free: above it or to its right. */
+  const clear = box => {
+    const radius = view.focal / Math.sqrt(view.dist ** 2 - 1), x = view.width / 2, y = view.height / 2;
+    const top = Math.max(0, y - radius), right = Math.min(view.width, x + radius);
+    return box.top - top > right - box.right ? [x, (top + box.top) / 2] : [(box.right + right) / 2, y];
   };
   let pointer = null, hint = COARSE ? 'Drag to rotate, pinch to zoom' : 'Drag to rotate, scroll to zoom';
   const controls = new Controls(canvas, view, {
     changed,
-    touched() { hint = ''; $('layer-spin').checked = false; },
+    touched() { hint = ''; $('layer-spin').checked = false; settle(); },
     pointed(p) { pointer = p; if (p && frame === 0) changed(); },
     tapped(p) {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
@@ -70,7 +78,10 @@ function start() {
       if (!place || $('card').hidden) return;
       const box = $('card').getBoundingClientRect();
       const under = p[0] > box.left - 20 && p[0] < box.right + 20 && p[1] > box.top - 20 && p[1] < box.bottom + 20;
-      if (under) controls.bring(place, p[0], box.top / 2); // out from under the card
+      if (!under) return;
+      // Out from under the card, unless this is the first half of a double click, which must reach the globe.
+      $('card').style.pointerEvents = 'none';
+      moving = setTimeout(() => { settle(); controls.bring(place, ...clear(box)); }, 300);
     },
   });
 
@@ -112,7 +123,7 @@ function start() {
       { id: 'daylight', name: 'Day and night', note: 'Sunlight and twilight right now', on: false, set: on => { daylight.on = on; } },
       { id: 'spin', name: 'Slow spin', on: false, set: on => { if (on) controls.take(); controls.spinning = on; }, forget: true },
     ] },
-  ], changed);
+  ], () => { if (!weather.on && $('card').hidden) card.show(null); changed(); }); // or a card about the weather would return with it
 
   canvas.addEventListener('pointerdown', () => menu.show(false));
   $('zoom-in').addEventListener('click', () => controls.zoomBy(1.9));
@@ -136,7 +147,7 @@ function start() {
   function measure() {
     controlBoxes = ['menu-button', 'readout', 'zoom', 'card', 'key', 'time'].map(id => $(id).getBoundingClientRect())
       .map(b => [b.left, b.top, b.right, b.bottom]);
-    controlBoxes[1][2] = controlBoxes[1][0] + 200; // the readout's words, not its whole row
+    controlBoxes[1][2] = controlBoxes[1][0] + 290; // the readout's words, not its whole row
   }
 
   function draw(now) {
@@ -180,6 +191,7 @@ function start() {
     camera.updateProjectionMatrix();
     measure();
     if (frame) cancelAnimationFrame(frame);
+    stale = true;
     draw(performance.now()); // at once, so resizing does not flicker
   }
 

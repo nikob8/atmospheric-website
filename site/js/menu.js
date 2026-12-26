@@ -38,8 +38,8 @@ export class Menu {
         layer.set(box.checked);
         box.addEventListener('change', () => {
           const on = box.checked;
+          turn(layer, on); // first, so that a forecast that is playing goes on
           for (const other of this.layers) if (on && other.box.checked && layer.not?.includes(other.id)) turn(other, false);
-          turn(layer, on);
           memory.set('localStorage', 'globe.layers', saved);
           this.refresh();
           changed();

@@ -42,8 +42,9 @@ export class Timebar {
     const when = `${day.format(time).replace(',', '')}, ${hour.format(time)} UTC`, ahead = wanted === first ? 'Now' : `In ${hours} h`;
     slider.setAttribute('aria-valuetext', `${when}, ${ahead}`);
     $('time-when').textContent = when;
-    $('time-ahead').textContent = forecast.failed ? 'Retrying' : ahead;
+    $('time-ahead').textContent = forecast.failed ? 'Retrying' : forecast.loading ? 'Loading' : ahead;
     $('time').classList.toggle('playing', playing);
+    $('card').setAttribute('aria-live', playing ? 'off' : 'polite'); // not read out at every step
     $('time-play').setAttribute('aria-label', playing ? 'Pause' : 'Play the forecast');
   }
 }

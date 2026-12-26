@@ -8,11 +8,16 @@ To see it on your own computer, fetch the live files once and start a small web 
 browsers block modules opened from disk:
 
     python3 tools/update_events.py site/data
-    pip install -r tools/requirements.txt
-    python3 tools/update_weather.py site/data/gfs
     python3 -m http.server --directory site
 
-Then open http://localhost:8000.
+Then open http://localhost:8000. For the weather layers, also make a forecast. This needs Python 3.12 or
+newer, and on a Mac, macOS 15 or newer:
+
+    python3 -m venv .venv
+    .venv/bin/pip install -r tools/requirements.txt
+    .venv/bin/python tools/update_weather.py site/data/gfs
+
+On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 
 ## How it stays live
 
@@ -91,7 +96,7 @@ Angles are in radians. Drawing order: 0 the black Earth, 1 daylight, 2 to 4 fiel
 1. In `tools/update_weather.py`, add its GRIB messages to `MESSAGES` and how to store it to `FIELDS`. The
    names of the messages are in the `.idx` file beside each GFS file. Convert its unit in `make()`.
 2. In `site/js/weather.js`, add a layer with `shade()`, a `Ramp` of colours, and its words in `key`,
-   `read()` and `lines()`.
+   `read()` and `words()`.
 3. In `main.js`, add it to the Weather group of the menu. Only one layer of colours can be on at a time, so
    list the others in its `not`. Lines may go over any of them.
 

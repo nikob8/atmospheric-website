@@ -8,6 +8,7 @@
   --line: #22272b;
   --panel: rgb(6 7 8 / .95);
   --edge: 16px;
+  --shade: rgb(0 0 0 / .8); /* behind the controls, over fires and bright weather */
   --halo: 0 0 3px #000, 0 0 3px #000, 0 0 6px #000;
 }
 
@@ -45,7 +46,7 @@ button {
   font: inherit; color: var(--quiet); border: 0; cursor: pointer;
   min-width: 44px; min-height: 44px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  border-radius: 10px; background: rgb(0 0 0 / .55); -webkit-tap-highlight-color: transparent;
+  border-radius: 10px; background: var(--shade); -webkit-tap-highlight-color: transparent;
 }
 button:hover, button[aria-expanded=true] { color: var(--ink); }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
@@ -89,6 +90,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
   input[type=checkbox]::before { background: CanvasText; }
   input[type=checkbox]:checked { background: Highlight; }
   input[type=checkbox]:checked::before { background: HighlightText; }
+  #key-bar, #time-slider { forced-color-adjust: none; }
 }
 
 /* Along the bottom, from the top down: the card, the key to the colours, the time bar and the readout. */
@@ -98,7 +100,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
   display: flex; flex-direction: column; align-items: flex-start; gap: 14px; pointer-events: none;
 }
 #foot > * { pointer-events: auto; }
-#key, #time, #readout { background: rgb(0 0 0 / .55); border-radius: 10px; box-shadow: 0 0 0 6px rgb(0 0 0 / .55); } /* readable over bright weather */
+#key, #time, #readout { background: var(--shade); border-radius: 4px; box-shadow: 0 0 0 6px var(--shade); }
 #readout:empty { visibility: hidden; }
 
 #card {
@@ -130,7 +132,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 #time-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px #000, 0 0 0 5px var(--ink); }
 #time-slider:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px #000, 0 0 0 5px var(--ink); }
 
-#readout { margin: 0; min-height: 1.4em; color: var(--quiet); font-variant-numeric: tabular-nums; pointer-events: none; text-shadow: var(--halo); }
+#readout { margin: 0; min-height: 1.4em; white-space: nowrap; color: var(--quiet); font-variant-numeric: tabular-nums; pointer-events: none; text-shadow: var(--halo); }
 
 /* Where Enter looks, for people who use the keyboard. */
 main:has(#globe:focus-visible)::after {
@@ -142,6 +144,6 @@ main:has(#globe:focus-visible)::after {
 
 @media (min-width: 700px) and (min-height: 421px) { #menu { max-height: calc(100% - 2 * var(--edge) - 132px); } }
 @media (min-width: 1140px) { #time { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } }
-@media (max-width: 360px) { #time p { font-size: 14px; } }
-@media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } }
+@media (max-width: 360px) { #time p, #readout { font-size: 14px; } }
+@media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { max-height: calc(100vh - 190px); overflow-y: auto; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

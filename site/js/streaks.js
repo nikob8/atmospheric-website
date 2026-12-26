@@ -80,10 +80,12 @@ export class Streaks {
     const across = Math.min(view.width / 2, radius), down = Math.min(view.height / 2, radius);
     const count = Math.min(MOST, Math.round(4 * across * down * .8 / ROOM)), reach = SPEED * TICK / view.scale;
     const start = this.tick % TRAIL * MOST * FLOATS;
+    const stay = Math.min(1, view.scale / (this.scale ?? view.scale)) ** 2; // zooming out crowds them, so some start again elsewhere
+    this.scale = view.scale;
     pieces.fill(0, start, start + MOST * FLOATS);
     for (let i = 0; i < count; i++) {
       const p = 3 * i, x = places[p], y = places[p + 1], z = places[p + 2];
-      if (left[i]-- <= 0 || !(x || y || z) || (this.tick + i) % 8 === 0 && this.lost(view, x, y, z)) { this.start(view, i, across, down); continue; }
+      if (left[i]-- <= 0 || !(x || y || z) || stay < 1 && Math.random() > stay || (this.tick + i) % 8 === 0 && this.lost(view, x, y, z)) { this.start(view, i, across, down); continue; }
       const lon = Math.atan2(x, z), [u, v] = wind(lon, Math.asin(y)), level = Math.max(1e-6, Math.hypot(x, z)), sl = x / level, cl = z / level;
       let nx = x + (u * cl - v * y * sl) * reach, ny = y + v * level * reach, nz = z + (-u * sl - v * y * cl) * reach;
       const size = Math.hypot(nx, ny, nz);

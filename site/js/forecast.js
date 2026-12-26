@@ -10,6 +10,8 @@ const FADE = .25;  // seconds from one time to the next
 const PACE = .45;  // the same while playing
 const KEEP = 12;   // fields of each kind to keep ready
 const SETTLE = 120; // milliseconds that the slider rests before anything is fetched
+const PATIENCE = 400; // milliseconds before the page says that it is loading
+const AT_ONCE = 3; // times to fetch side by side, so that the wanted one does not wait behind those the slider has left
 
 /** Unpacks files away from the page, so that it stays smooth. */
 class Unpacker {
@@ -127,13 +129,21 @@ export class Forecast {
     const any = this.kinds.size > 0;
     if (!any) { this.playing = false; this.shown = this.before = null; }
     if (!!this.feed.wanted !== any) this.feed.on = any;
+    if (on) this.expect();
   }
 
   go(i) {
     this.playing = false;
     this.wanted = Math.min(this.last, Math.max(this.first, i));
     this.moved = performance.now();
+    this.expect();
     this.changed();
+  }
+
+  /** From now on, wait for something. */
+  expect() {
+    this.since = performance.now();
+    setTimeout(this.changed, PATIENCE + 10);
   }
 
   play(on) {
@@ -153,12 +163,21 @@ export class Forecast {
   /** Whether the last try to fetch the wanted time failed. */
   get failed() { return this.usable && [...this.kinds].some(kind => this.cache.get(this.name(kind, this.wanted))?.failed); }
 
+  /** Whether what is showing is not yet what was asked for, and has not been for a moment. */
+  get loading() {
+    return this.usable && performance.now() - this.since > PATIENCE
+      && (this.shown?.time !== this.times[this.wanted] || [...this.kinds].some(kind => !this.shown.fields[kind]));
+  }
+
   load(i) {
+    const others = new Set([...this.cache.values()].filter(field => field.busy !== undefined && field.busy !== i).map(field => field.busy));
+    if (!this.playing && others.size >= AT_ONCE) return; // the next one to arrive brings us back here
     for (const kind of this.kinds) {
       const name = this.name(kind, i), had = this.cache.get(name), now = performance.now();
       if (had instanceof Field) had.used = now;
       if (had && !(now > had.retry)) continue;
-      const shape = this.index.fields[kind], loading = { failed: had?.failed };
+      const shape = { ...this.index.fields[kind], sharp: kind !== 'pressure' }; // its lines are calmer without
+      const loading = { failed: had?.failed, busy: i };
       const here = () => this.cache.get(name) === loading; // still wanted
       this.cache.set(name, loading);
       this.unpacker ??= new Unpacker();
@@ -205,6 +224,7 @@ export class Forecast {
     if (this.playing && shown?.name === name(this.wanted)) {
       if (this.wanted === this.last) { this.playing = false; return; }
       this.wanted++;
+      this.expect();
     }
     const kinds = [...this.kinds], fields = Object.fromEntries(kinds.map(kind => [kind, this.field(kind, this.wanted)]));
     if (shown?.name === name(this.wanted)) { // a layer that was just switched on joins in
@@ -223,9 +243,9 @@ export class Forecast {
 
   /** Keep only the files that were used last. */
   tidy() {
-    const over = this.cache.size - KEEP * this.kinds.size;
+    const here = [...this.cache].filter(([, field]) => field instanceof Field), over = here.length - KEEP * this.kinds.size;
     if (over <= 0) return;
-    const old = [...this.cache].filter(([, field]) => field instanceof Field).sort((a, b) => a[1].used - b[1].used).slice(0, over);
+    const old = here.sort((a, b) => a[1].used - b[1].used).slice(0, over);
     const names = new Set(old.map(([name]) => name));
     this.forget(name => names.has(name));
   }

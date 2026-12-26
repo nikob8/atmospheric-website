@@ -3,3 +3,4 @@ site/data/fires.json
 site/data/cyclones.json
 site/data/gfs/
 __pycache__/
+.venv/

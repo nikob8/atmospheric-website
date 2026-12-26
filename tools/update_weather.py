@@ -50,11 +50,12 @@ MESSAGES = {
     'pressure': ['PRMSL:mean sea level'],
 }
 GROUND = 'HGT:surface'
-# every: keep one point in so many. step and zero: how values become whole numbers. low, high: anything beyond is a mistake.
+# every: keep one point in so many. step and zero: how values become whole numbers. low, high: anything beyond is a
+# mistake, so well clear of real values. Sea-level pressure under Tibet passes 1110 hPa in some winters.
 FIELDS = {
     'temperature': {'every': 1, 'step': .5, 'zero': 0, 'low': -100, 'high': 65},
     'wind': {'every': 2, 'step': .5, 'zero': 0, 'low': -120, 'high': 120},
-    'pressure': {'every': 2, 'step': .1, 'zero': 1000, 'low': 850, 'high': 1100},
+    'pressure': {'every': 2, 'step': .1, 'zero': 1000, 'low': 850, 'high': 1200},
 }
 
 
@@ -65,7 +66,7 @@ def get(url, first=None, last=None):
         headers['Range'] = f'bytes={first}-{last}'
     for wait in (3, 10, None):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as answer:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as answer:
                 if first is not None and answer.status != 206:
                     raise ValueError(f'{url}: asked for a part, got the whole file')
                 return answer.read()
@@ -177,13 +178,16 @@ def centres(pressure, ground):
         peaks = np.all([field >= around[1 + y:181 + y, 1 + x:361 + x] for y in (-1, 0, 1) for x in (-1, 0, 1)], 0) & (land < 1500)
         for y, x in np.argwhere(peaks):
             near = points @ points[y, x]
-            circle, ring = near > np.cos(np.radians(8)), (near < np.cos(np.radians(6))) & (near > np.cos(np.radians(8)))
+            within = near > np.cos(np.radians(8))
+            circle, ring = within & (land < 1500), within & (near < np.cos(np.radians(6)))
             stands = field[y, x] - field[ring].mean()
             if field[y, x] < field[circle].max() or stands < 2.5:
                 continue
             rows, columns = np.arange(max(0, 4 * y - 2), min(HEIGHT, 4 * y + 7)), np.arange(4 * x - 4, 4 * x + 5) % WIDTH
             part = pressure[np.ix_(rows, columns)]
             row, column = np.unravel_index(part.argmax() if high else part.argmin(), part.shape)
+            if ground[rows[row], columns[column]] > 2000:
+                continue
             east = columns[column] / 4
             found.append((-stands, [round(float(east - 360 if east > 180 else east), 2), round(float(90 - rows[row] / 4), 2), round(float(part[row, column])), high]))
     return [centre for _, centre in sorted(found)]
