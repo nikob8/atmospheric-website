@@ -89,11 +89,14 @@ function start() {
 
   const show = kinds => on => { for (const kind of kinds) outlines.hidden[on ? 'delete' : 'add'](kind); };
   const forecast = (id, name, note, more) => ({ id, name, note, on: false, set: on => { weather.set(id, on); timebar.refresh(); card.refresh(); }, ...more });
+  const aloft = id => { const where = weather.where(id); return `${where[0].toUpperCase()}${where.slice(1)}`; };
   menu = new Menu([
     { name: 'Weather', note: () => weather.forecast.note, layers: [
-      forecast('temperature', 'Temperature', '2 m above the ground', { not: ['wind'] }),
-      forecast('wind', 'Wind', '10 m above the ground', { not: ['temperature'] }),
-      forecast('pressure', 'Pressure', 'At sea level, a line every 4 hPa'),
+      forecast('temperature', 'Temperature', '2 m above the ground', { not: ['precipitation', 'wind', 'upper'] }),
+      forecast('precipitation', 'Precipitation', 'Rain, snow, freezing rain or ice pellets', { not: ['temperature', 'wind', 'upper'] }),
+      forecast('wind', 'Wind', () => aloft('wind'), { not: ['temperature', 'precipitation', 'upper'] }),
+      forecast('upper', 'Height, vorticity and wind', () => aloft('upper'), { not: ['temperature', 'precipitation', 'wind', 'pressure'] }),
+      forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
     ] },
     { name: 'Live', layers: [
       { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: true, set: on => { fires.on = on; card.refresh(); } },
@@ -145,9 +148,9 @@ function start() {
   let ratio = 1, controlBoxes = [];
   /** Where the controls are, so that names keep clear of them. */
   function measure() {
-    controlBoxes = ['menu-button', 'readout', 'zoom', 'card', 'key', 'time'].map(id => $(id).getBoundingClientRect())
+    controlBoxes = ['menu-button', 'readout', 'zoom', 'card', 'levels', 'key', 'time'].map(id => $(id).getBoundingClientRect())
       .map(b => [b.left, b.top, b.right, b.bottom]);
-    controlBoxes[1][2] = controlBoxes[1][0] + 290; // the readout's words, not its whole row
+    controlBoxes[1][2] = controlBoxes[1][0] + 370; // the readout's words, not its whole row
   }
 
   function draw(now) {

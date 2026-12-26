@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Black globe</title>
-<meta name="claude:search" content="An interactive black globe of the Earth with thin outlines of continents and countries on a black background. Drag to rotate it, scroll or pinch to zoom in anywhere. Live layers show fires seen by satellite and storms, and a tap on one opens a short card. Weather layers show the GFS forecast of temperature, wind and pressure for the next five days, with a time slider. A small Layers menu switches the layers, borders, US states, names, and day and night. Also called a 3D Earth, a weather globe, or a live fire and storm map.">
+<meta name="claude:search" content="An interactive black globe of the Earth with thin outlines of continents and countries on a black background. Drag to rotate it, scroll or pinch to zoom in anywhere. Live layers show fires seen by satellite and storms, and a tap on one opens a short card. Weather layers show the GFS forecast for the next five days, with a time slider: temperature, rain, snow, freezing rain and ice pellets, wind from the ground up to the jet stream, pressure, and geopotential height with vorticity at 850, 700, 500 and 300 mb. A small Layers menu switches the layers, borders, US states, names, and day and night. Also called a 3D Earth, a weather globe, or a live fire and storm map.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
@@ -38,11 +38,11 @@
     <a id="card-link" target="_blank" rel="noopener"></a>
     <button id="card-close" type="button" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9"/></svg></button>
   </section>
-  <div id="key" hidden>
-    <div id="key-bar"></div>
-    <div id="key-marks"></div>
-    <span id="key-unit"></span>
-  </div>
+  <fieldset id="levels" hidden>
+    <legend class="hidden">Level of the wind and heights</legend>
+    <div id="levels-row"></div>
+  </fieldset>
+  <div id="key" hidden></div>
   <section id="time" aria-label="Time of the forecast" hidden>
     <button id="time-play" type="button" aria-label="Play the forecast"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="play" d="M7 4.5v11l8.5-5.5z"/><path class="pause" d="M7.5 5v10M12.5 5v10"/></svg></button>
     <p><span id="time-when"></span><span id="time-ahead"></span></p>

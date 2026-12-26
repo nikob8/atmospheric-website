@@ -18,7 +18,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
@@ -45,7 +45,7 @@ jobs:
           restore-keys: gfs-
       - name: Fetch a new one, if there is one
         if: ${{ !cancelled() }}
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           python3 -m venv /tmp/python
           /tmp/python/bin/pip install --quiet --disable-pip-version-check -r tools/requirements.txt

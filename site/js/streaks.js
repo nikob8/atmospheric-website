@@ -22,6 +22,7 @@ export class Streaks {
   age = new Float32Array(MOST);
   tick = 0;
   time = 0;
+  pace = 1; // slower where winds are stronger, so that streaks stay about as long
 
   constructor(order) {
     const geometry = new InstancedBufferGeometry();
@@ -71,14 +72,14 @@ export class Streaks {
   /** Whether enough time has passed to move them on. */
   due(now) { return now - this.time >= TICK * 900; }
 
-  /** Move on by a piece. wind(lon, lat) gives the speeds eastward and northward in metres a second. */
+  /** Move on by a piece. wind(lon, lat) gives the speeds eastward and northward in metres a second, or null where there is none to show. */
   step(view, wind, now) {
     const { places, left, age, pieces, buffer } = this;
     this.time = now;
     this.tick++;
     const radius = view.focal / Math.sqrt(view.dist ** 2 - 1);
     const across = Math.min(view.width / 2, radius), down = Math.min(view.height / 2, radius);
-    const count = Math.min(MOST, Math.round(4 * across * down * .8 / ROOM)), reach = SPEED * TICK / view.scale;
+    const count = Math.min(MOST, Math.round(4 * across * down * .8 / ROOM)), reach = this.pace * SPEED * TICK / view.scale;
     const start = this.tick % TRAIL * MOST * FLOATS;
     const stay = Math.min(1, view.scale / (this.scale ?? view.scale)) ** 2; // zooming out crowds them, so some start again elsewhere
     this.scale = view.scale;
@@ -86,11 +87,13 @@ export class Streaks {
     for (let i = 0; i < count; i++) {
       const p = 3 * i, x = places[p], y = places[p + 1], z = places[p + 2];
       if (left[i]-- <= 0 || !(x || y || z) || stay < 1 && Math.random() > stay || (this.tick + i) % 8 === 0 && this.lost(view, x, y, z)) { this.start(view, i, across, down); continue; }
-      const lon = Math.atan2(x, z), [u, v] = wind(lon, Math.asin(y)), level = Math.max(1e-6, Math.hypot(x, z)), sl = x / level, cl = z / level;
+      const lon = Math.atan2(x, z), blowing = wind(lon, Math.asin(y));
+      if (!blowing) { this.start(view, i, across, down); continue; }
+      const [u, v] = blowing, level = Math.max(1e-6, Math.hypot(x, z)), sl = x / level, cl = z / level;
       let nx = x + (u * cl - v * y * sl) * reach, ny = y + v * level * reach, nz = z + (-u * sl - v * y * cl) * reach;
       const size = Math.hypot(nx, ny, nz);
       nx /= size; ny /= size; nz /= size;
-      const at = start + i * FLOATS, speed = Math.hypot(u, v);
+      const at = start + i * FLOATS, speed = Math.hypot(u, v) * this.pace;
       pieces[at] = x; pieces[at + 1] = y; pieces[at + 2] = z;
       pieces[at + 3] = nx; pieces[at + 4] = ny; pieces[at + 5] = nz;
       pieces[at + 6] = this.tick;

@@ -1,0 +1,156 @@
+// How the weather is drawn: the colours of each field, and lines through equal
+// values. weather.js decides what shows, and forecast.js has the numbers.
+
+import { ClampToEdgeWrapping, DataTexture, LinearFilter, Vector2 } from 'three';
+import { DAYLIGHT, shared } from './lines.js';
+import { Ramp } from './ramp.js';
+import { surface } from './surface.js';
+
+// Near black at freezing: blues below it and reds above it.
+export const TEMPERATURE = new Ramp([
+  [-50, [122, 158, 190]], [-30, [58, 108, 164]], [-15, [30, 72, 126]], [-5, [18, 42, 76]], [0, [18, 20, 26]],
+  [5, [44, 24, 24]], [15, [84, 36, 30]], [25, [122, 60, 34]], [32, [152, 92, 42]], [38, [178, 128, 62]], [45, [200, 176, 116]],
+]);
+// Metres a second. Light winds leave the globe black, and storms glow.
+export const WIND = new Ramp([
+  [0, [8, 30, 38], 0], [4, [8, 34, 42], .5], [10, [14, 66, 78]], [17.5, [30, 116, 118]], [25, [104, 166, 122]], [33, [196, 196, 112]], [45, [214, 206, 170]],
+]);
+// The same from 500 mb up, where the jet streams are.
+export const JET = new Ramp([
+  [0, [8, 30, 38], 0], [10, [8, 34, 42], .5], [22, [14, 66, 78]], [36, [30, 116, 118]], [50, [104, 166, 122]], [65, [196, 196, 112]], [90, [214, 206, 170]],
+]);
+// 0.00001 a second. More than 0 turns the way storms do, in either hemisphere.
+export const VORTICITY = new Ramp([
+  [-24, [62, 104, 150]], [-12, [30, 58, 92], .9], [-3, [16, 26, 40], .4], [0, [20, 16, 16], 0], [3, [44, 22, 14], .4], [10, [112, 46, 20], .95],
+  [20, [182, 84, 26]], [32, [222, 146, 54]], [48, [238, 208, 140]],
+]);
+
+/** Precipitation in mm an hour on the scale of its file: amount() in tools/update_weather.py. And back. */
+export const amount = rate => 10 * Math.log2(1 + rate / .1);
+export const rate = amount => .1 * (2 ** (amount / 10) - 1);
+const falling = (dark, middle, light) => new Ramp([
+  [amount(.1), dark, 0], [amount(.25), dark, .7], [amount(2), middle], [amount(12), light], [amount(80), light.map(x => Math.round(x + (255 - x) * .55))],
+]);
+// In the order of KINDS there. The middle colours stay apart for people who are colour-blind.
+export const KINDS = [
+  { name: 'Rain', ramp: falling([18, 54, 26], [74, 138, 58], [146, 204, 104]) },
+  { name: 'Snow', ramp: falling([28, 56, 86], [94, 158, 218], [178, 218, 250]) },
+  { name: 'Freezing rain', ramp: falling([74, 14, 36], [184, 34, 88], [246, 104, 150]) },
+  { name: 'Ice pellets', ramp: falling([48, 28, 92], [126, 86, 208], [186, 156, 248]) },
+];
+/** Their colours in one picture, a row for each. */
+const kinds = (() => {
+  const rows = KINDS.map(kind => kind.ramp.map.image), texels = new Uint8Array(rows[0].data.length * rows.length);
+  rows.forEach((row, i) => texels.set(row.data, i * row.data.length));
+  const map = new DataTexture(texels, rows[0].width, rows.length);
+  map.minFilter = map.magFilter = LinearFilter;
+  map.wrapS = map.wrapT = ClampToEdgeWrapping;
+  map.needsUpdate = true;
+  return map;
+})();
+
+const QUICK = `
+  vec4 smoothed(sampler2D map, vec2 at) { // in four looks, each a blend of four points by the graphics card
+    at = at * size - .5;
+    vec2 f = fract(at), i = at - f, g = 1. - f;
+    vec2 w0 = g * g * g / 6., w1 = 2. / 3. - f * f * (1. - f / 2.), w3 = f * f * f / 6., w2 = 1. - w0 - w1 - w3;
+    vec2 near = w0 + w1, far = w2 + w3, a = (i - .5 + w1 / near) / size, b = (i + 1.5 + w3 / far) / size;
+    return near.y * (near.x * texture2D(map, a) + far.x * texture2D(map, vec2(b.x, a.y)))
+      + far.y * (near.x * texture2D(map, vec2(a.x, b.y)) + far.x * texture2D(map, b));
+  }`;
+const EXACT = `
+  vec4 smoothed(sampler2D map, vec2 at) { // point by point: the card's own blending is too coarse for lines seen from close by
+    at = at * size - .5;
+    vec2 f = fract(at), g = 1. - f;
+    ivec2 i = ivec2(at - f), wide = ivec2(size);
+    vec4 x = vec4(g.x * g.x * g.x, 4. - f.x * f.x * (6. - 3. * f.x), 4. - g.x * g.x * (6. - 3. * g.x), f.x * f.x * f.x) / 6.;
+    vec4 y = vec4(g.y * g.y * g.y, 4. - f.y * f.y * (6. - 3. * f.y), 4. - g.y * g.y * (6. - 3. * g.y), f.y * f.y * f.y) / 6.;
+    vec4 sum = vec4(0.);
+    for (int row = 0; row < 4; row++) for (int column = 0; column < 4; column++) {
+      ivec2 point = ivec2((i.x + column - 1 + wide.x) % wide.x, clamp(i.y + row - 1, 0, wide.y - 1));
+      sum += x[column] * y[row] * texelFetch(map, point, 0);
+    }
+    return sum;
+  }`;
+
+/**
+ * Two moments of a field, blended, and smoothed between its points with a cubic B-spline, so that zooming in shows
+ * no squares. open() is 0 where the ground is higher than `level` metres, and 1 elsewhere or when level is 0.
+ */
+const blend = smoothed => `
+  uniform sampler2D before, after, ground;
+  uniform vec2 size;
+  uniform float mixed, shown, level;
+  ${smoothed}
+  vec2 place(vec3 p) {
+    float lon = atan(p.x, p.z), lat = atan(p.y, length(p.xz));
+    return vec2(lon / 6.283185307 + .5 / size.x, ((.5 - lat / 3.141592654) * (size.y - 1.) + .5) / size.y);
+  }
+  vec4 field(vec2 at) {
+    vec4 now = smoothed(after, at);
+    return mixed < 1. ? mix(smoothed(before, at), now, mixed) : now;
+  }
+  float open(vec2 at) { return level > 0. ? 1. - smoothstep(level - 90., level + 90., texture2D(ground, at).r) : 1.; }`;
+
+const uniforms = more => ({
+  before: { value: null }, after: { value: null }, size: { value: new Vector2(1, 1) }, mixed: { value: 1 }, shown: { value: 0 },
+  ground: { value: null }, level: { value: 0 }, ...more,
+});
+
+/** A field as colours, darker at night while the daylight layer is on. colour: the body of vec4 colour(vec4 f, vec3 p). */
+const colours = (colour, more, helpers = '') => surface({
+  order: 2, uniforms: uniforms({ sun: shared.sun, daylight: shared.daylight, ...more }),
+  paint: `
+    uniform vec3 sun;
+    uniform float daylight;
+    ${helpers}
+    ${DAYLIGHT}
+    ${blend(QUICK)}
+    float grain(vec2 q) { return fract(sin(dot(q, vec2(61.917, 24.713))) * 43758.5453) - .5; }
+    vec4 colour(vec4 f, vec3 p) { ${colour} }
+    vec4 paint(vec3 p, float h, float edge) {
+      vec2 at = place(p);
+      vec4 c = colour(field(at), p);
+      c.rgb *= mix(1., mix(.38, 1., day(p, sun)), daylight); // as much as the outlines, so that they still show
+      c.rgb = max(c.rgb + grain(gl_FragCoord.xy) / 255., 0.);
+      return c * edge * shown * open(at) * mix(1., .55, exp((h - 1.) / .012));
+    }`,
+});
+
+/** value: GLSL that turns the field f at the point p into a number on the scale. */
+export const shade = (ramp, value) => colours(`
+  float along = (${value} - range.x) / (range.y - range.x);
+  return texture2D(ramp, vec2(clamp(along, 0., 1.), .5));`,
+{ ramp: { value: ramp.map }, range: { value: new Vector2(ramp.low, ramp.high) } }, 'uniform sampler2D ramp; uniform vec2 range;');
+
+/** Give shade() another scale. */
+export function scale({ material: { uniforms: u } }, ramp) {
+  u.ramp.value = ramp.map;
+  u.range.value.set(ramp.low, ramp.high);
+}
+
+/** Precipitation: f holds how much there is of each kind. */
+export const mixture = () => colours(`
+  f *= 255.;
+  float sum = f.r + f.g + f.b + f.a, along = clamp((sum - range.x) / (range.y - range.x), 0., 1.);
+  if (sum < range.x) return vec4(0.);
+  return (texture2D(ramp, vec2(along, .125)) * f.r + texture2D(ramp, vec2(along, .375)) * f.g
+    + texture2D(ramp, vec2(along, .625)) * f.b + texture2D(ramp, vec2(along, .875)) * f.a) / sum;`,
+{ ramp: { value: kinds }, range: { value: new Vector2(KINDS[0].ramp.low, KINDS[0].ramp.high) } }, 'uniform sampler2D ramp; uniform vec2 range;');
+
+/** Lines through equal values, counted from the field's zero. apart: how far from line to line. strong: one in so many stands out. */
+export const contours = (apart, strong) => surface({
+  order: 3, uniforms: uniforms({ ratio: shared.ratio, apart: { value: apart }, strong: { value: strong } }),
+  paint: `
+    uniform float ratio, apart, strong;
+    ${blend(EXACT)}
+    vec4 paint(vec3 p, float h, float edge) {
+      vec2 at = place(p);
+      float v = field(at).r / apart, n = floor(v + .5), steep = length(vec2(dFdx(v), dFdy(v)));
+      float bold = mod(n, strong) == 0. ? 1. : 0., width = mix(1.1, 1.7, bold) * ratio;
+      float ink = clamp(width * .5 + .5 - abs(v - n) / max(steep, 1e-5), 0., 1.);
+      ink *= smoothstep(.45, .35, steep * ratio) * smoothstep(1., .97, h) * edge * open(at); // not where they would run together
+      ink *= mix(.55, .95, bold) * shown;
+      return vec4(vec3(.72, .62, .92) * ink, ink);
+    }`,
+});

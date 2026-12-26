@@ -31,8 +31,10 @@ again, open Actions, choose Site, and press Enable workflow.
 
 The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
 00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
-hour. The job downloads only the few fields the globe shows, about 190 MB, and shrinks them to 24 MB.
-The page fetches one time at a time, 80 to 240 kB for each layer. No server is needed for this.
+hour. The job downloads only the fields the globe shows, about 900 MB, and shrinks them to 107 MB. The
+site holds the last two forecasts, well within the 1 GB that GitHub Pages allows. The page fetches one
+time at a time, 90 to 450 kB for each layer. No server is needed for this. GitHub Pages is meant for up to
+100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
 
 A new version of GFS is planned for late 2027, and NOAA has said that its folders and file names will
 change. `FILE` in `tools/update_weather.py` is what to change then. Until that is done, the site keeps
@@ -40,7 +42,10 @@ the last forecast, says that it is old, and the job fails.
 
 | Layer | Source | Good to know |
 | --- | --- | --- |
-| Temperature, wind, pressure | [NOAA GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/), a point every 28 km | Every 3 hours, from now to 5 days ahead. A forecast, not a measurement, also for now. Wind and pressure are kept at every second point. Ripples of under 1 hPa are smoothed out of the pressure. |
+| Weather | [NOAA GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/), a point every 28 km | Every 3 hours, from now to 5 days ahead. A forecast, not a measurement, also for now. All but temperature and precipitation are kept at every second point. |
+| Precipitation | The same | How much falls at that moment, from 0.1 mm an hour, and as what. Snow is counted as water. For some showers, mostly in the tropics, the model does not say what falls: those are shown as rain, or as snow below 1.5 °C. |
+| Wind, height, vorticity at a level | The same | 850, 700, 500 and 300 mb, and 200 mb for wind. Where the ground is higher than a level in the standard atmosphere, nothing is shown. Vorticity is relative to the Earth, a little smoothed, and coloured so that turning the way storms do is orange in both hemispheres. That fades out within 3° of the equator, where neither way is a storm's. |
+| Pressure, height lines | The same | Ripples of under 1 mb, or 8 m, are smoothed out. Every second height line is stronger and says its height in tens of metres. |
 | Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/), VIIRS on NOAA-20 and NOAA-21 | Heat of any kind, so also volcanoes and gas flares. A few hours behind. Low-confidence detections are left out. A dot is a square of about a kilometre, and its card counts the detections in it. |
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
 | US storm warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Tornado and severe thunderstorm warnings only. |
@@ -55,9 +60,10 @@ None of these are for safety decisions.
 - `site/js/view.js`: where the camera is, and the maths between the screen and the Earth
 - `site/js/controls.js`: mouse, touch and keyboard
 - `site/js/fires.js`, `cyclones.js`, `warnings.js`: the live layers, each with a `feed.js`
-- `site/js/weather.js`: the weather layers. `forecast.js` has their data and the time that is showing,
-  `field-build.js` unpacks a file, `ramp.js` holds a colour scale, `streaks.js` draws the moving wind, and
-  `timebar.js` is the time slider and the key to the colours
+- `site/js/weather.js`: the weather layers and their levels. `weather-draw.js` has their colours and lines,
+  `forecast.js` their data and the time that is showing, `field-build.js` unpacks a file, `ramp.js` holds a
+  colour scale, `streaks.js` draws the moving wind, and `timebar.js` is the time slider, the key to the
+  colours and the picker for a level
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
@@ -78,7 +84,7 @@ None of these are for safety decisions.
 Call `changed()` whenever something should be drawn again. Nothing is drawn while nothing changes.
 
 Angles are in radians. Drawing order: 0 the black Earth, 1 daylight, 2 to 4 fields, 5 grid,
-10 to 13 outlines, 20 points, 21 storm lines. Of the weather, 2 is colours, 3 pressure lines and 4 wind.
+10 to 13 outlines, 20 points, 21 storm lines. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
 
 - **A field on a latitude and longitude grid**, such as a weather model, is a `surface()` with the
   data as a texture. Its shader gets the point on the Earth for every pixel, poles included.
@@ -93,10 +99,12 @@ Angles are in radians. Drawing order: 0 the black Earth, 1 daylight, 2 to 4 fiel
 
 ## Adding a weather field
 
-1. In `tools/update_weather.py`, add its GRIB messages to `MESSAGES` and how to store it to `FIELDS`. The
-   names of the messages are in the `.idx` file beside each GFS file. Convert its unit in `make()`.
-2. In `site/js/weather.js`, add a layer with `shade()`, a `Ramp` of colours, and its words in `key`,
-   `read()` and `words()`.
+1. In `tools/update_weather.py`, add its GRIB messages to `MESSAGES`, how to store it to `FIELDS`, and the
+   field itself to `make()`, in the unit you want. The names of the messages are in the `.idx` file beside
+   each GFS file.
+2. Add a `Ramp` of colours to `site/js/weather-draw.js`. In `site/js/weather.js`, add a layer with
+   `shade()`, and its words in `key`, `values()`, `read()` and `words()`. To add a level, add it to `LEVELS`
+   in both files, and to the layers that have it.
 3. In `main.js`, add it to the Weather group of the menu. Only one layer of colours can be on at a time, so
    list the others in its `not`. Lines may go over any of them.
 

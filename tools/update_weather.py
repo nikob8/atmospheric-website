@@ -5,7 +5,7 @@
     python3 tools/update_weather.py site/data/gfs
 
 Needs no keys. Does nothing when the folder already has the newest complete run,
-which takes a second to find out. A new run is about 190 MB to download and 24 MB
+which takes a second to find out. A new run is about 900 MB to download and 107 MB
 once shrunk. The folder changes only when the whole of a new run is ready, so if
 anything goes wrong the last forecast stays, with its own time on it.
 
@@ -17,12 +17,25 @@ index.json      {updated, folder, hours, fields, centres}: updated is when the r
                 [longitude, latitude, hPa, 1 for a high or 0 for a low], the most
                 pronounced first.
 <run>/<field>-<hour>.bin
-                One field: temperature in °C 2 m above the ground, wind in m/s
-                10 m above the ground (its eastward part, then its northward
-                part), or pressure in hPa at sea level, a little smoothed. Rows run from the north
-                pole to the south pole, and columns east from 0°. pack() says how
-                the numbers are written. The run before is kept too, for pages
-                that still have the last index.
+                One field, with rows from the north pole to the south pole, and
+                columns east from 0°. pack() says how the numbers are written. The
+                run before is kept too, for pages that still have the last index.
+                temperature     °C, 2 m above the ground
+                wind            m/s, 10 m above the ground: its eastward part, then
+                                its northward part. wind850 is the same where the
+                                pressure is 850 hPa, and so on.
+                pressure        hPa at sea level, a little smoothed
+                height500       metres above the sea where the pressure is 500 hPa,
+                                a little smoothed, and so on
+                vorticity500    how fast the wind there turns, relative to the Earth,
+                                in 0.00001 a second, a little smoothed. More than 0
+                                is anticlockwise.
+                precipitation   how much falls at that moment, as amount() writes it,
+                                then what it is: a number from KINDS, or 0
+<run>/ground.bin
+                The height of the ground in the model, in metres. Where it is above
+                the height of a pressure level, that level is under the ground, and
+                what the model says there means nothing.
 """
 import concurrent.futures
 import datetime as dt
@@ -44,19 +57,29 @@ SOURCES = (  # two public copies of NOAA's files, laid out the same way
 FILE = 'gfs.{0:%Y%m%d}/{0:%H}/atmos/gfs.t{0:%H}z.pgrb2.0p25.f{1:03d}'
 HOURS = range(3, 133, 3)  # a run is at least 3 hours old when it arrives, and this leaves 5 days after the next is due
 WIDTH, HEIGHT = 1440, 721  # a quarter of a degree
-MESSAGES = {
-    'temperature': ['TMP:2 m above ground'],
-    'wind': ['UGRD:10 m above ground', 'VGRD:10 m above ground'],
-    'pressure': ['PRMSL:mean sea level'],
-}
-GROUND = 'HGT:surface'
+LEVELS = (850, 700, 500, 300)  # hPa, which is the same as mb
+JET = 200  # and one more for the wind alone
+KINDS = {'CRAIN': 1, 'CSNOW': 2, 'CFRZR': 3, 'CICEP': 4}  # rain, snow, freezing rain, ice pellets
+WIND = 'UGRD', 'VGRD'
+MESSAGES = [
+    'TMP:2 m above ground', 'PRMSL:mean sea level', 'HGT:surface', *(f'{part}:10 m above ground' for part in WIND),
+    'PRATE:surface', *(f'{kind}:surface' for kind in KINDS),
+    *(f'{part}:{level} mb' for level in LEVELS for part in (*WIND, 'HGT', 'ABSV')), *(f'{part}:{JET} mb' for part in WIND),
+]
 # every: keep one point in so many. step and zero: how values become whole numbers. low, high: anything beyond is a
 # mistake, so well clear of real values. Sea-level pressure under Tibet passes 1110 hPa in some winters.
 FIELDS = {
     'temperature': {'every': 1, 'step': .5, 'zero': 0, 'low': -100, 'high': 65},
     'wind': {'every': 2, 'step': .5, 'zero': 0, 'low': -120, 'high': 120},
     'pressure': {'every': 2, 'step': .1, 'zero': 1000, 'low': 850, 'high': 1200},
+    'precipitation': {'every': 1, 'step': 1, 'zero': 0, 'low': 0, 'high': 255},
+    **{f'wind{level}': {'every': 2, 'step': .5 if level > 500 else 1, 'zero': 0, 'low': -180, 'high': 180} for level in (*LEVELS, JET)},
+    # The zero is the height in the tropics, where it changes so little that the page needs its fractions to draw a line.
+    **{f'height{level}': {'every': 2, 'step': .25, 'zero': zero, 'low': zero - 2500, 'high': zero + 2500} for level, zero in zip(LEVELS, (1500, 3120, 5880, 9600))},
+    **{f'vorticity{level}': {'every': 2, 'step': .5, 'zero': 0, 'low': -1000, 'high': 1000} for level in LEVELS},
+    'ground': {'every': 2, 'step': 20, 'zero': 0, 'low': -500, 'high': 9000},
 }
+PARTS = {name: 2 if name.startswith(('wind', 'precipitation')) else 1 for name in FIELDS}
 
 
 def get(url, first=None, last=None):
@@ -93,17 +116,18 @@ def newest(source, now):
 def messages(url, wanted):
     """The wanted messages of one GRIB file, found with the index beside it."""
     rows = [line.split(':') for line in get(url + '.idx').decode().splitlines()]
-    starts, found = [int(row[1]) for row in rows], {}
+    starts, places = [int(row[1]) for row in rows], {}
     for row, start in zip(rows, starts):
-        name = ':'.join(row[3:5])
-        if name in wanted and name not in found:
+        name, when = ':'.join(row[3:5]), row[5]
+        if name in wanted and name not in places and 'ave' not in when and 'acc' not in when:  # at that moment, not over some hours
             end = min((s for s in starts if s > start), default=None)
             if end is None:
                 raise ValueError(f'{url}: {name} is the last message, so its length is unknown')
-            found[name] = get(url, start, end - 1)
-    if len(found) < len(wanted):
-        raise ValueError(f'{url}: no {set(wanted) - set(found)}')
-    return found
+            places[name] = start, end - 1
+    if len(places) < len(wanted):
+        raise ValueError(f'{url}: no {set(wanted) - set(places)}')
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        return dict(zip(places, pool.map(lambda place: get(url, *place), places.values())))
 
 
 def read(message, valid):
@@ -141,7 +165,8 @@ def pack(parts, every, step, zero, low, high):
         off = whole - guess
         folded.append(np.where(off < 0, -2 * off - 1, 2 * off).astype('<u2'))
     numbers = np.stack(folded)
-    return zlib.compress((numbers & 255).astype(np.uint8).tobytes() + (numbers >> 8).astype(np.uint8).tobytes(), 9)
+    zip = zlib.compressobj(6, strategy=zlib.Z_FILTERED)  # as small as the slowest setting without it, in a seventh of the time
+    return zip.compress((numbers & 255).astype(np.uint8).tobytes() + (numbers >> 8).astype(np.uint8).tobytes()) + zip.flush()
 
 
 def blur(field, reach):
@@ -153,13 +178,13 @@ def blur(field, reach):
     return (total[size:, size:] - total[:-size, size:] - total[size:, :-size] + total[:-size, :-size]) / size ** 2
 
 
-def calm(pressure):
-    """Without the ripples of less than about 1 hPa, which would make the lines on the globe tremble.
+def calm(field, ripple):
+    """Without the ripples of less than about that much, which would make the lines on the globe tremble.
     Whatever differs more from its surroundings, such as the eye of a cyclone, stays as it is."""
     import numpy as np
-    smooth = blur(blur(blur(pressure, 2), 2), 2)
-    off = pressure - smooth
-    t = np.clip((np.abs(off) - .4) / 1.2, 0, 1)
+    smooth = blur(blur(blur(field, 2), 2), 2)
+    off = field - smooth
+    t = np.clip((np.abs(off) / ripple - .4) / 1.2, 0, 1)
     return smooth + off * t * t * (3 - 2 * t)
 
 
@@ -193,26 +218,68 @@ def centres(pressure, ground):
     return [centre for _, centre in sorted(found)]
 
 
+def amount(rate):
+    """Precipitation in mm an hour, on a scale with room for drizzle and for cloudbursts: every 10 steps are
+    about twice as much. 0.1 mm an hour is 10, 1 is 35, 10 is 67 and 100 is 100. Anything less than 0.1 is 0."""
+    import numpy as np
+    return np.where(rate < .1, 0, np.minimum(10 * np.log2(1 + np.maximum(rate, 0) / .1), 255))
+
+
+def kinds(flags, celsius):
+    """What falls at each point, as a number from KINDS. The model does not say so for some showers, mostly in
+    the tropics. Those are rain, or snow when it is cold."""
+    import numpy as np
+    kind = np.where(celsius > 1.5, KINDS['CRAIN'], KINDS['CSNOW'])
+    for name, number in KINDS.items():  # should there ever be two at once, the more dangerous one, which comes later
+        kind = np.where(flags[name] > .5, number, kind)
+    return kind
+
+
+def spin(absolute):
+    """Vorticity relative to the Earth, in 0.00001 a second, from the absolute one, which includes the Earth's own
+    turning. Without the finest grain, which hides the storms and fronts."""
+    import numpy as np
+    earth = 2 * 7.292115e-5 * np.sin(np.radians(90 - np.arange(HEIGHT) / 4))
+    return blur(blur((absolute - earth[:, None]) * 1e5, 1), 1)
+
+
 def make(source, run, hour, folder):
     """Write the files of one hour, and return its highs and lows."""
     url, valid = source + FILE.format(run, hour), run + dt.timedelta(hours=hour)
-    files = messages(url, [GROUND, *(name for names in MESSAGES.values() for name in names)])
-    values = {name: read(message, valid) for name, message in files.items()}
-    values['TMP:2 m above ground'] -= 273.15
-    values['PRMSL:mean sea level'] /= 100
-    found = centres(values['PRMSL:mean sea level'], values[GROUND])
-    values['PRMSL:mean sea level'] = calm(values['PRMSL:mean sea level'])
-    for name, field in FIELDS.items():
-        (folder / f'{name}-{hour}.bin').write_bytes(pack([values[m] for m in MESSAGES[name]], **field))
-    return found
+    values = {name: read(message, valid) for name, message in messages(url, MESSAGES).items()}
+    celsius, pressure, ground = values['TMP:2 m above ground'] - 273.15, values['PRMSL:mean sea level'] / 100, values['HGT:surface']
+    wind = lambda where: [values[f'{part}:{where}'] for part in WIND]
+    rate = amount(values['PRATE:surface'] * 3600)
+    kind = kinds({name: values[f'{name}:surface'] for name in KINDS}, celsius)
+    fields = {'temperature': [celsius], 'wind': wind('10 m above ground'), 'pressure': [calm(pressure, 1)], f'wind{JET}': wind(f'{JET} mb')}
+    fields['precipitation'] = [rate, kind * (rate > 0)]
+    for level in LEVELS:
+        fields[f'wind{level}'] = wind(f'{level} mb')
+        fields[f'height{level}'] = [calm(values[f'HGT:{level} mb'], 8)]  # 8 m are about 1 hPa
+        fields[f'vorticity{level}'] = [spin(values[f'ABSV:{level} mb'])]
+    for name, parts in fields.items():
+        (folder / f'{name}-{hour}.bin').write_bytes(pack(parts, **FIELDS[name]))
+    if hour == HOURS[0]:
+        (folder / 'ground.bin').write_bytes(pack([ground], **FIELDS['ground']))
+    return centres(pressure, ground)
+
+
+def shapes():
+    """What the page has to know to read each field. still: there is one file for all hours."""
+    size = lambda points, field: len(range(0, points, field['every']))
+    return {
+        name: {'width': size(WIDTH, f), 'height': size(HEIGHT, f), 'step': f['step'], 'zero': f['zero'], 'parts': PARTS[name]} | ({'still': True} if name == 'ground' else {})
+        for name, f in FIELDS.items()
+    }
+
+
+def files():
+    """The names of all files of a run."""
+    return {'ground.bin'} | {f'{name}-{hour}.bin' for name in FIELDS if name != 'ground' for hour in HOURS}
 
 
 def build(source, run, folder):
     """Make every file of a run in a folder, and return its index."""
-    fields = {
-        name: {'width': len(range(0, WIDTH, f['every'])), 'height': len(range(0, HEIGHT, f['every'])), 'step': f['step'], 'zero': f['zero'], 'parts': len(MESSAGES[name])}
-        for name, f in FIELDS.items()
-    }
     with concurrent.futures.ProcessPoolExecutor() as pool:
         jobs = [pool.submit(make, source, run, hour, folder) for hour in HOURS]
         try:
@@ -220,7 +287,7 @@ def build(source, run, folder):
         except Exception:
             pool.shutdown(cancel_futures=True)
             raise
-    return {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(HOURS), 'fields': fields, 'centres': found}
+    return {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(HOURS), 'fields': shapes(), 'centres': found}
 
 
 def held(path):
@@ -228,8 +295,7 @@ def held(path):
     try:
         last = json.loads((path / 'index.json').read_text(encoding='utf-8'))
         have = dt.datetime.fromisoformat(last['updated'].replace('Z', '+00:00'))
-        files = {f'{name}-{hour}.bin' for name in FIELDS for hour in HOURS}
-        if last['hours'] == list(HOURS) and files <= {f.name for f in (path / last['folder']).iterdir()}:
+        if last['hours'] == list(HOURS) and last['fields'] == shapes() and files() <= {f.name for f in (path / last['folder']).iterdir()}:
             return last, have
     except (OSError, ValueError, KeyError):
         pass
