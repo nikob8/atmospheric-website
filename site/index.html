@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Black globe</title>
+<meta name="claude:search" content="An interactive black globe of the Earth with thin outlines of continents and countries on a black background. Drag to rotate it, scroll or pinch to zoom in anywhere. Live layers show fires seen by satellite and storms, and a tap on one opens a short card. A small Layers menu switches the layers, borders, US states, names, and day and night. Also called a 3D Earth or a live fire and storm map.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<link rel="stylesheet" href="css/site.css">
+<script type="importmap">
+{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.min.js"}}
+</script>
+</head>
+<body>
+<h1 class="hidden">Interactive black globe</h1>
+<main>
+  <canvas id="globe" tabindex="0" role="application" aria-label="Globe. Arrow keys rotate, plus and minus zoom, zero shows the whole globe, Enter describes what is in the middle."></canvas>
+  <canvas id="names" aria-hidden="true"></canvas>
+  <p id="message" role="status">Loading the globe</p>
+</main>
+
+<div id="menu" hidden>
+  <button id="menu-button" type="button" aria-expanded="false" aria-controls="menu-panel">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3 17 7l-7 4-7-4zM3 10.5l7 4 7-4M3 14l7 4 7-4"/></svg>Layers
+  </button>
+  <form id="menu-panel" hidden>
+    <div id="menu-rows"></div>
+    <p>Not for safety decisions: follow your local authorities. Dashed lines mark disputed borders.</p>
+    <p>Fires from <a href="https://firms.modaps.eosdis.nasa.gov/">NASA FIRMS</a>, cyclones from <a href="https://www.gdacs.org/">GDACS</a>, US warnings from the National Weather Service through <a href="https://mesonet.agron.iastate.edu/">Iowa State University</a>, outlines from <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p>
+  </form>
+</div>
+
+<section id="card" tabindex="-1" aria-live="polite" hidden>
+  <h2 id="card-title"></h2>
+  <div id="card-lines"></div>
+  <a id="card-link" target="_blank" rel="noopener"></a>
+  <button id="card-close" type="button" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 5.5 9 9m0-9-9 9"/></svg></button>
+</section>
+
+<p id="readout"></p>
+
+<div id="zoom" hidden>
+  <button id="zoom-in" type="button" aria-label="Zoom in"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button>
+  <button id="zoom-out" type="button" aria-label="Zoom out"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg></button>
+  <button id="zoom-home" type="button" aria-label="Show the whole globe"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><ellipse cx="10" cy="10" rx="2.8" ry="6.5"/><path d="M3.5 10h13"/></svg></button>
+</div>
+
+<script type="module" src="js/main.js" onerror="document.getElementById('message').textContent='The globe did not load. Reload the page to try again.'"></script>
+</body>
+</html>

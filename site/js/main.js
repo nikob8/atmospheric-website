@@ -1,0 +1,184 @@
+import { Color, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import { Controls } from './controls.js';
+import { Cyclones } from './cyclones.js';
+import { Daylight } from './daylight.js';
+import { Fires } from './fires.js';
+import { Grid } from './grid.js';
+import { shared } from './lines.js';
+import { memory } from './memory.js';
+import { Card, Menu } from './menu.js';
+import { Names } from './names.js';
+import { Outlines } from './outlines.js';
+import { Overlay } from './overlay.js';
+import { body } from './surface.js';
+import { View } from './view.js';
+import { Warnings } from './warnings.js';
+
+const $ = id => document.getElementById(id);
+const RAD = Math.PI / 180;
+const COARSE = matchMedia('(pointer: coarse)').matches; // fingers
+
+function start() {
+  const canvas = $('globe');
+  let renderer;
+  try {
+    renderer = new WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+  } catch {
+    $('message').textContent = 'This browser could not start 3D graphics (WebGL 2), which the globe needs. Try another browser, or turn on hardware acceleration in its settings.';
+    return;
+  }
+  $('menu').hidden = $('zoom').hidden = false;
+  renderer.setClearColor(new Color(0, 0, 0), 1);
+
+  const view = new View(), scene = new Scene();
+  const camera = new PerspectiveCamera(view.fov, 1, .01, 100);
+  camera.rotation.order = 'YXZ';
+
+  // The frame loop runs only while something changes, so a still globe costs nothing.
+  let frame = 0, last = 0, menu = null;
+  const changed = () => { frame ||= requestAnimationFrame(draw); };
+  const arrived = () => { menu?.refresh(); card.refresh(); changed(); };
+
+  const overlay = new Overlay($('names'));
+  const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);
+  const fires = new Fires(arrived), cyclones = new Cyclones(arrived), warnings = new Warnings(arrived);
+  scene.add(body(), daylight.mesh, grid.group, outlines.group, fires.group, warnings.group, cyclones.group);
+
+  const card = new Card(() => { measure(); changed(); });
+  let pointer = null, hint = COARSE ? 'Drag to rotate, pinch to zoom' : 'Drag to rotate, scroll to zoom';
+  const controls = new Controls(canvas, view, {
+    changed,
+    touched() { hint = ''; $('layer-spin').checked = false; },
+    pointed(p) { pointer = p; if (p && frame === 0) changed(); },
+    tapped(p) {
+      const reach = COARSE ? 22 : 12, place = view.unproject(...p);
+      const near = reach / view.scale;
+      card.show(cyclones.about(p, view, reach) ?? warnings.about(p, view, reach) ?? (place && (() => fires.about(place, near))));
+      if (!place || $('card').hidden) return;
+      const box = $('card').getBoundingClientRect();
+      const under = p[0] > box.left - 20 && p[0] < box.right + 20 && p[1] > box.top - 20 && p[1] < box.bottom + 20;
+      if (under) controls.bring(place, p[0], box.top / 2); // out from under the card
+    },
+  });
+
+  // Layers, as the menu shows them. menu.js says what each may hold.
+
+  const show = kinds => on => { for (const kind of kinds) outlines.hidden[on ? 'delete' : 'add'](kind); };
+  menu = new Menu([
+    { name: 'Live', layers: [
+      { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: true, set: on => { fires.on = on; card.refresh(); } },
+      {
+        id: 'cyclones', name: 'Cyclones', on: true, set: on => { cyclones.on = on; card.refresh(); },
+        note: () => `Hurricanes, typhoons and tropical storms. ${cyclones.feed.fresh && !cyclones.list.length ? 'None active. ' : ''}${cyclones.feed.note}`,
+        list: () => cyclones.list.map(c => ({
+          name: c.name, detail: c.speed, at: c.at,
+          go: () => {
+            card.show(cyclones.describer(c));
+            const box = $('card').getBoundingClientRect(), beside = box.top < view.height / 2 + 30 && box.right > view.width / 2 - 30;
+            controls.bring(c, beside ? (box.right + view.width) / 2 : view.width / 2, view.height / 2, 1 + (view.fitDist - 1) / Math.max(3, Math.min(view.zoom, 8)));
+            if (view.width < 700) { menu.show(false); $('card').focus({ preventScroll: true }); }
+          },
+        })),
+      },
+      {
+        id: 'warnings', name: 'US storm warnings', on: true, set: on => { warnings.on = on; card.refresh(); },
+        note: () => `Tornado and severe thunderstorm. ${warnings.feed.fresh ? `${warnings.list.length || 'None'} in force. ` : ''}${warnings.feed.note}`,
+      },
+    ] },
+    { name: 'Map', layers: [
+      { id: 'borders', name: 'Country borders', on: true, set: show(['border', 'disputed']) },
+      { id: 'states', name: 'US states', on: true, set: on => { show(['state'])(on); names.states = on; } },
+      { id: 'names', name: 'Names', note: 'Appear as you zoom in', on: true, set: on => { names.on = on; } },
+      { id: 'grid', name: 'Latitude and longitude', on: false, set: on => { grid.on = on; } },
+      { id: 'daylight', name: 'Day and night', note: 'Sunlight and twilight right now', on: false, set: on => { daylight.on = on; } },
+      { id: 'spin', name: 'Slow spin', on: false, set: on => { if (on) controls.take(); controls.spinning = on; }, forget: true },
+    ] },
+  ], changed);
+
+  canvas.addEventListener('pointerdown', () => menu.show(false));
+  $('zoom-in').addEventListener('click', () => controls.zoomBy(1.9));
+  $('zoom-out').addEventListener('click', () => controls.zoomBy(1 / 1.9));
+  $('zoom-home').addEventListener('click', () => controls.home());
+
+  // Drawing
+
+  const coordinate = (value, plus, minus, digits) => `${Math.abs(value / RAD).toFixed(digits)}° ${value >= 0 ? plus : minus}`;
+  function read() {
+    const place = pointer && view.unproject(...pointer), digits = view.scale > 6000 ? 2 : 1;
+    return place ? `${coordinate(place.lat, 'N', 'S', digits)}, ${coordinate(place.lon, 'E', 'W', digits)}` : hint;
+  }
+
+  let ratio = 1, controlBoxes = [];
+  /** Where the controls are, so that names keep clear of them. */
+  function measure() {
+    controlBoxes = ['menu-button', 'readout', 'zoom', 'card'].map(id => $(id).getBoundingClientRect())
+      .map(b => [b.left, b.top, Math.min(b.right, b.left + 320), b.bottom]);
+    controlBoxes[1][2] = controlBoxes[1][0] + 200; // the readout's words, not its whole row
+  }
+
+  function draw(now) {
+    frame = 0;
+    if (ratio !== Math.min(devicePixelRatio || 1, 2)) { resize(); return; } // moved to another screen
+    const dt = Math.min(.05, last ? (now - last) / 1000 : .016);
+    let moving = controls.step(dt);
+    camera.position.set(0, 0, 0);
+    camera.rotation.set(-view.lat, view.lon, 0);
+    camera.translateZ(view.dist);
+    camera.updateMatrixWorld();
+    shared.scale.value = view.scale;
+    moving = outlines.update(view, camera, dt) || moving;
+    moving = daylight.update(dt) || moving;
+    grid.update(view);
+    fires.update(view);
+    overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, names]);
+    renderer.render(scene, camera);
+    if (outlines.ready) $('message').textContent = '';
+    const words = read();
+    if ($('readout').textContent !== words) $('readout').textContent = words;
+    last = moving ? now : 0;
+    if (moving) changed();
+    else memory.set('sessionStorage', 'globe.view', { lon: view.lon, lat: view.lat, zoom: view.zoom });
+  }
+
+  function resize() {
+    if (!canvas.clientWidth) return; // hidden, as in a closed panel
+    ratio = Math.min(devicePixelRatio || 1, 2);
+    view.resize(canvas.clientWidth, canvas.clientHeight);
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(view.width, view.height, false);
+    renderer.getDrawingBufferSize(shared.screen.value);
+    shared.ratio.value = ratio;
+    camera.aspect = view.width / view.height;
+    camera.updateProjectionMatrix();
+    measure();
+    if (frame) cancelAnimationFrame(frame);
+    draw(performance.now()); // at once, so resizing does not flicker
+  }
+
+  // Open on the reader's own part of the world, going by their clock, or where they left off.
+
+  view.resize(canvas.clientWidth, canvas.clientHeight);
+  const before = memory.get('sessionStorage', 'globe.view');
+  if (before && [before.lon, before.lat, before.zoom].every(Number.isFinite)) {
+    view.set(before.lon, before.lat, 1 + (view.fitDist - 1) / before.zoom);
+  } else {
+    view.set(-new Date().getTimezoneOffset() / 4 * RAD, 20 * RAD, view.fitDist);
+    controls.spinning = $('layer-spin').checked = !controls.still.matches;
+  }
+
+  new ResizeObserver(resize).observe(canvas);
+  canvas.addEventListener('webglcontextrestored', changed);
+  setInterval(() => { // the sun moves, warnings run out, and storms end
+    const over = [warnings.expire(), cyclones.expire()].includes(true);
+    if (over || daylight.on) changed();
+    menu.refresh();
+    card.refresh();
+  }, 30000);
+
+  outlines.load(outlines.levels[0]).catch(error => {
+    console.warn(error);
+    $('message').textContent = 'The outlines did not load. Reload the page to try again.';
+  });
+}
+
+start();
