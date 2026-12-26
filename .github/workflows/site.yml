@@ -28,7 +28,7 @@ jobs:
         id: pages
       - name: Start from the live files the site has now, in case a source is down
         run: |
-          for file in fires cyclones clouds; do
+          for file in fires cyclones clouds clouds-past; do
             curl -sfL "${{ steps.pages.outputs.base_url }}/data/$file.json" -o "/tmp/$file.json" && mv "/tmp/$file.json" "site/data/$file.json" || true
           done
       - name: Fetch new ones

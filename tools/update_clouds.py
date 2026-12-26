@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fetch the newest satellite picture of the Earth's clouds: clouds.json.
+"""Fetch the newest satellite picture of the Earth's clouds, and those of the hours before:
+clouds.json and clouds-past.json.
 
     pip install -r tools/requirements.txt
     python3 tools/update_clouds.py site/data
@@ -9,7 +10,7 @@ one picture an hour, GMGSI, about 40 minutes after the hour. It shows how warm
 the Earth looks from space. A cloud looks colder than the ground below it, so
 this compares the picture with the temperature of the ground and the sea in the
 GFS weather model at the same hour. Without that, Siberia in winter would look
-like one big cloud. When anything goes wrong, the last file is left as it is.
+like one big cloud. When anything goes wrong, the last files are left as they are.
 
 clouds.json     {updated, west, north, south, picture}: updated is when the
                 satellites looked. picture is a WebP image in base64, black
@@ -18,8 +19,18 @@ clouds.json     {updated, west, north, south, picture}: updated is when the
                 west, and its rows are evenly spaced on a Mercator map between
                 the latitudes north and south. The satellites do not see the
                 poles, so the clouds fade out towards the top and the bottom.
+clouds-past.json
+                {updated, steps: [{time, picture, reach, flow}]}: the same for up
+                to three hours before, oldest first, on the same map. updated is
+                that of the clouds.json it belongs to. flow is how the clouds move
+                from this picture to the next one, or from the last one to that in
+                clouds.json, so that the page can fill in the time between. It is a
+                lossless WebP image, in which red less 128, times reach, is how far
+                they go east, as a share of the width of the picture. Green is the
+                same for how far they go south, as a share of its height.
 """
 import base64
+import concurrent.futures
 import datetime as dt
 import io
 import json
@@ -30,9 +41,13 @@ import sys
 from update_weather import FILE, SOURCES, UTC, get, messages, newest, read
 
 BUCKET = 'https://noaa-gmgsi-pds.s3.amazonaws.com/'
-HOURS = 6  # to look back for a good picture
+HOURS = 5  # to look at, so that one may be missing or damaged
+PAST = 3  # hours of movement
+FASTEST = 300  # km/h, so that a cloud that comes or goes is not taken for one that moved
 WIDTH, QUALITY = 4096, 55
 AROUND = 5000  # columns in a full circle, though most files leave out the last one
+SMALL = 1250, 750  # to find the movement in
+FLOW = 625, 375  # to write it down in
 FADE = 62, 70  # degrees from the equator where the clouds start to fade, and where they are gone
 GROUND, LAND, ICE = 'TMP:surface', 'LAND:surface', 'ICEC:surface'
 
@@ -41,7 +56,11 @@ def pictures(now):
     """The time and address of each picture of the last hours, newest first."""
     for back in range(HOURS):
         when = (now - dt.timedelta(hours=back)).replace(minute=0, second=0, microsecond=0)
-        listing = get(f'{BUCKET}?list-type=2&prefix=GMGSI_LW/{when:%Y/%m/%d/%H}/').decode()
+        try:
+            listing = get(f'{BUCKET}?list-type=2&prefix=GMGSI_LW/{when:%Y/%m/%d/%H}/').decode()
+        except Exception as error:  # the other hours may do
+            print(f'clouds: {when:%d %b %H:%M} UTC: {error!r}', file=sys.stderr)
+            continue
         keys = sorted(re.findall(r'<Key>([^<>&]+\.nc)</Key>', listing))
         if keys:
             yield when, BUCKET + keys[-1]
@@ -105,7 +124,7 @@ def cover(warmth, lat, lon, temperature, solid):
 
 
 def picture(amount):
-    """As a WebP image with the whole circle in it."""
+    """As an image with the whole circle in it."""
     import numpy as np
     from PIL import Image
     grey = np.rint(amount * 255).astype(np.uint8)
@@ -113,14 +132,39 @@ def picture(amount):
         grey = np.hstack([grey, grey[:, -1:]])
     edge = 8  # columns from the other side, so that the ends meet
     image = Image.fromarray(np.pad(grey, ((0, 0), (edge, edge)), 'wrap'))
-    image = image.resize((WIDTH, round(WIDTH * grey.shape[0] / AROUND)), Image.LANCZOS, (edge, 0, edge + AROUND, grey.shape[0]))
+    return image.resize((WIDTH, round(WIDTH * grey.shape[0] / AROUND)), Image.LANCZOS, (edge, 0, edge + AROUND, grey.shape[0]))
+
+
+def webp(image, **how):
     out = io.BytesIO()
-    image.save(out, 'WEBP', quality=QUALITY, method=5)
-    return out.getvalue()
+    image.save(out, 'WEBP', **how)
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def movement(before, after, hours, lat):
+    """How the clouds move from one small picture to the next: the reach and the flow of clouds-past.json. The
+    movement is followed both ways and averaged, so that it suits the moments in between. hours is the time
+    between them, and lat has the latitudes of the rows of the pictures."""
+    import cv2
+    import numpy as np
+    from PIL import Image
+    edge = 100  # columns from the other side, for clouds that cross it
+    a, b = (np.pad(np.asarray(image), ((0, 0), (edge, edge)), 'wrap') for image in (before, after))
+    follow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    flow = (follow.calc(a, b, None) - follow.calc(b, a, None))[:, edge:-edge] / 2 / SMALL[0]  # in widths of the picture
+    most = FASTEST * hours / (40075 * np.cos(np.radians(lat)))
+    flow /= np.maximum(1, np.hypot(flow[..., 0], flow[..., 1]) / most[:, None])[..., None]
+    flow[..., 1] *= SMALL[0] / SMALL[1]
+    flow = cv2.resize(flow, FLOW, interpolation=cv2.INTER_AREA)
+    reach = max(float(np.abs(flow).max()) / 127, 1e-6)
+    steps = np.rint(flow / reach + 128).astype(np.uint8)
+    return {'reach': round(reach, 8), 'flow': webp(Image.fromarray(np.dstack([steps, steps[..., :1] * 0])), lossless=True, quality=60)}
 
 
 def make(when, url):
+    """One picture: what clouds.json says about it, and a small copy to find the movement in."""
     import numpy as np
+    from PIL import Image
     warmth, lat, lon = look(get(url))
     lost = np.isnan(warmth[np.abs(lat) < 60]).mean()
     if lost > .02:
@@ -131,31 +175,69 @@ def make(when, url):
     return {
         'updated': f'{when:%Y-%m-%dT%H:%M:%SZ}', 'west': round(float(lon[0] - 180 / AROUND), 4),
         'north': edge(mercator(lat[0]) + half), 'south': edge(mercator(lat[-1]) - half),
-        'picture': base64.b64encode(image).decode(),
-    }
+        'picture': webp(image, quality=QUALITY, method=5),
+    }, image.resize(SMALL, Image.BOX)
+
+
+def past(made):
+    """The steps of clouds-past.json from pictures in order of time, the last of which is the newest."""
+    import numpy as np
+    place = lambda data: [data[k] for k in ('west', 'north', 'south')]
+    newest = made[-1][0]
+    made = [m for m in made if place(m[0]) == place(newest)]
+    hours = lambda one, other: (moment(other) - moment(one)).total_seconds() / 3600
+    top, bottom = mercator(newest['north']), mercator(newest['south'])
+    lat = np.degrees(np.arctan(np.sinh(top + (bottom - top) * (np.arange(SMALL[1]) + .5) / SMALL[1])))
+    return {'updated': newest['updated'], 'steps': [
+        {'time': data['updated'], 'picture': data['picture'], **movement(small, after, hours(data, later), lat)}
+        for (data, small), (later, after) in zip(made, made[1:])
+    ]}
+
+
+def moment(data):
+    return dt.datetime.fromisoformat(data['updated'].replace('Z', '+00:00'))
+
+
+def held(file):
+    """When the satellites looked, for a file we have, or None."""
+    try:
+        return moment(json.loads(file.read_text(encoding='utf-8')))
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def steps(file, when):
+    """The hours in the clouds-past.json we have, if it belongs to the picture of that time."""
+    if held(file) != when:
+        return set()
+    return {moment({'updated': step['time']}) for step in json.loads(file.read_text(encoding='utf-8')).get('steps', [])}
 
 
 def main(folder):
-    file, now = pathlib.Path(folder) / 'clouds.json', dt.datetime.now(UTC)
-    try:
-        have = dt.datetime.fromisoformat(json.loads(file.read_text(encoding='utf-8'))['updated'].replace('Z', '+00:00'))
-    except (OSError, ValueError, KeyError):
-        have = None
-    try:
-        for when, url in pictures(now):
-            if have and when <= have:
-                print(f'clouds: already has the newest picture, {have:%d %b %H:%M} UTC')
-                return
+    now, newest, before = dt.datetime.now(UTC), pathlib.Path(folder) / 'clouds.json', pathlib.Path(folder) / 'clouds-past.json'
+    have, made, last = held(newest), {}, None
+    write = lambda file, data: file.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8')
+    there = list(pictures(now))
+    if have and there and there[0][0] <= have and steps(before, have) >= {when for when, _ in there if dt.timedelta() < have - when <= dt.timedelta(hours=PAST)}:
+        print(f'clouds: already has the newest picture, {have:%d %b %H:%M} UTC')
+        return
+    with concurrent.futures.ProcessPoolExecutor(HOURS) as pool:  # side by side, because most of the time goes into waiting when something is wrong
+        for when, job in [(when, pool.submit(make, when, url)) for when, url in there]:  # newest first
             try:
-                text = json.dumps(make(when, url), separators=(',', ':'))
-            except Exception as error:  # an hour earlier may be whole
+                made[when] = job.result()
+            except Exception as error:
                 print(f'clouds: {when:%d %b %H:%M} UTC: {error!r}', file=sys.stderr)
                 continue
-            file.write_text(text, encoding='utf-8')
-            print(f'clouds: {when:%d %b %H:%M} UTC, {len(text) // 1024} kB')
-            return
-    except Exception as error:
-        print(f'clouds: {error!r}', file=sys.stderr)
+            if not last and (not have or when >= have):  # at once, in case the older ones take too long
+                last = when
+                print(f'clouds: {when:%d %b %H:%M} UTC, {write(newest, made[when][0]) // 1024} kB')
+    if last:
+        try:
+            size = write(before, past([made[when] for when in sorted(made) if last - when <= dt.timedelta(hours=PAST)]))
+            print(f'clouds: the hours before, {size // 1024} kB')
+        except Exception as error:  # the page can do without
+            print(f'clouds: no movement: {error!r}', file=sys.stderr)
+        return
     if have and now - have < dt.timedelta(hours=6):  # the next try is soon enough
         print(f'::warning::Kept the clouds of {have:%d %b %H:%M} UTC, because a newer picture did not arrive.')
         return

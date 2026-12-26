@@ -6,4 +6,5 @@ eccodeslib==2.50.2.38; sys_platform != 'win32'
 eckitlib==2.5.1.38; sys_platform != 'win32'
 h5py==3.16.0
 numpy==2.5.5
+opencv-python-headless==5.1.0.95
 pillow==13.0.0

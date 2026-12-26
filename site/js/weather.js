@@ -83,6 +83,12 @@ export class Weather {
 
   get on() { return Object.values(this.layers).some(l => l.on); }
 
+  /** Whether some is switched on that has not been shown yet, and may still arrive. */
+  get coming() {
+    const { forecast } = this;
+    return this.on && !forecast.shown && !forecast.failed && !forecast.feed.failed && (!forecast.index || forecast.usable);
+  }
+
   /** The layer that is on and has levels, if there is one. There is never more than one, because each has its own colours. */
   get levelled() { return Object.values(this.layers).find(l => l.on && l.levels.length); }
 
