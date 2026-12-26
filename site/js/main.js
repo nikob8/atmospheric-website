@@ -11,8 +11,10 @@ import { Names } from './names.js';
 import { Outlines } from './outlines.js';
 import { Overlay } from './overlay.js';
 import { body } from './surface.js';
+import { Timebar } from './timebar.js';
 import { View } from './view.js';
 import { Warnings } from './warnings.js';
+import { Weather } from './weather.js';
 
 const $ = id => document.getElementById(id);
 const RAD = Math.PI / 180;
@@ -34,37 +36,65 @@ function start() {
   const camera = new PerspectiveCamera(view.fov, 1, .01, 100);
   camera.rotation.order = 'YXZ';
 
-  // The frame loop runs only while something changes, so a still globe costs nothing.
-  let frame = 0, last = 0, menu = null;
-  const changed = () => { frame ||= requestAnimationFrame(draw); };
+  // The frame loop runs only while something changes, so a still globe costs nothing. While only the
+  // wind moves, stale is false, and half the frames are enough.
+  let frame = 0, last = 0, drawn = 0, stale = true, menu = null;
+  const again = () => { frame ||= requestAnimationFrame(draw); };
+  const changed = () => { stale = true; again(); };
   const arrived = () => { menu?.refresh(); card.refresh(); changed(); };
 
   const overlay = new Overlay($('names'));
   const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);
   const fires = new Fires(arrived), cyclones = new Cyclones(arrived), warnings = new Warnings(arrived);
-  scene.add(body(), daylight.mesh, grid.group, outlines.group, fires.group, warnings.group, cyclones.group);
+  const weather = new Weather(arrived, () => card.refresh());
+  scene.add(body(), daylight.mesh, weather.group, grid.group, outlines.group, fires.group, warnings.group, cyclones.group);
 
-  const card = new Card(() => { measure(); changed(); });
+  const card = new Card(() => { measure(); changed(); }), timebar = new Timebar(weather, () => { measure(); changed(); });
+  /** The fires at a place, or else its weather. */
+  const about = (place, near) => {
+    const name = where(place);
+    return () => {
+      const fire = fires.about(place, near);
+      return fire ? { ...fire, lines: [...fire.lines, ...weather.lines(place)] } : weather.about(place, name);
+    };
+  };
+  let moving = 0;
+  const settle = () => { clearTimeout(moving); $('card').style.pointerEvents = ''; };
+  /** The middle of the larger part of the globe that the card leaves free: above it or to its right. */
+  const clear = box => {
+    const radius = view.focal / Math.sqrt(view.dist ** 2 - 1), x = view.width / 2, y = view.height / 2;
+    const top = Math.max(0, y - radius), right = Math.min(view.width, x + radius);
+    return box.top - top > right - box.right ? [x, (top + box.top) / 2] : [(box.right + right) / 2, y];
+  };
   let pointer = null, hint = COARSE ? 'Drag to rotate, pinch to zoom' : 'Drag to rotate, scroll to zoom';
   const controls = new Controls(canvas, view, {
     changed,
-    touched() { hint = ''; $('layer-spin').checked = false; },
+    touched() { hint = ''; $('layer-spin').checked = false; settle(); },
     pointed(p) { pointer = p; if (p && frame === 0) changed(); },
     tapped(p) {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
       const near = reach / view.scale;
-      card.show(cyclones.about(p, view, reach) ?? warnings.about(p, view, reach) ?? (place && (() => fires.about(place, near))));
+      card.show(cyclones.about(p, view, reach) ?? warnings.about(p, view, reach) ?? (place && about(place, near)));
       if (!place || $('card').hidden) return;
       const box = $('card').getBoundingClientRect();
       const under = p[0] > box.left - 20 && p[0] < box.right + 20 && p[1] > box.top - 20 && p[1] < box.bottom + 20;
-      if (under) controls.bring(place, p[0], box.top / 2); // out from under the card
+      if (!under) return;
+      // Out from under the card, unless this is the first half of a double click, which must reach the globe.
+      $('card').style.pointerEvents = 'none';
+      moving = setTimeout(() => { settle(); controls.bring(place, ...clear(box)); }, 300);
     },
   });
 
   // Layers, as the menu shows them. menu.js says what each may hold.
 
   const show = kinds => on => { for (const kind of kinds) outlines.hidden[on ? 'delete' : 'add'](kind); };
+  const forecast = (id, name, note, more) => ({ id, name, note, on: false, set: on => { weather.set(id, on); timebar.refresh(); card.refresh(); }, ...more });
   menu = new Menu([
+    { name: 'Weather', note: () => weather.forecast.note, layers: [
+      forecast('temperature', 'Temperature', '2 m above the ground', { not: ['wind'] }),
+      forecast('wind', 'Wind', '10 m above the ground', { not: ['temperature'] }),
+      forecast('pressure', 'Pressure', 'At sea level, a line every 4 hPa'),
+    ] },
     { name: 'Live', layers: [
       { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: true, set: on => { fires.on = on; card.refresh(); } },
       {
@@ -93,7 +123,7 @@ function start() {
       { id: 'daylight', name: 'Day and night', note: 'Sunlight and twilight right now', on: false, set: on => { daylight.on = on; } },
       { id: 'spin', name: 'Slow spin', on: false, set: on => { if (on) controls.take(); controls.spinning = on; }, forget: true },
     ] },
-  ], changed);
+  ], () => { if (!weather.on && $('card').hidden) card.show(null); changed(); }); // or a card about the weather would return with it
 
   canvas.addEventListener('pointerdown', () => menu.show(false));
   $('zoom-in').addEventListener('click', () => controls.zoomBy(1.9));
@@ -103,21 +133,26 @@ function start() {
   // Drawing
 
   const coordinate = (value, plus, minus, digits) => `${Math.abs(value / RAD).toFixed(digits)}° ${value >= 0 ? plus : minus}`;
+  function where({ lon, lat }) {
+    const digits = view.scale > 6000 ? 2 : 1;
+    return `${coordinate(lat, 'N', 'S', digits)}, ${coordinate(lon, 'E', 'W', digits)}`;
+  }
   function read() {
-    const place = pointer && view.unproject(...pointer), digits = view.scale > 6000 ? 2 : 1;
-    return place ? `${coordinate(place.lat, 'N', 'S', digits)}, ${coordinate(place.lon, 'E', 'W', digits)}` : hint;
+    const place = pointer && view.unproject(...pointer);
+    return place ? [where(place), weather.read(place)].filter(Boolean).join(' · ') : hint;
   }
 
   let ratio = 1, controlBoxes = [];
   /** Where the controls are, so that names keep clear of them. */
   function measure() {
-    controlBoxes = ['menu-button', 'readout', 'zoom', 'card'].map(id => $(id).getBoundingClientRect())
-      .map(b => [b.left, b.top, Math.min(b.right, b.left + 320), b.bottom]);
-    controlBoxes[1][2] = controlBoxes[1][0] + 200; // the readout's words, not its whole row
+    controlBoxes = ['menu-button', 'readout', 'zoom', 'card', 'key', 'time'].map(id => $(id).getBoundingClientRect())
+      .map(b => [b.left, b.top, b.right, b.bottom]);
+    controlBoxes[1][2] = controlBoxes[1][0] + 290; // the readout's words, not its whole row
   }
 
   function draw(now) {
     frame = 0;
+    if (!stale && now - drawn < 30) { again(); return; }
     if (ratio !== Math.min(devicePixelRatio || 1, 2)) { resize(); return; } // moved to another screen
     const dt = Math.min(.05, last ? (now - last) / 1000 : .016);
     let moving = controls.step(dt);
@@ -130,14 +165,18 @@ function start() {
     moving = daylight.update(dt) || moving;
     grid.update(view);
     fires.update(view);
-    overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, names]);
+    moving = weather.update(view, dt, now, moving) || moving;
+    if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, names]); }
     renderer.render(scene, camera);
     if (outlines.ready) $('message').textContent = '';
     const words = read();
     if ($('readout').textContent !== words) $('readout').textContent = words;
-    last = moving ? now : 0;
+    drawn = now;
+    last = moving || weather.blowing ? now : 0;
+    if (!moving && stale) memory.set('sessionStorage', 'globe.view', { lon: view.lon, lat: view.lat, zoom: view.zoom });
+    stale = false;
     if (moving) changed();
-    else memory.set('sessionStorage', 'globe.view', { lon: view.lon, lat: view.lat, zoom: view.zoom });
+    else if (weather.blowing) again();
   }
 
   function resize() {
@@ -152,6 +191,7 @@ function start() {
     camera.updateProjectionMatrix();
     measure();
     if (frame) cancelAnimationFrame(frame);
+    stale = true;
     draw(performance.now()); // at once, so resizing does not flicker
   }
 
@@ -171,6 +211,7 @@ function start() {
   setInterval(() => { // the sun moves, warnings run out, and storms end
     const over = [warnings.expire(), cyclones.expire()].includes(true);
     if (over || daylight.on) changed();
+    weather.forecast.clock();
     menu.refresh();
     card.refresh();
   }, 30000);
