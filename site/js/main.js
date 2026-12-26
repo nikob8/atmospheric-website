@@ -183,7 +183,7 @@ function start() {
     moving = weather.update(view, dt, now, moving) || moving;
     for (const [layer, time] of [[clouds, clouds.time], [lights, Date.now()]]) { // after the weather, which decides
       const before = layer.hidden;
-      moving = layer.update(dt, covered(time)) || moving;
+      moving = layer.update(dt, covered(time), weather.coming) || moving;
       if (layer.hidden !== before) menu.refresh();
     }
     if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, names]); }
@@ -191,18 +191,15 @@ function start() {
     if (outlines.ready) $('message').textContent = '';
     const words = read();
     if ($('readout').textContent !== words) $('readout').textContent = words;
-    const age = clouds.words, line = $('film');
-    if (line.textContent !== age) {
-      const moved = !line.textContent !== !age;
-      line.textContent = age;
-      if (moved) measure();
-    }
+    const age = clouds.words, line = $('film'), shifted = !line.textContent !== !age;
+    if (line.textContent !== age) line.textContent = age;
+    if (shifted) measure();
     drawn = now;
     const alive = weather.blowing || clouds.playing;
     last = moving || alive ? now : 0;
     if (!moving && stale) memory.set('sessionStorage', 'globe.view', { lon: view.lon, lat: view.lat, zoom: view.zoom });
     stale = false;
-    if (moving) changed();
+    if (moving || shifted) changed(); // the names keep clear of a line that came or went
     else if (alive) again();
   }
 

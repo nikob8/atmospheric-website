@@ -3,7 +3,7 @@
 // tools/update_clouds.py makes the files, and describes them.
 
 import { RGFormat, Vector3 } from 'three';
-import { Feed, ago } from './feed.js';
+import { Feed, ago, clock } from './feed.js';
 import { DAYLIGHT, shared } from './lines.js';
 import { LOOK, picture } from './picture.js';
 import { surface } from './surface.js';
@@ -17,6 +17,7 @@ const image = (words, format) => picture(new Blob([Uint8Array.from(atob(words), 
 
 export class Clouds {
   hidden = false; // by the weather, for the menu
+  waits = true;   // with the film, while nobody would see it
   time = null;    // of the newest picture
   steps = [];     // the pictures before it, oldest first: { time, map, flow, reach }
   film = 0;       // seconds since it started
@@ -64,9 +65,9 @@ export class Clouds {
 
   async take({ updated, west, north, south, picture: words }) {
     const map = await image(words);
-    this.drop();
     this.newest?.dispose();
     this.newest = map;
+    this.drop();
     this.mesh.material.uniforms.frame.value.set(west * RAD, mercator(north), mercator(north) - mercator(south));
     this.time = Date.parse(updated);
     this.tried = 0;
@@ -77,17 +78,17 @@ export class Clouds {
     for (const { map, flow } of this.steps) { map.dispose(); flow.dispose(); }
     this.steps = [];
     this.film = 0;
+    this.show(); // so that the picture lets go of them
   }
 
   /** Fetch the hours before the newest picture, if they are wanted and not there yet. */
   async check() {
-    if (!this.wanted || !this.filming || !this.time || this.steps.length || this.busy || Date.now() - (this.tried ?? 0) < AGAIN) return;
+    if (!this.wanted || !this.filming || !this.time || this.steps.length || this.busy || this.waits || document.hidden || Date.now() - (this.tried ?? 0) < AGAIN) return;
     this.busy = true;
-    this.tried = Date.now();
     const time = this.time, steps = [];
     let all = false;
     try {
-      const answer = await fetch(new URL('../data/clouds-past.json', import.meta.url), { cache: 'no-cache', signal: AbortSignal.timeout(60000) });
+      const answer = await fetch(new URL('../data/clouds-past.json', import.meta.url), { cache: 'no-cache', signal: AbortSignal.timeout(300000) });
       if (!answer.ok) throw new Error(`clouds before: ${answer.status}`);
       const data = await answer.json();
       if (Date.parse(data.updated) !== time) throw new Error('clouds before: not of this picture');
@@ -102,6 +103,7 @@ export class Clouds {
       console.warn(error);
     }
     this.busy = false;
+    if (this.time === time) this.tried = Date.now();
     if (all && this.time === time) Object.assign(this, { steps, film: 0 });
     else for (const { map, flow } of steps) { map?.dispose(); flow?.dispose(); }
     this.changed();
@@ -116,6 +118,7 @@ export class Clouds {
     const { uniforms: u } = this.mesh.material, steps = this.playing ? this.steps : [], times = [...steps.map(s => s.time), this.time];
     const long = (times.at(-1) - times[0]) / HOUR * PACE, now = this.film % (REST + BACK + long);
     u.map.value = this.newest;
+    u.next.value = u.flow.value = null;
     u.part.value = u.reach.value = 0;
     this.moment = this.time;
     if (!steps.length || now < REST) return;
@@ -132,9 +135,12 @@ export class Clouds {
     u.part.value = Math.min(1, (this.moment - step.time) / (times[steps.indexOf(step) + 1] - step.time));
   }
 
-  /** hidden: whether something else is over the whole globe now. Returns true while the clouds are fading. */
-  update(dt, hidden) {
+  /** hidden: whether something else is over the whole globe now, and coming: whether it may soon be. Returns true while the clouds are fading. */
+  update(dt, hidden, coming) {
+    const waited = this.waits;
     this.hidden = hidden;
+    this.waits = hidden || coming;
+    if (waited && !this.waits) this.check();
     const shown = this.mesh.material.uniforms.shown, now = shown.value;
     const goal = this.wanted && !hidden && this.time && Date.now() - this.time < LAST ? 1 : 0;
     shown.value = goal > now ? Math.min(goal, now + dt / .4) : Math.max(goal, now - dt / .4);
@@ -153,9 +159,12 @@ export class Clouds {
 
   /** For the menu. */
   get filmNote() {
-    if (this.filming && this.wanted && this.time && !this.steps.length) return this.busy || !this.tried ? 'Loading' : 'Not available right now';
-    const hours = this.steps.length ? Math.round((this.time - this.steps[0].time) / HOUR) : 3;
-    return `The past ${hours > 1 ? `${hours} hours` : 'hour'} in a loop`;
+    if (!this.filming) return 'The past 3 hours in a loop';
+    if (!this.wanted) return 'Switch on Clouds to see them';
+    if (!this.time || this.hidden || Date.now() - this.time > LAST) return ''; // the note of the clouds says why
+    if (!this.steps.length) return this.busy || !this.tried ? 'Loading' : 'Not available right now';
+    const hours = Math.round((this.time - this.steps[0].time) / HOUR), span = hours > 1 ? `${hours} hours` : 'hour';
+    return this.feed.fresh ? `The past ${span} in a loop` : `The ${span} up to ${clock(this.time)}, in a loop`;
   }
 
   get note() {

@@ -56,7 +56,11 @@ def pictures(now):
     """The time and address of each picture of the last hours, newest first."""
     for back in range(HOURS):
         when = (now - dt.timedelta(hours=back)).replace(minute=0, second=0, microsecond=0)
-        listing = get(f'{BUCKET}?list-type=2&prefix=GMGSI_LW/{when:%Y/%m/%d/%H}/').decode()
+        try:
+            listing = get(f'{BUCKET}?list-type=2&prefix=GMGSI_LW/{when:%Y/%m/%d/%H}/').decode()
+        except Exception as error:  # the other hours may do
+            print(f'clouds: {when:%d %b %H:%M} UTC: {error!r}', file=sys.stderr)
+            continue
         keys = sorted(re.findall(r'<Key>([^<>&]+\.nc)</Key>', listing))
         if keys:
             yield when, BUCKET + keys[-1]
@@ -202,32 +206,37 @@ def held(file):
         return None
 
 
+def steps(file, when):
+    """The hours in the clouds-past.json we have, if it belongs to the picture of that time."""
+    if held(file) != when:
+        return set()
+    return {moment({'updated': step['time']}) for step in json.loads(file.read_text(encoding='utf-8')).get('steps', [])}
+
+
 def main(folder):
     now, newest, before = dt.datetime.now(UTC), pathlib.Path(folder) / 'clouds.json', pathlib.Path(folder) / 'clouds-past.json'
-    have, made = held(newest), {}
-    try:
-        there = list(pictures(now))
-        if have and there and there[0][0] <= have and held(before) == have:
-            print(f'clouds: already has the newest picture, {have:%d %b %H:%M} UTC')
-            return
-        with concurrent.futures.ProcessPoolExecutor() as pool:
-            for when, job in [(when, pool.submit(make, when, url)) for when, url in there]:
-                try:
-                    made[when] = job.result()
-                except Exception as error:
-                    print(f'clouds: {when:%d %b %H:%M} UTC: {error!r}', file=sys.stderr)
-    except Exception as error:
-        print(f'clouds: {error!r}', file=sys.stderr)
-    last = max(made, default=None)
-    if last and (not have or last >= have):
-        write = lambda file, data: file.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8')
+    have, made, last = held(newest), {}, None
+    write = lambda file, data: file.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8')
+    there = list(pictures(now))
+    if have and there and there[0][0] <= have and steps(before, have) >= {when for when, _ in there if dt.timedelta() < have - when <= dt.timedelta(hours=PAST)}:
+        print(f'clouds: already has the newest picture, {have:%d %b %H:%M} UTC')
+        return
+    with concurrent.futures.ProcessPoolExecutor(HOURS) as pool:  # side by side, because most of the time goes into waiting when something is wrong
+        for when, job in [(when, pool.submit(make, when, url)) for when, url in there]:  # newest first
+            try:
+                made[when] = job.result()
+            except Exception as error:
+                print(f'clouds: {when:%d %b %H:%M} UTC: {error!r}', file=sys.stderr)
+                continue
+            if not last and (not have or when >= have):  # at once, in case the older ones take too long
+                last = when
+                print(f'clouds: {when:%d %b %H:%M} UTC, {write(newest, made[when][0]) // 1024} kB')
+    if last:
         try:
             size = write(before, past([made[when] for when in sorted(made) if last - when <= dt.timedelta(hours=PAST)]))
             print(f'clouds: the hours before, {size // 1024} kB')
         except Exception as error:  # the page can do without
             print(f'clouds: no movement: {error!r}', file=sys.stderr)
-        size = write(newest, made[last][0])
-        print(f'clouds: {last:%d %b %H:%M} UTC, {size // 1024} kB')
         return
     if have and now - have < dt.timedelta(hours=6):  # the next try is soon enough
         print(f'::warning::Kept the clouds of {have:%d %b %H:%M} UTC, because a newer picture did not arrive.')
