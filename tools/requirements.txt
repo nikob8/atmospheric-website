@@ -1,6 +1,9 @@
-# For tools/update_weather.py, which reads weather model files. Python 3.12 or newer.
+# For tools/update_weather.py and tools/update_clouds.py, which read weather model files and satellite pictures.
+# Python 3.12 or newer.
 eccodes==2.51.0
 # The library that eccodes uses. On Windows it is part of eccodes itself.
 eccodeslib==2.50.2.38; sys_platform != 'win32'
 eckitlib==2.5.1.38; sys_platform != 'win32'
+h5py==3.16.0
 numpy==2.5.5
+pillow==13.0.0

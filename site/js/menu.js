@@ -4,6 +4,7 @@
 
 import { memory } from './memory.js';
 
+const SAVED = 'globe.layers.2'; // a new name when what starts on changes, so that everyone gets to see it
 const $ = id => document.getElementById(id);
 const make = (tag, text = '', props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
 
@@ -17,7 +18,7 @@ export class Menu {
   constructor(groups, changed) {
     this.groups = groups;
     this.layers = groups.flatMap(g => g.layers);
-    const saved = Object(memory.get('localStorage', 'globe.layers'));
+    const saved = Object(memory.get('localStorage', SAVED));
     const turn = (layer, on) => {
       layer.set(on);
       layer.box.checked = on;
@@ -40,7 +41,7 @@ export class Menu {
           const on = box.checked;
           turn(layer, on); // first, so that a forecast that is playing goes on
           for (const other of this.layers) if (on && other.box.checked && layer.not?.includes(other.id)) turn(other, false);
-          memory.set('localStorage', 'globe.layers', saved);
+          memory.set('localStorage', SAVED, saved);
           this.refresh();
           changed();
         });

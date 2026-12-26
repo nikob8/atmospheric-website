@@ -1,4 +1,5 @@
 import { Color, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import { Clouds } from './clouds.js';
 import { Controls } from './controls.js';
 import { Cyclones } from './cyclones.js';
 import { Daylight } from './daylight.js';
@@ -8,6 +9,7 @@ import { shared } from './lines.js';
 import { memory } from './memory.js';
 import { Card, Menu } from './menu.js';
 import { Names } from './names.js';
+import { NightLights } from './nightlights.js';
 import { Outlines } from './outlines.js';
 import { Overlay } from './overlay.js';
 import { body } from './surface.js';
@@ -47,7 +49,8 @@ function start() {
   const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);
   const fires = new Fires(arrived), cyclones = new Cyclones(arrived), warnings = new Warnings(arrived);
   const weather = new Weather(arrived, () => card.refresh());
-  scene.add(body(), daylight.mesh, weather.group, grid.group, outlines.group, fires.group, warnings.group, cyclones.group);
+  const clouds = new Clouds(arrived), lights = new NightLights(COARSE || renderer.capabilities.maxTextureSize < 8192, arrived);
+  scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, weather.group, grid.group, outlines.group, fires.group, warnings.group, cyclones.group);
 
   const card = new Card(() => { measure(); changed(); }), timebar = new Timebar(weather, () => { measure(); changed(); });
   /** The fires at a place, or else its weather. */
@@ -96,7 +99,8 @@ function start() {
       forecast('pressure', 'Pressure', 'At sea level, a line every 4 hPa'),
     ] },
     { name: 'Live', layers: [
-      { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: true, set: on => { fires.on = on; card.refresh(); } },
+      { id: 'clouds', name: 'Clouds', note: () => clouds.note, on: true, set: on => { clouds.on = on; } },
+      { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: false, set: on => { fires.on = on; card.refresh(); } },
       {
         id: 'cyclones', name: 'Cyclones', on: true, set: on => { cyclones.on = on; card.refresh(); },
         note: () => `Hurricanes, typhoons and tropical storms. ${cyclones.feed.fresh && !cyclones.list.length ? 'None active. ' : ''}${cyclones.feed.note}`,
@@ -120,6 +124,7 @@ function start() {
       { id: 'states', name: 'US states', on: true, set: on => { show(['state'])(on); names.states = on; } },
       { id: 'names', name: 'Names', note: 'Appear as you zoom in', on: true, set: on => { names.on = on; } },
       { id: 'grid', name: 'Latitude and longitude', on: false, set: on => { grid.on = on; } },
+      { id: 'lights', name: 'Night lights', note: () => lights.note, on: true, set: on => { lights.on = on; } },
       { id: 'daylight', name: 'Day and night', note: 'Sunlight and twilight right now', on: false, set: on => { daylight.on = on; } },
       { id: 'spin', name: 'Slow spin', on: false, set: on => { if (on) controls.take(); controls.spinning = on; }, forget: true },
     ] },
@@ -140,6 +145,13 @@ function start() {
   function read() {
     const place = pointer && view.unproject(...pointer);
     return place ? [where(place), weather.read(place)].filter(Boolean).join(' · ') : hint;
+  }
+
+  /** Whether the weather is over the clouds, or shows another time than they do. */
+  function covered() {
+    if (!weather.on) return false;
+    const time = weather.forecast.shown?.time;
+    return !!weather.key || !!time && Math.abs(time - clouds.time) > 3 * 3600000;
   }
 
   let ratio = 1, controlBoxes = [];
@@ -163,6 +175,8 @@ function start() {
     shared.scale.value = view.scale;
     moving = outlines.update(view, camera, dt) || moving;
     moving = daylight.update(dt) || moving;
+    moving = lights.update(dt) || moving;
+    moving = clouds.update(dt, covered()) || moving;
     grid.update(view);
     fires.update(view);
     moving = weather.update(view, dt, now, moving) || moving;
@@ -210,7 +224,7 @@ function start() {
   canvas.addEventListener('webglcontextrestored', changed);
   setInterval(() => { // the sun moves, warnings run out, and storms end
     const over = [warnings.expire(), cyclones.expire()].includes(true);
-    if (over || daylight.on) changed();
+    if (over || daylight.on || lights.on || clouds.wanted) changed();
     weather.forecast.clock();
     menu.refresh();
     card.refresh();
