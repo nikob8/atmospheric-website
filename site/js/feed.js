@@ -45,10 +45,10 @@ export class Feed {
       const data = await answer.json();
       this.last = Date.now();
       this.failed = false;
-      const updated = data.updated ?? data.generated_at;
-      if (updated !== this.stamp) {
+      const updated = data.updated ?? data.generated_at, stamp = `${updated} ${Object.keys(data.fields ?? {})}`; // a forecast may be made again with more in it
+      if (stamp !== this.stamp) {
         await this.take(data);
-        this.stamp = updated;
+        this.stamp = stamp;
         this.updated = new Date(updated);
       }
     } catch (error) {

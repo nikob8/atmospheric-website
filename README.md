@@ -32,7 +32,7 @@ again, open Actions, choose Site, and press Enable workflow.
 
 The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
 00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
-hour. The job downloads only the fields the globe shows, about 900 MB, and shrinks them to 107 MB. The
+hour. The job downloads only the fields the globe shows, about 850 MB, and shrinks them to 107 MB. The
 site holds the last two forecasts, well within the 1 GB that GitHub Pages allows. The page fetches one
 time at a time, 90 to 450 kB for each layer. No server is needed for this. GitHub Pages is meant for up to
 100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
@@ -51,7 +51,7 @@ too, to know how warm the ground is, and disappear after a day without it.
 | Clouds | [NOAA GMGSI](https://registry.opendata.aws/noaa-gmgsi/), all the weather satellites over the equator in one infrared picture, a point every 8 km | One an hour, about 40 minutes after the hour. Works by day and night. Clouds are what looks colder than the ground should be by GFS, so low cloud and fog, which are nearly as warm, show faintly or not at all. Nothing is seen near the poles. A picture older than a day is not shown. |
 | Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/), VIIRS on NOAA-20 and NOAA-21 | Heat of any kind, so also volcanoes and gas flares. A few hours behind. Low-confidence detections are left out. A dot is a square of about a kilometre, and its card counts the detections in it. |
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
-| Night lights | [NASA Black Marble 2016](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps), a point every 3 km | Not live: a map of a year of clear nights. Shown only where the sun is down now. |
+| Night lights | [NASA Black Marble 2016](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps), a point every 3 km | Not live: a map of a year of clear nights. Shown only where the sun is down now, and like the clouds, not under the colours of the weather or with a forecast for another time. |
 | US storm warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Tornado and severe thunderstorm warnings only. |
 
 None of these are for safety decisions.

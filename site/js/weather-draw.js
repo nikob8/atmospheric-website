@@ -138,6 +138,9 @@ export const mixture = () => colours(`
     + texture2D(ramp, vec2(along, .625)) * f.b + texture2D(ramp, vec2(along, .875)) * f.a) / sum;`,
 { ramp: { value: kinds }, range: { value: new Vector2(KINDS[0].ramp.low, KINDS[0].ramp.high) } }, 'uniform sampler2D ramp; uniform vec2 range;');
 
+/** Lines are drawn this little beside their value, or they would fill the flat tropics, where many points hold exactly that. */
+export const NUDGE = .05;
+
 /** Lines through equal values, counted from the field's zero. apart: how far from line to line. strong: one in so many stands out. */
 export const contours = (apart, strong) => surface({
   order: 3, uniforms: uniforms({ ratio: shared.ratio, apart: { value: apart }, strong: { value: strong } }),
@@ -146,7 +149,7 @@ export const contours = (apart, strong) => surface({
     ${blend(EXACT)}
     vec4 paint(vec3 p, float h, float edge) {
       vec2 at = place(p);
-      float v = field(at).r / apart, n = floor(v + .5), steep = length(vec2(dFdx(v), dFdy(v)));
+      float v = (field(at).r + ${NUDGE}) / apart, n = floor(v + .5), steep = length(vec2(dFdx(v), dFdy(v)));
       float bold = mod(n, strong) == 0. ? 1. : 0., width = mix(1.1, 1.7, bold) * ratio;
       float ink = clamp(width * .5 + .5 - abs(v - n) / max(steep, 1e-5), 0., 1.);
       ink *= smoothstep(.45, .35, steep * ratio) * smoothstep(1., .97, h) * edge * open(at); // not where they would run together

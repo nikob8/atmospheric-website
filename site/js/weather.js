@@ -9,11 +9,13 @@ import { Forecast } from './forecast.js';
 import { FONT, overlaps, write } from './overlay.js';
 import { memory } from './memory.js';
 import { Streaks } from './streaks.js';
-import { JET, KINDS, TEMPERATURE, VORTICITY, WIND, amount, contours, mixture, rate, scale, shade } from './weather-draw.js';
+import { wrap } from './view.js';
+import { JET, KINDS, NUDGE, TEMPERATURE, VORTICITY, WIND, amount, contours, mixture, rate, scale, shade } from './weather-draw.js';
 
 const RAD = Math.PI / 180;
 const KMH = 3.6, KNOTS = 1.94384, MPH = 2.23694, INCH = 25.4;
 const DRY = amount(.1); // under this, nothing falls
+const EQUATOR = .06; // the sine of the latitude up to which turning one way or the other is not called cyclonic
 
 // The levels to pick from. '' is the wind near the ground. The others are pressures in mb, with how high that is in the
 // standard atmosphere, in metres, the colours for the wind there, the pace of its streaks, and how far apart the height
@@ -50,7 +52,7 @@ export class Weather {
       precipitation: layer({ precipitation: mixture() }),
       wind: layer({ wind: shade(WIND, 'length(f.rg)') }, ['', '850', '700', '500', '300', '200']),
       // Turning like a storm does is anticlockwise in the north and clockwise in the south, and has no meaning on the equator.
-      upper: layer({ vorticity: shade(VORTICITY, 'f.r * clamp(p.y / .06, -1., 1.)'), height: contours(60, 2), wind: null }, ['850', '700', '500', '300'], '500'),
+      upper: layer({ vorticity: shade(VORTICITY, `f.r * clamp(p.y / ${EQUATOR}, -1., 1.)`), height: contours(60, 2), wind: null }, ['850', '700', '500', '300'], '500'),
       pressure: layer({ pressure: contours(4, 5) }),
     };
     this.saved = Object(memory.get('localStorage', 'globe.levels'));
@@ -112,7 +114,8 @@ export class Weather {
     const { forecast, streaks } = this;
     let fading = forecast.update(dt);
     for (const layer of Object.values(this.layers)) {
-      if (layer.on && layer.showing !== layer.level && this.kinds(layer, layer.level).every(kind => forecast.settled(kind))) {
+      if (layer.on && layer.showing !== layer.level && this.kinds(layer, layer.level).every(kind => forecast.settled(kind))
+        && (!forecast.shown || Object.keys(layer.meshes).some(kind => forecast.pair(kind + layer.level)))) { // all of it is here, or as much as there is
         layer.showing = layer.level;
         this.need();
         this.turned();
@@ -148,7 +151,7 @@ export class Weather {
       streaks.pace = pace;
       if (!this.calm.matches) { if (streaks.due(now)) streaks.step(view, at, now); }
       else if (!moving && !fading) {
-        const key = JSON.stringify([view.lon, view.lat, view.dist, view.width, view.height, forecast.shown.name, kind]);
+        const key = JSON.stringify([view.lon, view.lat, view.dist, view.width, view.height, forecast.shown.name, kind, !!ground]);
         if (key !== this.still) streaks.still(view, at, now);
         this.still = key;
       }
@@ -207,14 +210,14 @@ export class Weather {
     const { temperature, falls, wind, height, vorticity, pressure, buried } = this.values(place), words = [], level = this.levelled?.showing;
     if (temperature !== undefined) words.push([minus(`${round(temperature)} °C (${round(temperature * 1.8 + 32)} °F)`), '']);
     if (falls) {
-      const snow = falls.kind === 'Snow' ? 'of water, as snow ' : '';
-      words.push(falls.rate && falls.kind ? [falls.kind, `${digits(falls.rate)} mm an hour ${snow}(${(falls.rate / INCH).toFixed(2)} in)`] : ['No rain or snow', '']);
+      const snow = falls.kind === 'Snow' ? 'of water, as snow ' : '', inches = falls.rate / INCH;
+      words.push(falls.rate && falls.kind ? [falls.kind, `${digits(falls.rate)} mm an hour ${snow}(${inches < .005 ? 'under 0.01' : inches.toFixed(2)} in)`] : ['No rain or snow', '']);
     }
     if (buried) words.push([`Under the ground at ${buried} mb`, 'The land here is higher than this level.']);
     if (height !== undefined) words.push([`${level} mb at ${round(height).toLocaleString('en')} m`, '']);
     if (vorticity !== undefined) {
-      const turning = round(this.cyclonic(vorticity, place));
-      words.push([`Vorticity ${Math.abs(turning)} × 10⁻⁵/s${turning ? turning > 0 ? ', cyclonic' : ', anticyclonic' : ''}`, '']);
+      const turning = round(this.cyclonic(vorticity, place)), which = !turning || Math.abs(Math.sin(place.lat)) < EQUATOR ? '' : turning > 0 ? ', cyclonic' : ', anticyclonic';
+      words.push([`Relative vorticity ${Math.abs(turning)} × 10⁻⁵/s${which}`, '']);
     }
     if (wind) {
       const speed = Math.hypot(...wind), from = COMPASS[round(Math.atan2(-wind[0], -wind[1]) / RAD / 45 + 8) % 8], where = level && height === undefined ? ` at ${level} mb` : '';
@@ -266,13 +269,16 @@ export class Weather {
   numbers(view) {
     const { upper } = this.layers, { before, after, mixed } = this.forecast.pair(`height${upper.showing}`), { apart, height } = LEVELS[upper.showing];
     const step = 30 / 2 ** Math.max(-1, Math.min(6, Math.round(Math.log2(30 * RAD * view.scale / 200)))), along = Math.min(1, step / 8);
-    const key = `${after.kind} ${this.forecast.shown.name} ${step}`;
-    if (mixed === 1 && this.numbered?.key === key) return this.numbered.found;
     const ground = this.forecast.pair('ground')?.after, every = 2 * apart, found = [];
-    for (let east = -180 + step / 2; east < 180; east += step) {
+    // Only what the window shows: how far that is from its middle, and how far east and west.
+    const reach = Math.acos(view.hit(0, 0)?.[2] ?? 1 / view.dist), wide = Math.abs(view.lat) + reach < Math.PI / 2 ? Math.asin(Math.sin(reach) / Math.cos(view.lat)) : Math.PI;
+    const south = -86 + along * Math.max(0, Math.floor(((view.lat - reach) / RAD + 86) / along)), end = Math.min(86, (view.lat + reach) / RAD + along);
+    for (let east = -172.5; east < 187.5; east += step) { // half of the meridians at one step are also there at the next
+      const lon = east * RAD;
+      if (Math.abs(wrap(lon - view.lon)) > wide) continue;
       let last = null;
-      for (let north = -86; north <= 86; north += along) {
-        const lon = east * RAD, lat = north * RAD, value = after.at(lon, lat), now = (mixed < 1 ? before.at(lon, lat) * (1 - mixed) + value * mixed : value) - after.zero;
+      for (let north = south; north <= end; north += along) {
+        const lat = north * RAD, value = after.at(lon, lat), now = (mixed < 1 ? before.at(lon, lat) * (1 - mixed) + value * mixed : value) - after.zero + NUDGE;
         const line = Math.max(Math.floor(now / every), Math.floor(last / every));
         if (last !== null && Math.floor(now / every) !== Math.floor(last / every)) {
           const back = (line * every - now) / (last - now), at = { lon, lat: (north - along * back) * RAD };
@@ -281,7 +287,6 @@ export class Weather {
         last = now;
       }
     }
-    if (mixed === 1) this.numbered = { key, found };
     return found;
   }
 

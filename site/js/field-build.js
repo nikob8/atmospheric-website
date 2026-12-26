@@ -55,8 +55,13 @@ export async function build(url, { width, height, step, parts, sharp, kinds }) {
     }
   }
   if (kinds) {
-    const texels = new Uint8Array(4 * size);
-    for (let k = 0; k < size; k++) if (whole[size + k]) texels[4 * k + whole[size + k] - 1] = whole[k];
+    // Drawing flattens peaks here too. sharpen() would put rain where it is dry, so this only adds what one round of smoothing takes away.
+    const texels = new Uint8Array(4 * size), across = i => (whole[i - (i % width ? 1 : 1 - width)] + 4 * whole[i] + whole[i + (i % width < width - 1 ? 1 : 1 - width)]) / 6;
+    for (let k = 0; k < size; k++) {
+      if (!whole[size + k]) continue;
+      const smooth = (across(k < width ? k : k - width) + 4 * across(k) + across(k < size - width ? k + width : k)) / 6;
+      texels[4 * k + whole[size + k] - 1] = Math.max(0, Math.min(255, Math.round(2 * whole[k] - smooth)));
+    }
     return { whole, texels };
   }
   const texels = new Uint16Array(n), numbers = new Float32Array(size), column = new Float32Array(height);

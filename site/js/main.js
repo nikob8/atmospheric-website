@@ -150,10 +150,10 @@ function start() {
     return place ? [where(place), weather.read(place)].filter(Boolean).join(' · ') : hint;
   }
 
-  /** Whether weather colours, which have drawing order 2, are over the clouds, or weather of another time than theirs is. */
-  function covered() {
+  /** Whether weather colours, which have drawing order 2, are over what the Earth looks like at some time, or weather of another time is. */
+  function covered(time) {
     const drawn = weather.group.children.filter(mesh => mesh.visible); // and not only switched on: it may not have arrived
-    return drawn.some(mesh => mesh.renderOrder === 2) || drawn.length > 0 && Math.abs(weather.forecast.shown.time - clouds.time) > 3 * 3600000;
+    return drawn.some(mesh => mesh.renderOrder === 2) || drawn.length > 0 && Math.abs(weather.forecast.shown.time - time) > 3 * 3600000;
   }
 
   let ratio = 1, controlBoxes = [];
@@ -177,13 +177,14 @@ function start() {
     shared.scale.value = view.scale;
     moving = outlines.update(view, camera, dt) || moving;
     moving = daylight.update(dt) || moving;
-    moving = lights.update(dt) || moving;
     grid.update(view);
     fires.update(view);
     moving = weather.update(view, dt, now, moving) || moving;
-    const before = clouds.hidden;
-    moving = clouds.update(dt, covered()) || moving; // after the weather, which decides
-    if (clouds.hidden !== before) menu.refresh();
+    for (const [layer, time] of [[clouds, clouds.time], [lights, Date.now()]]) { // after the weather, which decides
+      const before = layer.hidden;
+      moving = layer.update(dt, covered(time)) || moving;
+      if (layer.hidden !== before) menu.refresh();
+    }
     if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, names]); }
     renderer.render(scene, camera);
     if (outlines.ready) $('message').textContent = '';

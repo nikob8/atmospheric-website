@@ -5,7 +5,7 @@
     python3 tools/update_weather.py site/data/gfs
 
 Needs no keys. Does nothing when the folder already has the newest complete run,
-which takes a second to find out. A new run is about 900 MB to download and 107 MB
+which takes a second to find out. A new run is about 850 MB to download and 107 MB
 once shrunk. The folder changes only when the whole of a new run is ready, so if
 anything goes wrong the last forecast stays, with its own time on it.
 
@@ -57,7 +57,9 @@ SOURCES = (  # two public copies of NOAA's files, laid out the same way
 FILE = 'gfs.{0:%Y%m%d}/{0:%H}/atmos/gfs.t{0:%H}z.pgrb2.0p25.f{1:03d}'
 HOURS = range(3, 133, 3)  # a run is at least 3 hours old when it arrives, and this leaves 5 days after the next is due
 WIDTH, HEIGHT = 1440, 721  # a quarter of a degree
-LEVELS = (850, 700, 500, 300)  # hPa, which is the same as mb
+# Pressures in hPa, which is the same as mb, each with its height in the tropics. That is where counting starts,
+# because the heights there change so little that the page needs their fractions to draw a line.
+LEVELS = {850: 1500, 700: 3120, 500: 5880, 300: 9600}
 JET = 200  # and one more for the wind alone
 KINDS = {'CRAIN': 1, 'CSNOW': 2, 'CFRZR': 3, 'CICEP': 4}  # rain, snow, freezing rain, ice pellets
 WIND = 'UGRD', 'VGRD'
@@ -74,8 +76,7 @@ FIELDS = {
     'pressure': {'every': 2, 'step': .1, 'zero': 1000, 'low': 850, 'high': 1200},
     'precipitation': {'every': 1, 'step': 1, 'zero': 0, 'low': 0, 'high': 255},
     **{f'wind{level}': {'every': 2, 'step': .5 if level > 500 else 1, 'zero': 0, 'low': -180, 'high': 180} for level in (*LEVELS, JET)},
-    # The zero is the height in the tropics, where it changes so little that the page needs its fractions to draw a line.
-    **{f'height{level}': {'every': 2, 'step': .25, 'zero': zero, 'low': zero - 2500, 'high': zero + 2500} for level, zero in zip(LEVELS, (1500, 3120, 5880, 9600))},
+    **{f'height{level}': {'every': 2, 'step': .25, 'zero': zero, 'low': zero - 2500, 'high': zero + 2500} for level, zero in LEVELS.items()},
     **{f'vorticity{level}': {'every': 2, 'step': .5, 'zero': 0, 'low': -1000, 'high': 1000} for level in LEVELS},
     'ground': {'every': 2, 'step': 20, 'zero': 0, 'low': -500, 'high': 9000},
 }
@@ -105,7 +106,8 @@ def newest(source, now):
     for back in range(5):
         run = latest - dt.timedelta(hours=6 * back)
         try:
-            get(source + FILE.format(run, HOURS[-1]) + '.idx')
+            with concurrent.futures.ThreadPoolExecutor(8) as pool:  # they do not arrive in order
+                list(pool.map(lambda hour: get(source + FILE.format(run, hour) + '.idx'), HOURS))
             return run
         except urllib.error.HTTPError as error:
             if error.code not in (403, 404):
@@ -246,7 +248,10 @@ def spin(absolute):
 def make(source, run, hour, folder):
     """Write the files of one hour, and return its highs and lows."""
     url, valid = source + FILE.format(run, hour), run + dt.timedelta(hours=hour)
-    values = {name: read(message, valid) for name, message in messages(url, MESSAGES).items()}
+    try:
+        values = {name: read(message, valid) for name, message in messages(url, MESSAGES).items()}
+    except urllib.error.HTTPError as error:  # which cannot travel from one process to another
+        raise ValueError(f'{url}: {error}') from None
     celsius, pressure, ground = values['TMP:2 m above ground'] - 273.15, values['PRMSL:mean sea level'] / 100, values['HGT:surface']
     wind = lambda where: [values[f'{part}:{where}'] for part in WIND]
     rate = amount(values['PRATE:surface'] * 3600)

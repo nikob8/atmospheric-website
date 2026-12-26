@@ -91,6 +91,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
   input[type=checkbox]:checked { background: Highlight; }
   input[type=checkbox]:checked::before { background: HighlightText; }
   #key .bar, #time-slider { forced-color-adjust: none; }
+  #levels label:has(:checked) span { text-decoration: underline 2px; text-underline-offset: 4px; }
 }
 
 /* Along the bottom, from the top down: the card, the levels, the key to the colours, the time bar and the readout. */
@@ -152,7 +153,8 @@ main:has(#globe:focus-visible)::after {
 #zoom { position: absolute; right: calc(var(--edge) - 10px); bottom: calc(var(--edge) - 10px); display: grid; }
 
 @media (min-width: 700px) and (min-height: 421px) { #menu { max-height: calc(100% - 2 * var(--edge) - 132px); } }
-@media (min-width: 1140px) { #time { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } }
+@media (min-width: 1240px) { #time { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } }
+@media (max-width: 440px) { #readout { font-size: 14px; white-space: normal; margin-right: -16px; } }
 @media (max-width: 360px) { #time p, #readout, #levels { font-size: 14px; } #levels label { min-width: 32px; padding: 0 4px; } }
-@media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { max-height: calc(100vh - 190px); overflow-y: auto; } }
+@media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { max-height: calc(100vh - 208px); overflow-y: auto; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

@@ -246,7 +246,7 @@ export class Forecast {
       if (more.length) this.turned();
       return;
     }
-    if (!kinds.some(kind => fields[kind]) || !kinds.every(kind => fields[kind] || this.cache.get(this.name(kind, this.wanted))?.failed)) return;
+    if (!kinds.some(kind => fields[kind] && !fields[kind].still) || !kinds.every(kind => fields[kind] || this.cache.get(this.name(kind, this.wanted))?.failed)) return;
     const from = this.mixed < .5 ? this.before : shown;
     this.before = from;
     this.shown = { name: name(this.wanted), time: this.times[this.wanted], centres: this.index.centres[this.wanted], fields };
