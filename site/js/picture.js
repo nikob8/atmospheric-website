@@ -21,12 +21,12 @@ export const LOOK = `
     return mix(textureLod(map, at, 0.).r, soft, min(-level, 1.));
   }`;
 
-/** An image file as a texture that holds only its brightness. */
-export async function picture(blob) {
+/** An image file as a texture that holds only its brightness, or in another format, more of its colours. */
+export async function picture(blob, format = RedFormat) {
   const image = await createImageBitmap(blob, { colorSpaceConversion: 'none' });
   const map = new Texture(image);
   Object.assign(map, {
-    format: RedFormat, colorSpace: NoColorSpace, flipY: false, unpackAlignment: 1,
+    format, colorSpace: NoColorSpace, flipY: false, unpackAlignment: 1,
     wrapS: RepeatWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter,
     generateMipmaps: true, needsUpdate: true,
   });

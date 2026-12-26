@@ -1,5 +1,5 @@
-// The lights of cities, where it is night now. The map is from NASA's Black Marble,
-// a year of satellite nights put together; tools/build_night_lights.py shrinks it.
+// The lights of cities, where it is night now. The map is a year of satellite nights
+// put together; tools/build_night_lights.py makes it.
 
 import { shared } from './lines.js';
 import { LOOK, picture } from './picture.js';
@@ -48,7 +48,7 @@ export class NightLights {
       if (!answer.ok) throw new Error(`night lights: ${answer.status}`);
       this.mesh.material.uniforms.map.value = await picture(await answer.blob());
       this.failed = false;
-      this.state = 'Cities where it is night now, from a NASA map of 2016';
+      this.state = 'Cities where it is night now, from a satellite map of 2024';
     } catch (error) {
       console.warn(error);
       this.state = ''; // so that check() tries again

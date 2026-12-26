@@ -1,7 +1,8 @@
-// The clouds now, as the weather satellites see them, from NOAA's hourly picture
-// of the whole Earth. tools/update_clouds.py makes the file.
+// The clouds as the weather satellites see them, from NOAA's hourly pictures of the
+// whole Earth: the newest one, or the last three hours as a film that goes round.
+// tools/update_clouds.py makes the files, and describes them.
 
-import { Vector3 } from 'three';
+import { RGFormat, Vector3 } from 'three';
 import { Feed, ago } from './feed.js';
 import { DAYLIGHT, shared } from './lines.js';
 import { LOOK, picture } from './picture.js';
@@ -9,23 +10,34 @@ import { surface } from './surface.js';
 
 const RAD = Math.PI / 180, HOUR = 3600000;
 const LAST = 24 * HOUR; // an older picture is not shown at all
+const PACE = 1.6, REST = 2.2, BACK = .8; // seconds for an hour of the film, at its end, and to fade back to its start
+const AGAIN = 50000; // before another try, when the hours before did not arrive
 const mercator = lat => Math.asinh(Math.tan(lat * RAD));
+const image = (words, format) => picture(new Blob([Uint8Array.from(atob(words), c => c.charCodeAt(0))], { type: 'image/webp' }), format);
 
 export class Clouds {
   hidden = false; // by the weather, for the menu
-  time = null;
+  time = null;    // of the newest picture
+  steps = [];     // the pictures before it, oldest first: { time, map, flow, reach }
+  film = 0;       // seconds since it started
   mesh = surface({
     order: 1.5,
-    uniforms: { map: { value: null }, frame: { value: new Vector3() }, shown: { value: 0 }, sun: shared.sun, daylight: shared.daylight, scale: shared.scale },
+    uniforms: {
+      map: { value: null }, next: { value: null }, flow: { value: null }, reach: { value: 0 }, part: { value: 0 },
+      frame: { value: new Vector3() }, shown: { value: 0 }, sun: shared.sun, daylight: shared.daylight, scale: shared.scale,
+    },
     paint: `
-      uniform sampler2D map;
+      uniform sampler2D map, next, flow; // part of the way from one picture to the next, along the flow
       uniform vec3 frame, sun; // of the frame: its west, its top, and its height on a Mercator map
-      uniform float shown, daylight, scale;
+      uniform float reach, part, shown, daylight, scale;
       ${DAYLIGHT}
       ${LOOK}
       vec4 paint(vec3 p, float h, float edge) {
         float up = clamp(p.y, -.99, .99), high = .5 * log((1. + up) / (1. - up));
-        float cloud = look(map, vec2((atan(p.x, p.z) - frame.x) / 6.283185307, (frame.y - high) / frame.z), p);
+        vec2 at = vec2((atan(p.x, p.z) - frame.x) / 6.283185307, (frame.y - high) / frame.z);
+        vec2 way = part > 0. && reach > 0. ? (textureLod(flow, at, 0.).rg * 255. - 128.) * reach : vec2(0.);
+        float cloud = look(map, at - part * way, p);
+        if (part > 0.) cloud = mix(cloud, look(next, at + (1. - part) * way, p), smoothstep(.15, .85, part));
         vec3 c = mix(vec3(.50, .56, .64), vec3(.86, .90, .95), cloud) * mix(1., mix(.38, 1., day(p, sun)), daylight);
         float cover = mix(.54, .42, smoothstep(8.5, 10.5, log2(scale))); // thinner from close by, for the lines of the map
         return vec4(c, 1.) * cloud * cover * edge * shown * mix(1., .55, exp((h - 1.) / .012));
@@ -38,15 +50,86 @@ export class Clouds {
     this.mesh.visible = false;
   }
 
-  set on(on) { this.wanted = this.feed.on = on; }
+  set on(on) {
+    this.wanted = this.feed.on = on;
+    this.check();
+  }
+
+  /** Whether to play the hours before. */
+  set moving(moving) {
+    this.filming = moving;
+    this.film = 0;
+    this.check();
+  }
 
   async take({ updated, west, north, south, picture: words }) {
-    const bytes = Uint8Array.from(atob(words), c => c.charCodeAt(0));
-    const map = await picture(new Blob([bytes], { type: 'image/webp' })), { uniforms } = this.mesh.material;
-    uniforms.map.value?.dispose();
-    uniforms.map.value = map;
-    uniforms.frame.value.set(west * RAD, mercator(north), mercator(north) - mercator(south));
+    const map = await image(words);
+    this.drop();
+    this.newest?.dispose();
+    this.newest = map;
+    this.mesh.material.uniforms.frame.value.set(west * RAD, mercator(north), mercator(north) - mercator(south));
     this.time = Date.parse(updated);
+    this.tried = 0;
+    this.check();
+  }
+
+  drop() {
+    for (const { map, flow } of this.steps) { map.dispose(); flow.dispose(); }
+    this.steps = [];
+    this.film = 0;
+  }
+
+  /** Fetch the hours before the newest picture, if they are wanted and not there yet. */
+  async check() {
+    if (!this.wanted || !this.filming || !this.time || this.steps.length || this.busy || Date.now() - (this.tried ?? 0) < AGAIN) return;
+    this.busy = true;
+    this.tried = Date.now();
+    const time = this.time, steps = [];
+    let all = false;
+    try {
+      const answer = await fetch(new URL('../data/clouds-past.json', import.meta.url), { cache: 'no-cache', signal: AbortSignal.timeout(60000) });
+      if (!answer.ok) throw new Error(`clouds before: ${answer.status}`);
+      const data = await answer.json();
+      if (Date.parse(data.updated) !== time) throw new Error('clouds before: not of this picture');
+      for (const { time, reach, picture: words, flow } of data.steps) {
+        const step = { time: Date.parse(time), reach };
+        steps.push(step);
+        step.map = await image(words);
+        step.flow = await image(flow, RGFormat);
+      }
+      all = steps.length > 0;
+    } catch (error) {
+      console.warn(error);
+    }
+    this.busy = false;
+    if (all && this.time === time) Object.assign(this, { steps, film: 0 });
+    else for (const { map, flow } of steps) { map?.dispose(); flow?.dispose(); }
+    this.changed();
+    this.check(); // a newer picture may have come meanwhile
+  }
+
+  /** Whether the film is running, so that frames are needed even when nothing else changes. */
+  get playing() { return this.mesh.visible && this.filming && this.steps.length > 0; }
+
+  /** Set the pictures for a moment of the film: first it rests on the newest one, then fades back, and then plays. */
+  show() {
+    const { uniforms: u } = this.mesh.material, steps = this.playing ? this.steps : [], times = [...steps.map(s => s.time), this.time];
+    const long = (times.at(-1) - times[0]) / HOUR * PACE, now = this.film % (REST + BACK + long);
+    u.map.value = this.newest;
+    u.part.value = u.reach.value = 0;
+    this.moment = this.time;
+    if (!steps.length || now < REST) return;
+    u.next.value = steps[0].map;
+    u.flow.value = steps[0].flow;
+    u.part.value = Math.min(1, (now - REST) / BACK);
+    if (u.part.value < 1) return;
+    this.moment = times[0] + (now - REST - BACK) / PACE * HOUR;
+    const i = Math.max(0, times.findLastIndex(time => time <= this.moment)), step = steps[Math.min(i, steps.length - 1)];
+    u.map.value = step.map;
+    u.next.value = steps[steps.indexOf(step) + 1]?.map ?? this.newest;
+    u.flow.value = step.flow;
+    u.reach.value = step.reach;
+    u.part.value = Math.min(1, (this.moment - step.time) / (times[steps.indexOf(step) + 1] - step.time));
   }
 
   /** hidden: whether something else is over the whole globe now. Returns true while the clouds are fading. */
@@ -56,10 +139,25 @@ export class Clouds {
     const goal = this.wanted && !hidden && this.time && Date.now() - this.time < LAST ? 1 : 0;
     shown.value = goal > now ? Math.min(goal, now + dt / .4) : Math.max(goal, now - dt / .4);
     this.mesh.visible = shown.value > 0;
+    this.film = this.playing ? this.film + dt : 0;
+    if (this.mesh.visible) this.show();
     return shown.value !== goal;
   }
 
+  /** How old the clouds on the globe are, for the line under it while the film runs. */
+  get words() {
+    if (!this.playing) return '';
+    const minutes = Math.round((Date.now() - this.moment) / 600000) * 10;
+    return `Clouds ${minutes < 60 ? '' : `${Math.floor(minutes / 60)} h `}${`${minutes % 60}`.padStart(2, '0')} min ago`;
+  }
+
   /** For the menu. */
+  get filmNote() {
+    if (this.filming && this.wanted && this.time && !this.steps.length) return this.busy || !this.tried ? 'Loading' : 'Not available right now';
+    const hours = this.steps.length ? Math.round((this.time - this.steps[0].time) / HOUR) : 3;
+    return `The past ${hours > 1 ? `${hours} hours` : 'hour'} in a loop`;
+  }
+
   get note() {
     if (!this.wanted || !this.time) return this.feed.note;
     if (!this.feed.fresh) return `No current picture. The last is from ${ago(this.time)}`;

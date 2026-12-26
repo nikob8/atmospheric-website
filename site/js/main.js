@@ -39,7 +39,7 @@ function start() {
   camera.rotation.order = 'YXZ';
 
   // The frame loop runs only while something changes, so a still globe costs nothing. While only the
-  // wind moves, stale is false, and half the frames are enough.
+  // wind or the clouds move, stale is false, and half the frames are enough.
   let frame = 0, last = 0, drawn = 0, stale = true, menu = null;
   const again = () => { frame ||= requestAnimationFrame(draw); };
   const changed = () => { stale = true; again(); };
@@ -103,6 +103,7 @@ function start() {
     ] },
     { name: 'Live', layers: [
       { id: 'clouds', name: 'Clouds', note: () => clouds.note, on: true, set: on => { clouds.on = on; } },
+      { id: 'cloudfilm', name: 'Moving clouds', note: () => clouds.filmNote, on: !matchMedia('(prefers-reduced-motion: reduce)').matches, set: on => { clouds.moving = on; } },
       { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: false, set: on => { fires.on = on; card.refresh(); } },
       {
         id: 'cyclones', name: 'Cyclones', on: true, set: on => { cyclones.on = on; card.refresh(); },
@@ -159,7 +160,7 @@ function start() {
   let ratio = 1, controlBoxes = [];
   /** Where the controls are, so that names keep clear of them. */
   function measure() {
-    controlBoxes = ['menu-button', 'readout', 'zoom', 'card', 'levels', 'key', 'time'].map(id => $(id).getBoundingClientRect())
+    controlBoxes = ['menu-button', 'readout', 'film', 'zoom', 'card', 'levels', 'key', 'time'].map(id => $(id).getBoundingClientRect())
       .map(b => [b.left, b.top, b.right, b.bottom]);
     controlBoxes[1][2] = controlBoxes[1][0] + 370; // the readout's words, not its whole row
   }
@@ -190,12 +191,19 @@ function start() {
     if (outlines.ready) $('message').textContent = '';
     const words = read();
     if ($('readout').textContent !== words) $('readout').textContent = words;
+    const age = clouds.words, line = $('film');
+    if (line.textContent !== age) {
+      const moved = !line.textContent !== !age;
+      line.textContent = age;
+      if (moved) measure();
+    }
     drawn = now;
-    last = moving || weather.blowing ? now : 0;
+    const alive = weather.blowing || clouds.playing;
+    last = moving || alive ? now : 0;
     if (!moving && stale) memory.set('sessionStorage', 'globe.view', { lon: view.lon, lat: view.lat, zoom: view.zoom });
     stale = false;
     if (moving) changed();
-    else if (weather.blowing) again();
+    else if (alive) again();
   }
 
   function resize() {
@@ -231,6 +239,7 @@ function start() {
     const over = [warnings.expire(), cyclones.expire()].includes(true);
     if (over || daylight.on || lights.on || clouds.wanted) changed();
     lights.check();
+    clouds.check();
     weather.forecast.clock();
     menu.refresh();
     card.refresh();

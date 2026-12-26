@@ -2,6 +2,7 @@
 site/data/fires.json
 site/data/cyclones.json
 site/data/clouds.json
+site/data/clouds-past.json
 site/data/gfs/
 __pycache__/
 .venv/
