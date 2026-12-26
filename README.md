@@ -37,7 +37,8 @@ The page fetches one time at a time, 80 to 240 kB for each layer. No server is n
 
 A new version of GFS is planned for late 2027, and NOAA has said that its folders and file names will
 change. `FILE` in `tools/update_weather.py` is what to change then. Until that is done, the site keeps
-the last forecast, says that it is old, and the job fails.
+the last forecast, says that it is old, and the job fails. The clouds need GFS
+too, to know how warm the ground is, and disappear after a day without it.
 
 | Layer | Source | Good to know |
 | --- | --- | --- |

@@ -34,8 +34,11 @@ export class NightLights {
 
   set on(on) {
     this.wanted = on;
-    if (on && !this.state) this.load();
+    this.check();
   }
+
+  /** Fetch the map, or try again if that failed. */
+  check() { if (this.wanted && !this.state) this.load(); }
 
   async load() {
     this.state = 'Loading';
@@ -43,16 +46,17 @@ export class NightLights {
       const answer = await fetch(new URL(`../data/night-lights-${this.small ? 4096 : 8192}.webp`, import.meta.url), { signal: AbortSignal.timeout(60000) });
       if (!answer.ok) throw new Error(`night lights: ${answer.status}`);
       this.mesh.material.uniforms.map.value = await picture(await answer.blob());
+      this.failed = false;
       this.state = 'Cities where it is night now, from a NASA map of 2016';
     } catch (error) {
       console.warn(error);
-      this.state = ''; // so that switching it on again tries again
+      this.state = ''; // so that check() tries again
       this.failed = true;
     }
     this.changed();
   }
 
-  get note() { return this.state || (this.failed ? 'Not available right now' : 'Cities where it is night now'); }
+  get note() { return this.failed ? 'Not available right now' : this.state || 'Cities where it is night now'; }
 
   /** Returns true while the lights are fading in or out. */
   update(dt) {

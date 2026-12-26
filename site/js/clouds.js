@@ -16,18 +16,19 @@ export class Clouds {
   time = null;
   mesh = surface({
     order: 1.5,
-    uniforms: { map: { value: null }, frame: { value: new Vector3() }, shown: { value: 0 }, sun: shared.sun, daylight: shared.daylight },
+    uniforms: { map: { value: null }, frame: { value: new Vector3() }, shown: { value: 0 }, sun: shared.sun, daylight: shared.daylight, scale: shared.scale },
     paint: `
       uniform sampler2D map;
       uniform vec3 frame, sun; // of the frame: its west, its top, and its height on a Mercator map
-      uniform float shown, daylight;
+      uniform float shown, daylight, scale;
       ${DAYLIGHT}
       ${LOOK}
       vec4 paint(vec3 p, float h, float edge) {
         float up = clamp(p.y, -.99, .99), high = .5 * log((1. + up) / (1. - up));
         float cloud = look(map, vec2((atan(p.x, p.z) - frame.x) / 6.283185307, (frame.y - high) / frame.z), p);
         vec3 c = mix(vec3(.50, .56, .64), vec3(.86, .90, .95), cloud) * mix(1., mix(.38, 1., day(p, sun)), daylight);
-        return vec4(c, 1.) * cloud * .62 * edge * shown * mix(1., .55, exp((h - 1.) / .012));
+        float cover = mix(.54, .42, smoothstep(8.5, 10.5, log2(scale))); // thinner from close by, for the lines of the map
+        return vec4(c, 1.) * cloud * cover * edge * shown * mix(1., .55, exp((h - 1.) / .012));
       }`,
   });
 

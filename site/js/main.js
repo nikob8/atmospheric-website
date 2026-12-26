@@ -147,11 +147,10 @@ function start() {
     return place ? [where(place), weather.read(place)].filter(Boolean).join(' · ') : hint;
   }
 
-  /** Whether the weather is over the clouds, or shows another time than they do. */
+  /** Whether weather colours, which have drawing order 2, are over the clouds, or weather of another time than theirs is. */
   function covered() {
-    if (!weather.on) return false;
-    const time = weather.forecast.shown?.time;
-    return !!weather.key || !!time && Math.abs(time - clouds.time) > 3 * 3600000;
+    const drawn = weather.group.children.filter(mesh => mesh.visible); // and not only switched on: it may not have arrived
+    return drawn.some(mesh => mesh.renderOrder === 2) || drawn.length > 0 && Math.abs(weather.forecast.shown.time - clouds.time) > 3 * 3600000;
   }
 
   let ratio = 1, controlBoxes = [];
@@ -176,10 +175,12 @@ function start() {
     moving = outlines.update(view, camera, dt) || moving;
     moving = daylight.update(dt) || moving;
     moving = lights.update(dt) || moving;
-    moving = clouds.update(dt, covered()) || moving;
     grid.update(view);
     fires.update(view);
     moving = weather.update(view, dt, now, moving) || moving;
+    const before = clouds.hidden;
+    moving = clouds.update(dt, covered()) || moving; // after the weather, which decides
+    if (clouds.hidden !== before) menu.refresh();
     if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, names]); }
     renderer.render(scene, camera);
     if (outlines.ready) $('message').textContent = '';
@@ -225,6 +226,7 @@ function start() {
   setInterval(() => { // the sun moves, warnings run out, and storms end
     const over = [warnings.expire(), cyclones.expire()].includes(true);
     if (over || daylight.on || lights.on || clouds.wanted) changed();
+    lights.check();
     weather.forecast.clock();
     menu.refresh();
     card.refresh();
