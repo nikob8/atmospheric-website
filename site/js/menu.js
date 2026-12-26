@@ -1,0 +1,99 @@
+// The Layers menu, and the card that opens when something on the globe is tapped.
+// Everything shown here is set as text, never as markup, because part of it
+// comes from other people's feeds.
+
+import { memory } from './memory.js';
+
+const $ = id => document.getElementById(id);
+const make = (tag, text = '', props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
+
+export class Menu {
+  /**
+   * groups: { name, layers }. A layer has an id, a name, whether it starts on, and set(on). It may have
+   * a note, or a function that returns one; list(), which returns { name, detail, go } rows to pick from;
+   * and forget, for a switch that starts the same way on every visit.
+   */
+  constructor(groups, changed) {
+    this.layers = groups.flatMap(g => g.layers);
+    const saved = Object(memory.get('localStorage', 'globe.layers'));
+    for (const group of groups) {
+      const set = make('fieldset');
+      set.append(make('legend', group.name));
+      for (const layer of group.layers) {
+        const row = make('label'), text = make('span', layer.name), box = make('input', '', { type: 'checkbox', id: `layer-${layer.id}` });
+        box.setAttribute('role', 'switch');
+        if (layer.note) text.append(layer.small = make('small'));
+        row.append(text, box);
+        set.append(row);
+        if (layer.list) set.append(layer.rows = make('ul'));
+        box.checked = !layer.forget && typeof saved[layer.id] === 'boolean' ? saved[layer.id] : layer.on;
+        layer.set(box.checked);
+        box.addEventListener('change', () => {
+          const on = box.checked;
+          layer.set(on);
+          box.checked = on;
+          if (!layer.forget) { saved[layer.id] = on; memory.set('localStorage', 'globe.layers', saved); }
+          this.refresh();
+          changed();
+        });
+      }
+      $('menu-rows').append(set);
+    }
+    $('menu-button').addEventListener('click', () => this.show($('menu-panel').hidden));
+    $('menu-panel').addEventListener('submit', e => e.preventDefault());
+    addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || $('menu-panel').hidden) return;
+      this.show(false);
+      $('menu-button').focus();
+    });
+  }
+
+  get open() { return !$('menu-panel').hidden; }
+
+  show(open) {
+    $('menu-panel').hidden = !open;
+    $('menu-button').setAttribute('aria-expanded', open);
+    this.refresh();
+  }
+
+  /** Bring notes and lists up to date. */
+  refresh() {
+    if (!this.open) return;
+    for (const layer of this.layers) {
+      if (layer.note) layer.small.textContent = typeof layer.note === 'function' ? layer.note() : layer.note;
+      if (!layer.list) continue;
+      const rows = $(`layer-${layer.id}`).checked ? layer.list() : [], key = JSON.stringify(rows);
+      if (key === layer.shown) continue; // keep keyboard focus where it is
+      layer.shown = key;
+      layer.rows.replaceChildren(...rows.map(({ name, detail, go }) => {
+        const item = make('li'), button = make('button', name, { type: 'button' });
+        button.append(make('span', detail));
+        button.addEventListener('click', go);
+        item.append(button);
+        return item;
+      }));
+    }
+  }
+}
+
+/** One card at the bottom left: a title, a few lines, and a link to the source. */
+export class Card {
+  constructor(changed) {
+    this.changed = changed;
+    $('card-close').addEventListener('click', () => { this.show(null); $('globe').focus({ preventScroll: true }); });
+    addEventListener('keydown', e => { if (e.key === 'Escape') this.show(null); });
+  }
+
+  show(about) {
+    if (!about && $('card').hidden) return;
+    $('card').hidden = !about;
+    if (about) {
+      $('card-title').textContent = about.title;
+      $('card-lines').replaceChildren(...about.lines.map(line => make('p', line)));
+      const safe = about.link?.url.startsWith('https://');
+      $('card-link').hidden = !safe;
+      if (safe) { $('card-link').textContent = about.link.text; $('card-link').href = about.link.url; }
+    }
+    this.changed();
+  }
+}

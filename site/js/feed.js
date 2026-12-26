@@ -1,0 +1,66 @@
+// Live data, fetched when its layer is first switched on and again every few
+// minutes for as long as the layer is on and the page is in view.
+
+const stamp = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+
+/** 26 Dec, 18:10 UTC */
+export const clock = date => `${stamp.format(date)} UTC`;
+
+/** 12 min ago, then hours, then the date: an old file should look old. */
+export function ago(date) {
+  const minutes = Math.max(0, Math.round((Date.now() - date) / 60000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  return minutes < 6 * 60 ? `${Math.round(minutes / 60)} h ago` : clock(date);
+}
+
+export class Feed {
+  updated = null;
+  failed = false;
+
+  /**
+   * url: from this folder, or a full address. take(data) receives each new version, which says when it was
+   * made in `updated` or `generated_at`. changed() is called after every try.
+   */
+  constructor(url, take, changed, minutes = 10) {
+    Object.assign(this, { url: new URL(url, import.meta.url), take, changed, every: minutes * 60000 });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.check(); });
+  }
+
+  set on(on) {
+    clearInterval(this.timer);
+    this.wanted = on;
+    if (!on) return;
+    this.timer = setInterval(() => this.check(), this.every);
+    this.check();
+  }
+
+  async check() {
+    if (!this.wanted || this.busy || document.hidden || Date.now() - (this.last ?? 0) < this.every / 2) return;
+    this.busy = true;
+    try {
+      const answer = await fetch(this.url, { cache: 'no-cache' });
+      if (!answer.ok) throw new Error(`${this.url}: ${answer.status}`);
+      const data = await answer.json();
+      this.last = Date.now();
+      this.failed = false;
+      const updated = data.updated ?? data.generated_at;
+      if (updated !== this.stamp) {
+        this.take(data);
+        this.stamp = updated;
+        this.updated = new Date(updated);
+      }
+    } catch (error) {
+      console.warn(error);
+      this.failed = true;
+    }
+    this.busy = false;
+    this.changed();
+  }
+
+  /** For the menu. */
+  get note() {
+    if (this.updated) return `Updated ${ago(this.updated)}`;
+    return this.failed ? 'Not available right now' : 'Loading';
+  }
+}

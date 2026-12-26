@@ -1,0 +1,4 @@
+# Live files, made by tools/update_events.py
+site/data/fires.json
+site/data/cyclones.json
+__pycache__/
