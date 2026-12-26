@@ -2,13 +2,13 @@
 // numbers for it. Each field is fetched when it is first needed. weather.js
 // draws them, and timebar.js is the slider.
 
-import { ClampToEdgeWrapping, DataTexture, HalfFloatType, LinearFilter, RGFormat, RedFormat, RepeatWrapping } from 'three';
+import { ClampToEdgeWrapping, DataTexture, HalfFloatType, LinearFilter, RGBAFormat, RGFormat, RedFormat, RepeatWrapping, UnsignedByteType } from 'three';
 import { Feed, clock } from './feed.js';
 
 const HOUR = 3600000, AHEAD = 120 * HOUR;
 const FADE = .25;  // seconds from one time to the next
 const PACE = .45;  // the same while playing
-const KEEP = 12;   // fields of each kind to keep ready
+const KEEP = 120;  // megabytes of fields to keep ready, more than one moment of anything needs while playing
 const SETTLE = 120; // milliseconds that the slider rests before anything is fetched
 const PATIENCE = 400; // milliseconds before the page says that it is loading
 const AT_ONCE = 3; // times to fetch side by side, so that the wanted one does not wait behind those the slider has left
@@ -49,8 +49,8 @@ class Unpacker {
 /** One kind of weather at one time. */
 class Field {
   constructor(kind, shape, { whole, texels }) {
-    Object.assign(this, { ...shape, kind, whole });
-    const map = this.map = new DataTexture(texels, shape.width, shape.height, shape.parts === 2 ? RGFormat : RedFormat, HalfFloatType);
+    Object.assign(this, { ...shape, kind, whole, size: (whole.byteLength + 2 * texels.byteLength) / 1e6 }); // three.js keeps one copy, and the graphics card another
+    const map = this.map = new DataTexture(texels, shape.width, shape.height, ...shape.kinds ? [RGBAFormat, UnsignedByteType] : [shape.parts === 2 ? RGFormat : RedFormat, HalfFloatType]);
     map.wrapS = RepeatWrapping;
     map.wrapT = ClampToEdgeWrapping;
     map.minFilter = map.magFilter = LinearFilter;
@@ -66,6 +66,18 @@ class Field {
     const a = left % width, b = (left + 1) % width, row = part * width * height + top * width;
     const upper = whole[row + a] * (1 - fx) + whole[row + b] * fx, lower = whole[row + width + a] * (1 - fx) + whole[row + width + b] * fx;
     return this.zero + this.step * (upper * (1 - fy) + lower * fy);
+  }
+
+  /** What most of the amount at a place is, 1 to 4, or 0 when there is none. For a field with kinds. */
+  mostly(lon, lat) {
+    const { width, height, whole } = this, sums = [0, 0, 0, 0, 0];
+    const x = (lon / (2 * Math.PI) + 1) * width, y = Math.min(height - 1.001, Math.max(0, (.5 - lat / Math.PI) * (height - 1)));
+    for (const [column, row] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const left = Math.floor(x) + column, top = Math.floor(y) + row, i = top * width + left % width;
+      sums[whole[width * height + i]] += whole[i] * (1 - Math.abs(x - left)) * (1 - Math.abs(y - top));
+    }
+    sums[0] = 0;
+    return sums.indexOf(Math.max(...sums));
   }
 }
 
@@ -124,7 +136,7 @@ export class Forecast {
     this.kinds[on ? 'add' : 'delete'](kind);
     if (!on) {
       for (const at of [this.shown, this.before]) delete at?.fields[kind];
-      this.forget(name => name.includes(`/${kind}-`));
+      this.forget(name => name.split('/')[1].split('-')[0] === kind);
     }
     const any = this.kinds.size > 0;
     if (!any) { this.playing = false; this.shown = this.before = null; }
@@ -152,7 +164,7 @@ export class Forecast {
     this.changed();
   }
 
-  name(kind, i) { return `${this.index.folder}/${kind}-${this.index.hours[i]}`; }
+  name(kind, i) { return `${this.index.folder}/${kind}${this.index.fields[kind]?.still ? '' : `-${this.index.hours[i]}`}`; }
 
   /** The Field of a kind at a time, or undefined while it is not here. */
   field(kind, i) {
@@ -176,7 +188,8 @@ export class Forecast {
       const name = this.name(kind, i), had = this.cache.get(name), now = performance.now();
       if (had instanceof Field) had.used = now;
       if (had && !(now > had.retry)) continue;
-      const shape = { ...this.index.fields[kind], sharp: kind !== 'pressure' }; // its lines are calmer without
+      if (!this.index.fields[kind]) { this.cache.set(name, { failed: true, retry: Infinity }); continue; } // an index from before there was this kind
+      const shape = { ...this.index.fields[kind], sharp: /^(temperature|wind|vorticity)/.test(kind), kinds: kind === 'precipitation' }; // lines are calmer without
       const loading = { failed: had?.failed, busy: i };
       const here = () => this.cache.get(name) === loading; // still wanted
       this.cache.set(name, loading);
@@ -233,7 +246,7 @@ export class Forecast {
       if (more.length) this.turned();
       return;
     }
-    if (!kinds.some(kind => fields[kind]) || !kinds.every(kind => fields[kind] || this.cache.get(this.name(kind, this.wanted))?.failed)) return;
+    if (!kinds.some(kind => fields[kind] && !fields[kind].still) || !kinds.every(kind => fields[kind] || this.cache.get(this.name(kind, this.wanted))?.failed)) return;
     const from = this.mixed < .5 ? this.before : shown;
     this.before = from;
     this.shown = { name: name(this.wanted), time: this.times[this.wanted], centres: this.index.centres[this.wanted], fields };
@@ -243,12 +256,19 @@ export class Forecast {
 
   /** Keep only the files that were used last. */
   tidy() {
-    const here = [...this.cache].filter(([, field]) => field instanceof Field), over = here.length - KEEP * this.kinds.size;
-    if (over <= 0) return;
-    const old = here.sort((a, b) => a[1].used - b[1].used).slice(0, over);
-    const names = new Set(old.map(([name]) => name));
+    const here = [...this.cache].filter(([, field]) => field instanceof Field), names = new Set();
+    let size = here.reduce((sum, [, field]) => sum + field.size, 0);
+    if (size <= KEEP) return;
+    for (const [name, field] of here.sort((a, b) => a[1].used - b[1].used)) {
+      if (size <= KEEP) break;
+      size -= field.size;
+      names.add(name);
+    }
     this.forget(name => names.has(name));
   }
+
+  /** Whether a kind is showing, or cannot be for now. */
+  settled(kind) { return !this.shown || !!this.shown.fields[kind] || !!this.cache.get(this.name(kind, this.wanted))?.failed; }
 
   /** The two fields to draw for a kind, and how far the first has turned into the second. Or null. */
   pair(kind) {

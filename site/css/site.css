@@ -90,17 +90,18 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
   input[type=checkbox]::before { background: CanvasText; }
   input[type=checkbox]:checked { background: Highlight; }
   input[type=checkbox]:checked::before { background: HighlightText; }
-  #key-bar, #time-slider { forced-color-adjust: none; }
+  #key .bar, #time-slider { forced-color-adjust: none; }
+  #levels label:has(:checked) span { text-decoration: underline 2px; text-underline-offset: 4px; }
 }
 
-/* Along the bottom, from the top down: the card, the key to the colours, the time bar and the readout. */
+/* Along the bottom, from the top down: the card, the levels, the key to the colours, the time bar and the readout. */
 #foot {
   --room: calc(100vw - 2 * var(--edge) - 52px); /* beside the zoom buttons */
   position: absolute; left: var(--edge); bottom: var(--edge); width: var(--room);
   display: flex; flex-direction: column; align-items: flex-start; gap: 14px; pointer-events: none;
 }
 #foot > * { pointer-events: auto; }
-#key, #time, #readout { background: var(--shade); border-radius: 4px; box-shadow: 0 0 0 6px var(--shade); }
+#levels, #key, #time, #readout { background: var(--shade); border-radius: 4px; box-shadow: 0 0 0 6px var(--shade); }
 #readout:empty { visibility: hidden; }
 
 #card {
@@ -112,11 +113,20 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 #card a { display: inline-block; margin-top: 8px; }
 #card-close { position: absolute; top: 2px; right: 2px; background: none; }
 
-#key { position: relative; width: min(230px, var(--room)); padding-right: 44px; font-size: 14px; color: var(--quiet); text-shadow: var(--halo); pointer-events: none; }
-#key-bar { height: 6px; border-radius: 3px; box-shadow: 0 0 0 1px var(--line); }
-#key-marks { position: relative; height: 18px; margin-top: 3px; font-variant-numeric: tabular-nums; }
-#key-marks span { position: absolute; transform: translateX(-50%); }
-#key-unit { position: absolute; right: 0; top: -7px; width: 36px; }
+#levels { max-width: var(--room); }
+#levels-row { display: flex; align-items: center; margin: -4px 0; }
+#levels-row > span { margin-left: 8px; color: var(--quiet); }
+#levels label { position: relative; justify-content: center; min-width: 36px; min-height: 36px; padding: 0 5px; border: 0; color: var(--quiet); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#levels label:first-child { margin-left: -5px; }
+#levels input { appearance: none; position: absolute; inset: 0; margin: 0; border-radius: 8px; cursor: pointer; }
+#levels label:hover, #levels label:has(:checked) { color: var(--ink); }
+#levels label:has(:checked) span { box-shadow: 0 2px 0 var(--ink); }
+#levels input:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+#key { display: grid; grid-template-columns: min(186px, var(--room) - 90px) auto; gap: 3px 9px; align-items: center; font-size: 14px; line-height: 1.2; color: var(--quiet); text-shadow: var(--halo); pointer-events: none; }
+#key .bar { height: 6px; border-radius: 3px; box-shadow: 0 0 0 1px var(--line); }
+#key .marks { position: relative; height: 16px; font-variant-numeric: tabular-nums; }
+#key .marks span { position: absolute; transform: translateX(-50%); }
 
 #time { display: grid; grid-template-columns: 44px 1fr; align-items: center; width: min(440px, var(--room)); margin: -6px 0; }
 #time p { display: flex; justify-content: space-between; gap: 12px; margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; text-shadow: var(--halo); }
@@ -143,7 +153,8 @@ main:has(#globe:focus-visible)::after {
 #zoom { position: absolute; right: calc(var(--edge) - 10px); bottom: calc(var(--edge) - 10px); display: grid; }
 
 @media (min-width: 700px) and (min-height: 421px) { #menu { max-height: calc(100% - 2 * var(--edge) - 132px); } }
-@media (min-width: 1140px) { #time { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } }
-@media (max-width: 360px) { #time p, #readout { font-size: 14px; } }
-@media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { max-height: calc(100vh - 190px); overflow-y: auto; } }
+@media (min-width: 1240px) { #time { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } }
+@media (max-width: 440px) { #readout { font-size: 14px; white-space: normal; margin-right: -16px; } }
+@media (max-width: 360px) { #time p, #readout, #levels { font-size: 14px; } #levels label { min-width: 32px; padding: 0 4px; } }
+@media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { max-height: calc(100vh - 208px); overflow-y: auto; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

@@ -92,11 +92,14 @@ function start() {
 
   const show = kinds => on => { for (const kind of kinds) outlines.hidden[on ? 'delete' : 'add'](kind); };
   const forecast = (id, name, note, more) => ({ id, name, note, on: false, set: on => { weather.set(id, on); timebar.refresh(); card.refresh(); }, ...more });
+  const aloft = id => { const where = weather.where(id); return `${where[0].toUpperCase()}${where.slice(1)}`; };
   menu = new Menu([
     { name: 'Weather', note: () => weather.forecast.note, layers: [
-      forecast('temperature', 'Temperature', '2 m above the ground', { not: ['wind'] }),
-      forecast('wind', 'Wind', '10 m above the ground', { not: ['temperature'] }),
-      forecast('pressure', 'Pressure', 'At sea level, a line every 4 hPa'),
+      forecast('temperature', 'Temperature', '2 m above the ground', { not: ['precipitation', 'wind', 'upper'] }),
+      forecast('precipitation', 'Precipitation', 'Rain, snow, freezing rain or ice pellets', { not: ['temperature', 'wind', 'upper'] }),
+      forecast('wind', 'Wind', () => aloft('wind'), { not: ['temperature', 'precipitation', 'upper'] }),
+      forecast('upper', 'Height, vorticity and wind', () => aloft('upper'), { not: ['temperature', 'precipitation', 'wind', 'pressure'] }),
+      forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
     ] },
     { name: 'Live', layers: [
       { id: 'clouds', name: 'Clouds', note: () => clouds.note, on: true, set: on => { clouds.on = on; } },
@@ -147,18 +150,18 @@ function start() {
     return place ? [where(place), weather.read(place)].filter(Boolean).join(' · ') : hint;
   }
 
-  /** Whether weather colours, which have drawing order 2, are over the clouds, or weather of another time than theirs is. */
-  function covered() {
+  /** Whether weather colours, which have drawing order 2, are over what the Earth looks like at some time, or weather of another time is. */
+  function covered(time) {
     const drawn = weather.group.children.filter(mesh => mesh.visible); // and not only switched on: it may not have arrived
-    return drawn.some(mesh => mesh.renderOrder === 2) || drawn.length > 0 && Math.abs(weather.forecast.shown.time - clouds.time) > 3 * 3600000;
+    return drawn.some(mesh => mesh.renderOrder === 2) || drawn.length > 0 && Math.abs(weather.forecast.shown.time - time) > 3 * 3600000;
   }
 
   let ratio = 1, controlBoxes = [];
   /** Where the controls are, so that names keep clear of them. */
   function measure() {
-    controlBoxes = ['menu-button', 'readout', 'zoom', 'card', 'key', 'time'].map(id => $(id).getBoundingClientRect())
+    controlBoxes = ['menu-button', 'readout', 'zoom', 'card', 'levels', 'key', 'time'].map(id => $(id).getBoundingClientRect())
       .map(b => [b.left, b.top, b.right, b.bottom]);
-    controlBoxes[1][2] = controlBoxes[1][0] + 290; // the readout's words, not its whole row
+    controlBoxes[1][2] = controlBoxes[1][0] + 370; // the readout's words, not its whole row
   }
 
   function draw(now) {
@@ -174,13 +177,14 @@ function start() {
     shared.scale.value = view.scale;
     moving = outlines.update(view, camera, dt) || moving;
     moving = daylight.update(dt) || moving;
-    moving = lights.update(dt) || moving;
     grid.update(view);
     fires.update(view);
     moving = weather.update(view, dt, now, moving) || moving;
-    const before = clouds.hidden;
-    moving = clouds.update(dt, covered()) || moving; // after the weather, which decides
-    if (clouds.hidden !== before) menu.refresh();
+    for (const [layer, time] of [[clouds, clouds.time], [lights, Date.now()]]) { // after the weather, which decides
+      const before = layer.hidden;
+      moving = layer.update(dt, covered(time)) || moving;
+      if (layer.hidden !== before) menu.refresh();
+    }
     if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, names]); }
     renderer.render(scene, camera);
     if (outlines.ready) $('message').textContent = '';

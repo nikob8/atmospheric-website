@@ -18,7 +18,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 23
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
@@ -45,11 +45,12 @@ jobs:
           restore-keys: gfs-
       - name: Fetch a new one, if there is one
         if: ${{ !cancelled() }}
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           python3 -m venv /tmp/python
           /tmp/python/bin/pip install --quiet --disable-pip-version-check -r tools/requirements.txt
-          /tmp/python/bin/python tools/update_weather.py site/data/gfs
+          # Stopped before the step is, because its helpers would outlive that and go on writing.
+          timeout 7m /tmp/python/bin/python tools/update_weather.py site/data/gfs || { rm -rf site/data/gfs/making; exit 1; }
       - name: Keep it for the next time
         if: ${{ !cancelled() && hashFiles('site/data/gfs/index.json') != '' && steps.weather.outputs.cache-matched-key != format('gfs-{0}', hashFiles('site/data/gfs/index.json')) }}
         uses: actions/cache/save@v5
