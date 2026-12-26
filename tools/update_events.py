@@ -84,7 +84,7 @@ def fires(now, last):
             squares[square] = max(strongest, power), min(latest, before), count + 1
     if not satellites:
         raise ValueError('no satellite answered')
-    if last and last['satellites'] > satellites and now - moment(last['updated']) < dt.timedelta(hours=6):
+    if last and last.get('satellites', 0) > satellites and now - moment(last['updated']) < dt.timedelta(hours=6):
         raise ValueError('a satellite is missing, and the last file has both')
     order = sorted(squares, key=lambda s: (s[1] // 100, s[0], s[1]))  # neighbours together, for a smaller file
     power, before, count = ([squares[s][k] for s in order] for k in range(3))
@@ -112,7 +112,7 @@ def cyclones(now, last):
     wind now is from NASA EONET, because GDACS gives only the strongest wind of a storm's life. EONET
     also fills in storms that GDACS does not have."""
     recent = lambda storm: storm is not None and now - moment(storm['at']) < dt.timedelta(hours=24)
-    old = {s['id']: s for s in (last or {'cyclones': []})['cyclones']}
+    old = {s['id']: s for s in (last or {}).get('cyclones', [])}
     storms, tracks, answered = [], [], 0
     try:
         events = gdacs_list(now)
