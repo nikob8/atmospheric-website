@@ -37,7 +37,7 @@ function start() {
   // The frame loop runs only while something changes, so a still globe costs nothing.
   let frame = 0, last = 0, menu = null;
   const changed = () => { frame ||= requestAnimationFrame(draw); };
-  const arrived = () => { menu?.refresh(); changed(); };
+  const arrived = () => { menu?.refresh(); card.refresh(); changed(); };
 
   const overlay = new Overlay($('names'));
   const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);
@@ -52,7 +52,12 @@ function start() {
     pointed(p) { pointer = p; if (p && frame === 0) changed(); },
     tapped(p) {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
-      card.show(cyclones.about(p, view, reach) ?? warnings.about(p, view, reach) ?? (place && fires.about(place, reach / view.scale)));
+      const near = reach / view.scale;
+      card.show(cyclones.about(p, view, reach) ?? warnings.about(p, view, reach) ?? (place && (() => fires.about(place, near))));
+      if (!place || $('card').hidden) return;
+      const box = $('card').getBoundingClientRect();
+      const under = p[0] > box.left - 20 && p[0] < box.right + 20 && p[1] > box.top - 20 && p[1] < box.bottom + 20;
+      if (under) controls.bring(place, p[0], box.top / 2); // out from under the card
     },
   });
 
@@ -61,22 +66,23 @@ function start() {
   const show = kinds => on => { for (const kind of kinds) outlines.hidden[on ? 'delete' : 'add'](kind); };
   menu = new Menu([
     { name: 'Live', layers: [
-      { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: true, set: on => { fires.on = on; card.show(null); } },
+      { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: true, set: on => { fires.on = on; card.refresh(); } },
       {
-        id: 'cyclones', name: 'Cyclones', on: true, set: on => { cyclones.on = on; card.show(null); },
-        note: () => `Hurricanes, typhoons and tropical storms. ${cyclones.feed.updated && !cyclones.list.length ? 'None active. ' : ''}${cyclones.feed.note}`,
+        id: 'cyclones', name: 'Cyclones', on: true, set: on => { cyclones.on = on; card.refresh(); },
+        note: () => `Hurricanes, typhoons and tropical storms. ${cyclones.feed.fresh && !cyclones.list.length ? 'None active. ' : ''}${cyclones.feed.note}`,
         list: () => cyclones.list.map(c => ({
-          name: c.name, detail: c.speed,
+          name: c.name, detail: c.speed, at: c.at,
           go: () => {
-            controls.flyTo(c.lon, c.lat, 1 + (view.fitDist - 1) / Math.max(3, Math.min(view.zoom, 8)));
-            card.show(cyclones.describe(c));
-            if (view.width < 700) menu.show(false);
+            card.show(cyclones.describer(c));
+            const box = $('card').getBoundingClientRect(), beside = box.top < view.height / 2 + 30 && box.right > view.width / 2 - 30;
+            controls.bring(c, beside ? (box.right + view.width) / 2 : view.width / 2, view.height / 2, 1 + (view.fitDist - 1) / Math.max(3, Math.min(view.zoom, 8)));
+            if (view.width < 700) { menu.show(false); $('card').focus({ preventScroll: true }); }
           },
         })),
       },
       {
-        id: 'warnings', name: 'US storm warnings', on: true, set: on => { warnings.on = on; card.show(null); },
-        note: () => `Tornado and severe thunderstorm. ${warnings.feed.updated ? `${warnings.list.length || 'None'} in force. ` : ''}${warnings.feed.note}`,
+        id: 'warnings', name: 'US storm warnings', on: true, set: on => { warnings.on = on; card.refresh(); },
+        note: () => `Tornado and severe thunderstorm. ${warnings.feed.fresh ? `${warnings.list.length || 'None'} in force. ` : ''}${warnings.feed.note}`,
       },
     ] },
     { name: 'Map', layers: [
@@ -124,7 +130,7 @@ function start() {
     moving = daylight.update(dt) || moving;
     grid.update(view);
     fires.update(view);
-    overlay.draw(view, ratio, controlBoxes, [warnings, cyclones, names]);
+    overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, names]);
     renderer.render(scene, camera);
     if (outlines.ready) $('message').textContent = '';
     const words = read();
@@ -162,7 +168,12 @@ function start() {
 
   new ResizeObserver(resize).observe(canvas);
   canvas.addEventListener('webglcontextrestored', changed);
-  setInterval(() => { if (warnings.expire() || daylight.on) changed(); menu.refresh(); }, 30000); // the sun moves, and warnings run out
+  setInterval(() => { // the sun moves, warnings run out, and storms end
+    const over = [warnings.expire(), cyclones.expire()].includes(true);
+    if (over || daylight.on) changed();
+    menu.refresh();
+    card.refresh();
+  }, 30000);
 
   outlines.load(outlines.levels[0]).catch(error => {
     console.warn(error);

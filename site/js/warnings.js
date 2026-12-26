@@ -21,7 +21,7 @@ export class Warnings {
   list = []; // those still in force
 
   constructor(changed) {
-    this.feed = new Feed('https://mesonet.agron.iastate.edu/geojson/sbw.geojson', data => this.take(data), changed, 3);
+    this.feed = new Feed('https://mesonet.agron.iastate.edu/geojson/sbw.geojson', data => this.take(data), changed, 3, 10);
     this.group.visible = false;
     this.materials = Object.fromEntries(Object.entries(KINDS).map(([kind, { color }]) => [kind, lineMaterial({ color, width: 1.4, steady: true })]));
   }
@@ -50,7 +50,7 @@ export class Warnings {
 
   /** Outlines of the warnings still in force. */
   draw() {
-    this.list = this.all.filter(w => w.end > Date.now());
+    this.list = this.all.filter(w => w.end > Date.now()).sort((a, b) => (a.kind === 'TO') - (b.kind === 'TO')); // tornadoes on top
     for (const old of this.group.children) old.geometry.dispose();
     this.group.clear();
     for (const { kind, bounds, pieces } of pack(this.list.map(w => ({ kind: w.kind, points: w.ring.flat() })), 360)) this.group.add(lineMesh(pieces, bounds, this.materials[kind], 21));
@@ -66,10 +66,12 @@ export class Warnings {
   visible() { return this.group.visible && this.list.length > 0; }
 
   /** Small diamonds, until the outlines are large enough to see. */
-  paint(pen, view) {
+  paint(pen, view, taken) {
     for (const w of this.list) {
-      const at = view.project(w.lon, w.lat);
-      if (at.facing < .05 || w.radius * view.scale > 9) continue;
+      const at = view.project(w.lon, w.lat), size = w.radius * view.scale, half = Math.max(6, size);
+      if (at.facing < .05) continue;
+      if (size < 40) taken.push([at.x - half, at.y - half, at.x + half, at.y + half]); // no names on top
+      if (size > 9) continue;
       pen.fillStyle = KINDS[w.kind].ink;
       pen.beginPath();
       for (const [x, y] of [[0, -4], [4, 0], [0, 4], [-4, 0]]) pen.lineTo(at.x + x, at.y + y);
@@ -77,12 +79,16 @@ export class Warnings {
     }
   }
 
-  /** What there is to say about the warning at a screen position, or null. reach is in pixels. */
+  /** For the card: a function that describes the warning at a screen position, or null. reach is in pixels. */
   about(point, view, reach) {
     if (!this.visible()) return null;
     const place = view.unproject(...point), covers = place && this.list.filter(w => inside(place.lon / RAD, place.lat / RAD, w.ring));
     const w = covers?.find(w => w.kind === 'TO') ?? covers?.[0] ?? nearest(this.list, point, view, reach);
-    return w ? { title: KINDS[w.kind].title, lines: [...w.notes, `In force until ${time.format(w.end)} UTC`], link: { text: 'Read the warning', url: w.url } } : null;
+    return w ? () => this.describe(this.list.find(now => now.url === w.url)) : null;
+  }
+
+  describe(w) {
+    return w && this.group.visible ? { title: KINDS[w.kind].title, lines: [...w.notes, `In force until ${time.format(w.end)} UTC`], link: { text: 'Read the warning', url: w.url } } : null;
   }
 }
 

@@ -20,10 +20,11 @@ export class Feed {
 
   /**
    * url: from this folder, or a full address. take(data) receives each new version, which says when it was
-   * made in `updated` or `generated_at`. changed() is called after every try.
+   * made in `updated` or `generated_at`. changed() is called after every try. It asks again every so many
+   * `minutes`, and after `good` minutes without news it stops saying what is and is not happening.
    */
-  constructor(url, take, changed, minutes = 10) {
-    Object.assign(this, { url: new URL(url, import.meta.url), take, changed, every: minutes * 60000 });
+  constructor(url, take, changed, minutes = 10, good = 180) {
+    Object.assign(this, { url: new URL(url, import.meta.url), take, changed, every: minutes * 60000, good: good * 60000 });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) this.check(); });
   }
 
@@ -39,7 +40,7 @@ export class Feed {
     if (!this.wanted || this.busy || document.hidden || Date.now() - (this.last ?? 0) < this.every / 2) return;
     this.busy = true;
     try {
-      const answer = await fetch(this.url, { cache: 'no-cache' });
+      const answer = await fetch(this.url, { cache: 'no-cache', signal: AbortSignal.timeout(30000) });
       if (!answer.ok) throw new Error(`${this.url}: ${answer.status}`);
       const data = await answer.json();
       this.last = Date.now();
@@ -58,9 +59,13 @@ export class Feed {
     this.changed();
   }
 
+  /** Whether the last good answer is new enough to say what is, and is not, happening. */
+  get fresh() { return this.wanted && this.updated !== null && Date.now() - this.updated < this.good; }
+
   /** For the menu. */
   get note() {
-    if (this.updated) return `Updated ${ago(this.updated)}`;
+    if (!this.wanted) return '';
+    if (this.updated) return `${this.fresh ? 'Updated' : 'No current data. Last updated'} ${ago(this.updated)}`;
     return this.failed ? 'Not available right now' : 'Loading';
   }
 }

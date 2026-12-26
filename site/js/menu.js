@@ -10,7 +10,7 @@ const make = (tag, text = '', props = {}) => Object.assign(document.createElemen
 export class Menu {
   /**
    * groups: { name, layers }. A layer has an id, a name, whether it starts on, and set(on). It may have
-   * a note, or a function that returns one; list(), which returns { name, detail, go } rows to pick from;
+   * a note, or a function that returns one; list(), which returns { name, detail, at, go } rows to pick from, `at` being the age of what go() uses;
    * and forget, for a switch that starts the same way on every visit.
    */
   constructor(groups, changed) {
@@ -81,11 +81,26 @@ export class Card {
   constructor(changed) {
     this.changed = changed;
     $('card-close').addEventListener('click', () => { this.show(null); $('globe').focus({ preventScroll: true }); });
-    addEventListener('keydown', e => { if (e.key === 'Escape') this.show(null); });
+    addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      const inside = $('card').contains(document.activeElement);
+      this.show(null);
+      if (inside) $('globe').focus({ preventScroll: true });
+    });
   }
 
-  show(about) {
-    if (!about && $('card').hidden) return;
+  /** ask: a function that returns { title, lines, link }, or null when there is nothing (more) to say. Or null, to close. */
+  show(ask) {
+    this.ask = ask;
+    this.shown = null;
+    this.refresh();
+  }
+
+  /** Ask again, so that an open card never shows something that is over. */
+  refresh() {
+    const about = this.ask?.(), key = JSON.stringify(about ?? null);
+    if (key === this.shown || !about && $('card').hidden) return;
+    this.shown = key;
     $('card').hidden = !about;
     if (about) {
       $('card-title').textContent = about.title;

@@ -18,10 +18,12 @@ function strength(knots) {
   return `Category ${1 + [83, 96, 113, 137].filter(k => knots >= k).length} cyclone`;
 }
 
+const recent = c => Date.now() - Date.parse(c.at) < 30 * 3600000; // the updater's day, and some slack for its own delay
 const five = x => Math.round(x / 5) * 5;
 
 export class Cyclones {
   group = new Group();
+  all = [];
   list = [];
 
   constructor(changed) {
@@ -35,6 +37,13 @@ export class Cyclones {
 
   /** The file is described in tools/update_events.py. */
   take({ cyclones }) {
+    this.all = cyclones;
+    this.draw();
+  }
+
+  /** Storms with a recent position only, because the file may be old. */
+  draw() {
+    const cyclones = this.all.filter(recent);
     this.list = cyclones.map(c => ({
       ...c, lon: c.track.at(-1)[0] * RAD, lat: c.track.at(-1)[1] * RAD, time: new Date(c.at),
       speed: c.wind === null ? '' : `${five(c.wind * KMH)} km/h`,
@@ -43,6 +52,13 @@ export class Cyclones {
     for (const old of this.group.children) old.geometry.dispose();
     this.group.clear();
     for (const { kind, bounds, pieces } of pack(lines.filter(l => l.points.length > 2), 360)) this.group.add(lineMesh(pieces, bounds, this.materials[kind], 21));
+  }
+
+  /** Drop the ones that have grown old. Returns whether any did. */
+  expire() {
+    if (this.list.every(recent)) return false;
+    this.draw();
+    return true;
   }
 
   visible() { return this.group.visible && this.list.length > 0; }
@@ -65,6 +81,14 @@ export class Cyclones {
     }
   }
 
+  /** For the card: a function that describes a storm as it is now, or gives null once it is gone. */
+  describer({ id }) {
+    return () => {
+      const c = this.group.visible && this.list.find(c => c.id === id);
+      return c ? this.describe(c) : null;
+    };
+  }
+
   describe(c) {
     return {
       title: c.name,
@@ -77,10 +101,10 @@ export class Cyclones {
     };
   }
 
-  /** What there is to say about the cyclone at a screen position, or null. reach is in pixels. */
+  /** The describer() of the cyclone at a screen position, or null. reach is in pixels. */
   about(point, view, reach) {
     const c = this.visible() && nearest(this.list, point, view, reach);
-    return c ? this.describe(c) : null;
+    return c ? this.describer(c) : null;
   }
 }
 
@@ -88,7 +112,7 @@ export class Cyclones {
 function symbol(pen, x, y, south, strong) {
   pen.save();
   pen.translate(x, y);
-  if (south) pen.scale(-1, 1);
+  if (!south) pen.scale(-1, 1);
   for (const [color, width] of [['#000', 5], [ICE, 1.8]]) {
     pen.strokeStyle = pen.fillStyle = color;
     pen.lineWidth = width;

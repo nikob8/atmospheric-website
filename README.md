@@ -14,13 +14,16 @@ Then open http://localhost:8000.
 ## How it stays live
 
 `.github/workflows/site.yml` runs on GitHub twice an hour. It fetches new fires and cyclones and
-publishes the site to GitHub Pages. If a source is down, the site keeps the last good file, and the
+publishes the site to GitHub Pages. If a source is down, the site keeps what it last said, and the
 menu shows how old it is. US storm warnings last less than an hour, so the page fetches those itself,
 every three minutes.
 
+If nothing is committed for 60 days, GitHub pauses the schedule of a public repository. To start it
+again, open Actions, choose Site, and press Enable workflow.
+
 | Layer | Source | Good to know |
 | --- | --- | --- |
-| Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/), VIIRS on NOAA-20 and NOAA-21 | Heat of any kind, so also volcanoes and gas flares. A few hours behind. Low-confidence detections are left out. |
+| Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/), VIIRS on NOAA-20 and NOAA-21 | Heat of any kind, so also volcanoes and gas flares. A few hours behind. Low-confidence detections are left out. A dot is a square of about a kilometre, and its card counts the detections in it. |
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
 | US storm warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Tornado and severe thunderstorm warnings only. |
 
@@ -46,7 +49,9 @@ None of these are for safety decisions.
    starts `on`, and `set(on)`, which shows or hides the mesh. `menu.js` lists what else it may have.
 3. If its data is live, give it a `Feed`, which fetches it again every few minutes and tells the menu
    how old it is.
-4. To make it answer taps, give it an `about()` and call that from `tapped` in `main.js`.
+4. To make it answer taps, give it an `about()` that returns a function describing what was tapped, and
+   call it from `tapped` in `main.js`. The card asks that function again as time passes, and closes when
+   it returns null.
 
 Call `changed()` whenever something should be drawn again. Nothing is drawn while nothing changes.
 

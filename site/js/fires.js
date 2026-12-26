@@ -1,6 +1,6 @@
 // Fires seen by satellite in the last 24 hours, from NASA FIRMS. Each dot is a
-// spot of heat about 400 metres across. Most are fires; some are volcanoes, gas
-// flares or other hot places.
+// square about a kilometre across, in which there may be many detections. Most are
+// fires; some are volcanoes, gas flares or other hot places.
 
 import { Group } from 'three';
 import { dotMaterial, dotMesh } from './dots.js';
@@ -22,8 +22,8 @@ export class Fires {
 
   set on(on) { this.group.visible = this.feed.on = on; }
 
-  /** at: encoded longitude and latitude in 0.01 degree steps. power: megawatts. before: tens of minutes before the update. */
-  take({ updated, at, power, before }) {
+  /** The file is described in tools/update_events.py. */
+  take({ updated, at, power, before, detections }) {
     const degrees = decode(at, 100), n = power.length;
     const places = new Float32Array(n * 3), heat = new Float32Array(n), age = new Float32Array(n);
     for (let i = 0; i < n; i++) {
@@ -34,7 +34,7 @@ export class Fires {
     for (const old of this.group.children) old.geometry.dispose();
     this.group.clear();
     this.group.add(dotMesh(places, heat, age, this.material, 20));
-    Object.assign(this, { count: n, places, power, before, time: Date.parse(updated) });
+    Object.assign(this, { count: n, places, power, before, detections, time: Date.parse(updated) });
   }
 
   update(view) {
@@ -50,7 +50,7 @@ export class Fires {
     let count = 0, strongest = 0, latest = Infinity;
     for (let i = 0; i < this.count; i++) {
       if (p[3 * i] * x + p[3 * i + 1] * y + p[3 * i + 2] * z < limit) continue;
-      count++;
+      count += this.detections[i];
       strongest = Math.max(strongest, this.power[i]);
       latest = Math.min(latest, this.before[i]);
     }

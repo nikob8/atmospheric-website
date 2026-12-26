@@ -1,7 +1,7 @@
 // Mouse, touch and keyboard. Dragging and zooming hold on to the place under
 // the pointer; letting go of a drag lets the globe glide to a stop.
 
-import { MIN_DIST, clamp, wrap } from './view.js';
+import { MIN_DIST, View, clamp, wrap } from './view.js';
 
 const GRIP = .3;         // nearer the edge than this, hold on by distance moved, not by place
 const GLIDE = .42;       // seconds for a glide to lose most of its speed
@@ -167,6 +167,14 @@ export class Controls {
     this.changed();
   }
 
+  /** Travel until a place is at a point of the screen. */
+  bring(place, x, y, dist = this.view.dist) {
+    const to = Object.assign(new View(), this.view);
+    to.set(place.lon, place.lat, dist);
+    to.pin(place, x, y);
+    this.flyTo(to.lon, to.lat, to.dist);
+  }
+
   key(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const { view } = this, step = Math.min(.35, .18 * Math.min(view.width, view.height) / view.scale);
@@ -188,6 +196,7 @@ export class Controls {
       ArrowLeft: () => turn(-1, 0), ArrowRight: () => turn(1, 0), ArrowUp: () => turn(0, 1), ArrowDown: () => turn(0, -1),
       '+': () => this.zoomBy(1.7), '=': () => this.zoomBy(1.7), '-': () => this.zoomBy(1 / 1.7), _: () => this.zoomBy(1 / 1.7),
       0: () => this.home(),
+      Enter: () => this.tapped([view.width / 2, view.height / 2]),
     }[e.key];
     if (!action) return;
     e.preventDefault();

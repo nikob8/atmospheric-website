@@ -103,7 +103,14 @@ input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 6px #000;
 }
 
+/* Where Enter looks, for people who use the keyboard. */
+main:has(#globe:focus-visible)::after {
+  content: ''; position: absolute; left: calc(50% - 6px); top: calc(50% - 6px); width: 12px; height: 12px;
+  border: 1px solid var(--quiet); border-radius: 50%; pointer-events: none;
+}
+
 #zoom { position: absolute; right: calc(var(--edge) - 10px); bottom: calc(var(--edge) - 10px); display: grid; }
 
+@media (min-width: 700px) and (min-height: 421px) { #menu { max-height: calc(100% - 2 * var(--edge) - 132px); } }
 @media (max-height: 420px) { #zoom { grid-auto-flow: column; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

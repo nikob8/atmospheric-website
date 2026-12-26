@@ -6,10 +6,10 @@ import { lineMaterial, lineMesh } from './lines.js';
 
 const INKS = {
   coast: { color: [.80, .85, .89], width: 1.25, order: 13 },
-  lake: { color: [.29, .33, .37], width: 1, order: 12 },
-  border: { color: [.40, .45, .49], width: 1, order: 11 },
-  state: { color: [.25, .285, .315], width: 1, order: 10 },
-  disputed: { color: [.40, .45, .49], width: 1, order: 10, dashed: true },
+  lake: { color: [.37, .43, .48], width: 1, order: 12 },
+  border: { color: [.52, .58, .63], width: 1, order: 11 },
+  state: { color: [.39, .43, .46], width: 1, order: 10 },
+  disputed: { color: [.52, .58, .63], width: 1, order: 10, dashed: true },
 };
 
 // from: show at this many pixels per degree. load: fetch a little earlier.

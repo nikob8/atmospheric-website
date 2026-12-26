@@ -15,7 +15,7 @@
 <body>
 <h1 class="hidden">Interactive black globe</h1>
 <main>
-  <canvas id="globe" tabindex="0" role="application" aria-label="Globe. Arrow keys rotate, plus and minus zoom, zero shows the whole globe."></canvas>
+  <canvas id="globe" tabindex="0" role="application" aria-label="Globe. Arrow keys rotate, plus and minus zoom, zero shows the whole globe, Enter describes what is in the middle."></canvas>
   <canvas id="names" aria-hidden="true"></canvas>
   <p id="message" role="status">Loading the globe</p>
 </main>
@@ -31,7 +31,7 @@
   </form>
 </div>
 
-<section id="card" aria-live="polite" hidden>
+<section id="card" tabindex="-1" aria-live="polite" hidden>
   <h2 id="card-title"></h2>
   <div id="card-lines"></div>
   <a id="card-link" target="_blank" rel="noopener"></a>

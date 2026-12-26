@@ -160,7 +160,7 @@ SHORT = {"People's Republic of China": "China", "United States of America": "Uni
 def places():
     """n name, lon and lat of its label, z web map zoom at which it appears, h and w extent in degrees.
 
-    US states also have p, the postal code, for when the name does not fit.
+    US states also have p, the postal code, for when the name does not fit. s marks the country they are in.
     """
     def extent(geometry, lat):
         polygons = [geometry["coordinates"]] if geometry["type"] == "Polygon" else geometry["coordinates"]
@@ -177,12 +177,12 @@ def places():
             continue
         name = SHORT.get(p["NAME_EN"], p["NAME_EN"])
         rows.append({"n": name, "lon": round(p["LABEL_X"], 2), "lat": round(p["LABEL_Y"], 2), "z": p["MIN_LABEL"],
-                     **extent(f["geometry"], p["LABEL_Y"])})
+                     **extent(f["geometry"], p["LABEL_Y"]), **({"s": 1} if p["ADM0_A3"] == "USA" else {})})
     for f in load("ne_50m_admin_1_states_provinces"):
         p = f["properties"]
         if p["adm0_a3"] == "USA":
             rows.append({"n": p["name"], "p": p["postal"], "lon": round(p["longitude"], 2), "lat": round(p["latitude"], 2),
-                         "z": 6 if p["postal"] == "DC" else 3.6, **extent(f["geometry"], p["latitude"])})
+                         "z": 6 if p["postal"] == "DC" else 2.7, **extent(f["geometry"], p["latitude"])})
     rows.sort(key=lambda r: (r["z"], r["n"]))
     write("places.json", rows)
 

@@ -28,10 +28,10 @@ export class Names {
       document.fonts?.load(FONT(SIZE)).catch(() => {}),
     ]).then(([rows]) => {
       pen.font = FONT(SIZE);
-      const half = lines => Math.max(...lines.map(l => pen.measureText(l).width)) / 2;
+      const wide = lines => Math.max(...lines.map(l => pen.measureText(l).width)) / 2;
       this.places = rows.map(r => {
-        const lines = split(r.n), code = r.p && [r.p];
-        return { lon: r.lon * RAD, lat: r.lat * RAD, from: r.z, tall: r.h, wide: r.w, lines, half: half(lines), code, codeHalf: code && half(code) };
+        const forms = [split(r.n), ...(r.p ? [[r.p]] : [])]; // a state can also be written as its postal code
+        return { lon: r.lon * RAD, lat: r.lat * RAD, from: r.z, tall: r.h, wide: r.w, state: !!r.p, split: !!r.s, forms: forms.map(lines => ({ lines, half: wide(lines) })) };
       });
       changed();
     }).catch(console.warn);
@@ -46,25 +46,27 @@ export class Names {
     pen.font = FONT(SIZE);
     pen.textAlign = 'center';
     const shown = this.strength(view), perDegree = view.scale * RAD, level = Math.log2(perDegree * 360 / 256) - .8;
+    const states = this.states && this.places.some(p => p.state && p.from <= level);
     for (const place of this.places) {
       if (place.from > level) break; // sorted by when they appear
-      if (place.code && !this.states) continue;
+      if (place.state ? !this.states : place.split && states) continue; // the states take over from their country's name
       const at = view.project(place.lon, place.lat);
       if (at.facing < .2) continue;
-      // On the country, or beneath it when the country is a speck compared with its name.
-      // A name wider than its country waits until closer in. A state shows its postal code meanwhile.
-      let { lines, half } = place;
       const size = place.tall * perDegree, room = place.wide * perDegree * .95;
-      const fits = () => half * 2 < room && lines.length * LEADING < size * .7;
-      if (place.code && !fits()) { lines = place.code; half = place.codeHalf; }
-      if (!fits() && (place.code || place.from + 1 > level)) continue;
-      const tall = lines.length * LEADING;
-      const y = fits() || size > tall * 2.5 ? at.y : at.y + size / 2 + tall / 2 + 2;
-      const box = [at.x - half - 5, y - tall / 2 - 3, at.x + half + 5, y + tall / 2 + 3];
-      if (box[2] < 0 || box[0] > view.width || box[3] < 0 || box[1] > view.height || overlaps(box, taken)) continue;
-      taken.push(box);
-      pen.globalAlpha = shown * Math.min(1, (at.facing - .2) / .3);
-      lines.forEach((line, i) => write(pen, line, at.x, y + (i - (lines.length - 1) / 2) * LEADING, place.code ? '#7d868e' : '#a9b2ba'));
+      for (const [i, { lines, half }] of place.forms.entries()) {
+        const tall = lines.length * LEADING, fits = half * 2 < room && tall < size * .7;
+        // A name wider than its country waits until closer in. A state's name does too, and its code stands in.
+        if (!fits && (place.state || place.from + 1 > level)) continue;
+        if (place.state && i === 0 && place.from + .9 > level) continue;
+        // On the country, or beneath it when the country is a speck compared with its name.
+        const y = fits || size > tall * 2.5 ? at.y : at.y + size / 2 + tall / 2 + 2;
+        const box = [at.x - half - 5, y - tall / 2 - 3, at.x + half + 5, y + tall / 2 + 3];
+        if (box[2] < 0 || box[0] > view.width || box[3] < 0 || box[1] > view.height || overlaps(box, taken)) continue;
+        taken.push(box);
+        pen.globalAlpha = shown * Math.min(1, (at.facing - .2) / .3);
+        lines.forEach((line, n) => write(pen, line, at.x, y + (n - (lines.length - 1) / 2) * LEADING, place.state ? '#8b949c' : '#a9b2ba'));
+        break;
+      }
     }
   }
 }
