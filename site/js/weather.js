@@ -167,7 +167,7 @@ export class Weather {
 
   // Words
 
-  /** What the colours mean, for the key: { rows: [{ css, name }], unit, marks: [{ at, text }] }. A single row has no name. Or null. */
+  /** What the colours mean, for the key: { rows: [{ css, name }], unit, marks: [{ at, text }] }. A single row has no name. Or null. The radar's has a credit too: { text, url }. */
   get key() {
     const { layers } = this, key = (ramp, values, unit, to = v => v) => ({ rows: [{ css: ramp.css }], unit, marks: values.map(v => ({ at: ramp.along(to(v)), text: minus(`${v}`) })) });
     if (layers.temperature.on) return key(TEMPERATURE, [-40, -20, 0, 20, 40], '°C');

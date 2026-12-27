@@ -1,7 +1,7 @@
 # Atmospheric website
 
-An interactive black Earth with the clouds of the past three hours as satellites see them, city lights at
-night, live cyclones, storm warnings and fires, and a five-day weather forecast. Plain HTML, CSS and
+An interactive black Earth with the clouds of the past three hours as satellites see them, the rain and snow that
+radars see now, city lights at night, live cyclones, storm warnings and fires, and a five-day weather forecast. Plain HTML, CSS and
 JavaScript, with no build step. `site/` is the whole website.
 
 To see it on your own computer, fetch the live files once and start a small web server, because
@@ -24,8 +24,8 @@ On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 
 `.github/workflows/site.yml` runs on GitHub twice an hour. It fetches new clouds, fires and cyclones and
 publishes the site to GitHub Pages. If a source is down, the site keeps what it last said, and the
-menu shows how old it is. US storm warnings last less than an hour, so the page fetches those itself,
-every three minutes.
+menu shows how old it is. US storm warnings last less than an hour, and there is a new radar picture every
+ten minutes, so the page looks for those itself, every three minutes.
 
 If nothing is committed for 60 days, GitHub pauses the schedule of a public repository. To start it
 again, open Actions, choose Site, and press Enable workflow.
@@ -50,6 +50,7 @@ too, to know how warm the ground is, and disappear after a day without it.
 | Pressure, height lines | The same | Ripples of under 1 mb, or 8 m, are smoothed out. Every second height line is stronger and says its height in tens of metres. |
 | Clouds | [NOAA GMGSI](https://registry.opendata.aws/noaa-gmgsi/), all the weather satellites over the equator in one infrared picture, a point every 8 km | One an hour, about 40 minutes after the hour. Works by day and night. Clouds are what looks colder than the ground should be by GFS, so low cloud and fog, which are nearly as warm, show faintly or not at all. Nothing is seen near the poles. A picture older than a day is not shown. |
 | Moving clouds | The same, the last three hours in a loop | The pictures are an hour apart. In between, the page moves the clouds the way they went from one picture to the next, so those moments are filled in, not seen. A cloud that grows or fades on the spot does so gradually. About 3 MB to fetch, once an hour. |
+| Radar | [RainViewer](https://www.rainviewer.com/api.html), which joins the public weather radars of the world into one picture every 10 minutes | Where there are no radars, as in most of Africa, on the oceans and near the poles, rain does not show. The faintly lighter areas are the ones with radars, from a map that RainViewer does not update often. A point every 10 to 20 km on the whole globe, and down to 1 km from close by. In dBZ, the strength of the echo: birds, hills and wind farms can echo too. RainViewer tells snow from rain, and what lies between is taken for a mixture. While Radar is on, the clouds stand still at their newest picture and the night lights are hidden. |
 | Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/), VIIRS on NOAA-20 and NOAA-21 | Heat of any kind, so also volcanoes and gas flares. A few hours behind. Low-confidence detections are left out. A dot is a square of about a kilometre, and its card counts the detections in it. |
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
 | Night lights | [NASA Black Marble for 2025](https://doi.org/10.5067/VIIRS/VJ146A4.002), from the VIIRS instrument on NOAA-20, a point every 5 km, or 10 km on phones | Not live: a map of a year of clear nights, so a blackout of a few weeks hardly shows. Gas flares count as lights. Beyond 50° north and south the faintest lights are left out, because aurora looks the same there. Shown only where the sun is down now, and like the clouds, not under the colours of the weather or with a forecast for another time. |
@@ -77,6 +78,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/view.js`: where the camera is, and the maths between the screen and the Earth
 - `site/js/controls.js`: mouse, touch and keyboard
 - `site/js/fires.js`, `cyclones.js`, `warnings.js`: the live layers, each with a `feed.js`
+- `site/js/radar.js`: the radar layer. `radar-tiles.js` fetches its pictures and turns their colours back into numbers
 - `site/js/clouds.js`, `nightlights.js`: pictures of the whole Earth, drawn with `picture.js`
 - `site/js/weather.js`: the weather layers and their levels. `weather-draw.js` has their colours and lines,
   `forecast.js` their data and the time that is showing, `field-build.js` unpacks a file, `ramp.js` holds a
@@ -103,7 +105,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 
 Call `changed()` whenever something should be drawn again. Nothing is drawn while nothing changes.
 
-Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 daylight, 1.5 clouds, 2 to 4 fields, 5 grid,
+Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 daylight, 1.5 clouds, 1.7 radar, 2 to 4 fields, 5 grid,
 10 to 13 outlines, 20 points, 21 storm lines. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
 
 - **A field on a latitude and longitude grid**, such as a weather model, is a `surface()` with the
@@ -140,6 +142,10 @@ Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 day
   Linear Lat Lon Grid", version 2, NASA VIIRS Land Science Investigator-led Processing System, from the
   LAADS archive centre, https://doi.org/10.5067/VIIRS/VJ146A4.002, open data, resized and with its
   brightness changed. NASA does not endorse this site.
+- Radar: weather data by [RainViewer](https://www.rainviewer.com/). Its free service is for personal and educational use,
+  must be credited with a link, and may stop at any time. A site that earns money needs an agreement with them, or another
+  source: [LibreWXR](https://github.com/JoshuaKimsey/LibreWXR) answers in the same way, with fewer countries. `SOURCE` and `CREDIT`
+  in `site/js/radar.js` are what to change then, and the name in `site/index.html` and in this file.
 - Outlines: Natural Earth 5.1.2, public domain. Dashed borders are the ones Natural Earth marks as
   disputed, indefinite or a line of control.
 - Drawing: three.js 0.185.1, MIT licence, loaded from jsDelivr.
