@@ -2,8 +2,8 @@
 
 An interactive black Earth with the clouds of the past five hours as satellites see them, the rain and snow that
 radars saw in the past two hours, city lights at night, live cyclones, fires, and US weather warnings and watches, a
-five-day weather forecast, and forecasts of dust, smoke and air quality. Plain HTML, CSS and JavaScript, with no build
-step. `site/` is the whole website.
+five-day weather forecast, and forecasts of dust, smoke and air quality. Cities and US counties appear as you zoom in.
+Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
 
 To see it on your own computer, fetch the live files once and start a small web server, because
 browsers block modules opened from disk:
@@ -98,6 +98,8 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | Night lights | [NASA Black Marble for 2025](https://doi.org/10.5067/VIIRS/VJ146A4.002), from the VIIRS instrument on NOAA-20, a point every 5 km, or 10 km on phones | Not live: a map of a year of clear nights, so a blackout of a few weeks hardly shows. Gas flares count as lights. Beyond 50° north and south the faintest lights are left out, because aurora looks the same there. Shown only where the sun is down now, and like the clouds, not under the colours of the weather or with a forecast for another time. |
 | US weather warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Solid lines: dangerous weather is there or on its way. Tornado in red, severe thunderstorm in yellow, hurricane, tropical storm and storm surge in purple, winter storm, cold and freeze in blue, wind on land and at sea in orange, flood in green, and heat and fire weather in pink. Where lines run together, the one shown is the more urgent, in that order. Tornado, thunderstorm, flash flood, flood and snow squall warnings, and those for the extreme wind of a hurricane, are for a small area each, and the page asks for them every three minutes. Without an answer they disappear after an hour. Those for a river say how high the flood is expected to be. The others go by county, and neighbouring ones of one colour are drawn as one area. Rivers and counties are as old as the last run of the job, and not shown from a file older than 12 hours. High surf, dust and short warnings at sea are left out. |
 | US weather watches | The same | Dashed lines in the same colours: dangerous weather is possible, hours or days from now. Drawn as the warnings by county are, but each tornado or thunderstorm watch by itself. A new one of those is the box that the Storm Prediction Center announced, until the next run of the job brings its counties. A watch that becomes a warning turns into a solid line. |
+| US counties | [Natural Earth](https://www.naturalearthdata.com/), as the other outlines | From the zoom at which a state fills much of the screen. Also the parishes of Louisiana, the boroughs of Alaska and the municipalities of Puerto Rico. Connecticut has its eight counties, as in the weather warnings, and not the planning regions that the Census uses since 2022. A name shows once it fits in its county. |
+| Cities | [Natural Earth](https://www.naturalearthdata.com/) for 7,300 places and how early each appears, and [GeoNames](https://www.geonames.org/) for the names and for 23,000 more towns | The largest and those that matter most in their region first, and close up all places with over 15,000 people, but not the parts of large cities. A name that has no room waits until you are closer. Names are mostly the English ones, and without accents where a place is written in other letters. |
 
 None of these are for safety decisions.
 
@@ -131,7 +133,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
   `forecast.js` their data, from which model it is, and the time that is showing, `field-build.js` unpacks a file, `ramp.js` holds a
   colour scale, `streaks.js` draws the moving wind, and `timebar.js` is the time slider with the picker for
   the model and the start of each run, the key to the colours and the picker for a level
-- `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers
+- `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers. `outlines.js` has the borders of the counties too, and `names.js` all names, with the cities
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
 - `tools/update_alerts.py`: fetches the counties and rivers of the US weather warnings and watches, and joins them
@@ -142,7 +144,8 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `tools/update_geos.py`: does the same for the forecasts of dust, smoke and air quality, and for the weather of GEOS-FP
 - `tools/timer.gs`: the outside timer that starts all of these every 30 minutes, described above
 - `tools/build_night_lights.py`: rebuilds the night lights from the map of a year
-- `tools/build_outlines.py`: rebuilds the outlines and names from Natural Earth
+- `tools/build_outlines.py`: rebuilds the outlines, and the names of countries, US states and counties, from Natural Earth
+- `tools/build_cities.py`: rebuilds the names of cities, after that
 
 ## Adding a layer
 
@@ -158,7 +161,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 Call `changed()` whenever something should be drawn again. Nothing is drawn while nothing changes.
 
 Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 daylight, 1.5 clouds, 1.7 radar, 2 to 4 fields, 5 grid,
-10 to 13 outlines, 20 points, just above 20 watches and then warnings, 21 storm tracks. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
+9 to 13 outlines, 20 points, just above 20 watches and then warnings, 21 storm tracks. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
 
 - **A field on a latitude and longitude grid**, such as a weather model, is a `surface()` with the
   data as a texture. Its shader gets the point on the Earth for every pixel, poles included.

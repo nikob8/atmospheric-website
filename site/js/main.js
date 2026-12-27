@@ -151,7 +151,9 @@ function start() {
     { name: 'Map', layers: [
       { id: 'borders', name: 'Country borders', on: true, set: show(['border', 'disputed']) },
       { id: 'states', name: 'US states', on: true, set: on => { show(['state'])(on); names.states = on; } },
-      { id: 'names', name: 'Names', note: 'Appear as you zoom in', on: true, set: on => { names.on = on; } },
+      { id: 'counties', name: 'US counties', note: 'Appear when you zoom in on a state', on: true, set: on => { show(['county'])(on); names.counties = on; } },
+      { id: 'cities', name: 'Cities', note: 'The largest first, and more as you zoom in', on: true, set: on => { names.cities = on; } },
+      { id: 'names', name: 'Names', note: 'Of countries, states and counties, as you zoom in', on: true, set: on => { names.on = on; } },
       { id: 'grid', name: 'Latitude and longitude', on: false, set: on => { grid.on = on; } },
       { id: 'lights', name: 'Night lights', note: () => lights.note, on: true, set: on => { lights.on = on; } },
       { id: 'daylight', name: 'Day and night', note: 'Sunlight and twilight right now', on: false, set: on => { daylight.on = on; } },

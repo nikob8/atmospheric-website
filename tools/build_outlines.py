@@ -1,20 +1,25 @@
 """Build the globe's outline files from Natural Earth (public domain).
 
-    python3 tools/build_outlines.py <folder with Natural Earth .geojson files> site/data
+    .venv/bin/python tools/build_outlines.py <folder with Natural Earth .geojson files> site/data
 
 Source files: github.com/nvkelso/natural-earth-vector, tag v5.1.2, folder geojson/.
 Writes outlines-0.json (whole globe), outlines-1.json (regional), outlines-2.json
-(close up) and places.json (names of countries and US states).
+(close up), places.json (names of countries and US states) and counties.json (names of
+US counties). build_cities.py makes the names of cities.
 
 Each outlines file is an array of {"k": kind, "p": points}. Kinds: coast, lake,
-border, disputed, state. Points are longitude,latitude pairs in units of 0.001 degree,
-encoded by polyline.py. js/outlines.js reads them.
+border, disputed, state, and close up also county. Points are longitude,latitude pairs in
+units of 0.001 degree, encoded by polyline.py. js/outlines.js reads them.
 """
+import collections
 import heapq
 import json
 import math
 import os
 import sys
+
+from shapely import line_merge, make_valid, union_all
+from shapely.geometry import shape
 
 from polyline import encode
 
@@ -107,7 +112,18 @@ def border_kind(props):
     return "disputed"
 
 
-def build(level, scale, tol, step, min_coast, min_lake, reservoirs):
+def county_lines():
+    """The borders between counties of one state. Those along a state line are in the lines of the states."""
+    states, slit, edge = collections.defaultdict(list), .002, .0003  # slit: neighbours are up to twice this apart in places
+    for f in load("ne_10m_admin_2_counties"):
+        states[f["properties"]["REGION"]].append(make_valid(shape(f["geometry"])))
+    for counties in states.values():
+        inside = union_all([c.buffer(slit) for c in counties]).buffer(-slit - edge)
+        borders = line_merge(union_all([c.boundary for c in counties]).intersection(inside))
+        yield from ([*line.coords] for line in getattr(borders, "geoms", [borders]) if line.length)
+
+
+def build(level, scale, tol, step, min_coast, min_lake, reservoirs, counties=False):
     rows, total = [], {}
 
     def add(kind, line):
@@ -139,6 +155,9 @@ def build(level, scale, tol, step, min_coast, min_lake, reservoirs):
         if {k.upper(): v for k, v in f["properties"].items()}["ADM0_A3"] == "USA" and f["geometry"]:
             for line in lines_of(f["geometry"]):
                 add("state", line)
+    if counties:  # the counties of Natural Earth fit its 10m lines only
+        for line in county_lines():
+            add("county", line)
     write(f"outlines-{level}.json", rows)
     print(level, total)
 
@@ -187,8 +206,47 @@ def places():
     write("places.json", rows)
 
 
+# Where Wikipedia's name for the area is not that of the county.
+COUNTIES = {"The Bronx": "Bronx", "Brooklyn": "Kings", "Staten Island": "Richmond", "Coös": "Coos"}
+
+
+def room(polygon, lon, lat):
+    """The middle of the widest free row near a point in a polygon, and how wide and high it is there, in degrees."""
+    rings = [ring.coords for ring in (polygon.exterior, *polygon.interiors)]
+
+    def free(at, axis):  # from edge to edge through a point, along a row or a column
+        cuts = sorted(a[axis] + (at[1 - axis] - a[1 - axis]) * (b[axis] - a[axis]) / (b[1 - axis] - a[1 - axis])
+                      for ring in rings for a, b in zip(ring, ring[1:]) if (a[1 - axis] > at[1 - axis]) != (b[1 - axis] > at[1 - axis]))
+        return min(zip(cuts[::2], cuts[1::2]), key=lambda cut: max(cut[0] - at[axis], at[axis] - cut[1], 0), default=(at[axis], at[axis]))
+
+    west, south, east, north = polygon.bounds
+    if not (west < lon < east and south < lat < north):  # on another island
+        lon, lat = (west + east) / 2, (south + north) / 2
+    south, north = free((lon, lat), 1)
+    rows = [free((lon, lat + (north - south) * part), 0) + (lat + (north - south) * part,) for part in (0, -.06, .06, -.12, .12)]
+    west, east, y = max(rows, key=lambda r: round(r[1] - r[0], 2))
+    x = (west + east) / 2
+    south, north = free((x, y), 1)
+    return {"lon": round(x, 3), "lat": round(y, 3), "h": round(north - south, 2), "w": round((east - west) * math.cos(math.radians(y)), 2)}
+
+
+def counties():
+    """n name, lon and lat of its label, and the room for it, h and w, in degrees."""
+    rows = []
+    for f in load("ne_10m_admin_2_counties"):
+        p, area = f["properties"], shape(f["geometry"])
+        if p["TYPE_EN"] in ("City", "District of Columbia"):  # independent cities, which are among the cities
+            continue
+        name = p["NAME_EN"].removesuffix(" Parish").replace("Saint ", "St. ").replace("–", "-")
+        main = max(getattr(area, "geoms", [area]), key=lambda polygon: polygon.area)
+        rows.append({"n": COUNTIES.get(name, name), **room(main, p["longitude"], p["latitude"])})
+    rows.sort(key=lambda r: (-r["w"], r["n"]))
+    write("counties.json", rows)
+
+
 os.makedirs(OUT, exist_ok=True)
 build(0, "50m", 0.11, 1.0, 0.55, 1.6, False)
 build(1, "50m", 0.0, 1.0, 0.0, 0.7, False)
-build(2, "10m", 0.0035, 0.5, 0.0, 0.12, True)
+build(2, "10m", 0.0035, 0.5, 0.0, 0.12, True, counties=True)
 places()
+counties()

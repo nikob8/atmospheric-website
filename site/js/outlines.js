@@ -9,6 +9,7 @@ const INKS = {
   lake: { color: [.37, .43, .48], width: 1, order: 12 },
   border: { color: [.52, .58, .63], width: 1, order: 11 },
   state: { color: [.39, .43, .46], width: 1, order: 10 },
+  county: { color: [.24, .265, .285], width: 1, order: 9 }, // of the United States, in the last file only
   disputed: { color: [.52, .58, .63], width: 1, order: 10, dashed: true },
 };
 
@@ -81,10 +82,11 @@ export class Outlines {
       level.group.visible = level.alpha > 0;
       if (!level.group.visible) continue;
       for (const m of Object.values(level.materials)) m.uniforms.alpha.value = level.alpha;
+      const counties = level.materials.county && !this.hidden.has('county'); // some of their borders are those of the states
       for (const mesh of level.group.children) {
         const { kind, center: c, radius } = mesh.userData, { x, y, z } = camera.position;
         const above = c[0] * x + c[1] * y + c[2] * z + radius * view.dist > 1; // some of the cell is this side of the horizon
-        mesh.visible = above && !this.hidden.has(kind);
+        mesh.visible = above && (!this.hidden.has(kind) || kind === 'state' && counties);
       }
     }
     return fading;
