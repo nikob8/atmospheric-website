@@ -1,7 +1,8 @@
 # Live files, made by the tools/update_*.py scripts
 site/data/fires.json
 site/data/cyclones.json
-site/data/watches.json
+site/data/us-warnings.json
+site/data/us-watches.json
 site/data/clouds.json
 site/data/clouds-past.json
 site/data/gfs/

@@ -2,8 +2,8 @@
 // little over a pixel wide, so lines keep one weight at every zoom and screen.
 
 import {
-  CustomBlending, DoubleSide, Float32BufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer,
-  InterleavedBufferAttribute, MaxEquation, Mesh, OneFactor, ShaderMaterial, Sphere, Vector2, Vector3,
+  AddEquation, CustomBlending, DoubleSide, Float32BufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer,
+  InterleavedBufferAttribute, MaxEquation, Mesh, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Sphere, Vector2, Vector3,
 } from 'three';
 
 /** Values every line shares. sun is where it is overhead; daylight is 1 while that layer is on. */
@@ -15,8 +15,11 @@ export const shared = {
 /** Sun height to daylight: full from sunrise, gone at the end of twilight, 18 degrees below the horizon. */
 export const DAYLIGHT = 'float day(vec3 p, vec3 sun) { return smoothstep(-.309, .03, dot(p, sun)); }';
 
-/** steady lines keep their brightness at night while the daylight layer is on. */
-export function lineMaterial({ color, width, dashed = false, steady = false }) {
+/**
+ * steady lines keep their brightness at night while the daylight layer is on. over lines hide the ones beneath them.
+ * Where others cross or run together, the brighter of each part of the colours stays, so orange along blue is pink.
+ */
+export function lineMaterial({ color, width, dashed = false, steady = false, over = false }) {
   return new ShaderMaterial({
     uniforms: { ...shared, color: { value: new Vector3(...color) }, width: { value: width }, alpha: { value: 1 } },
     defines: { ...(dashed && { DASHED: 1 }), ...(steady && { STEADY: 1 }) },
@@ -50,19 +53,19 @@ export function lineMaterial({ color, width, dashed = false, steady = false }) {
       void main() {
         if (above < 0.) discard;
         vec3 p = normalize(place);
-        float ink = clamp(width * ratio * .5 + .5 - abs(side), 0., 1.);
-        ink *= mix(.25, 1., smoothstep(0., .5, dot(p, normalize(cameraPosition - place)))); // quieter towards the edge
+        float cover = clamp(width * ratio * .5 + .5 - abs(side), 0., 1.) * alpha;
+        #ifdef DASHED
+          float size = 9. / exp2(floor(log2(scale))); // steady while zooming, 9 to 18 pixels
+          cover *= step(fract(run / size), .5);
+        #endif
+        float ink = mix(.25, 1., smoothstep(0., .5, dot(p, normalize(cameraPosition - place)))); // quieter towards the edge
         #ifndef STEADY
           ink *= mix(1., mix(.38, 1., day(p, sun)), daylight);
         #endif
-        #ifdef DASHED
-          float size = 9. / exp2(floor(log2(scale))); // steady while zooming, 9 to 18 pixels
-          ink *= step(fract(run / size), .5);
-        #endif
-        gl_FragColor = vec4(color * ink * alpha, 1.);
+        gl_FragColor = vec4(color * ink * cover, cover);
       }`,
     // Keep the brighter of what is there and what is drawn: overlapping ends leave no dots.
-    blending: CustomBlending, blendEquation: MaxEquation, blendSrc: OneFactor, blendDst: OneFactor,
+    blending: CustomBlending, blendEquation: over ? AddEquation : MaxEquation, blendSrc: OneFactor, blendDst: over ? OneMinusSrcAlphaFactor : OneFactor,
     side: DoubleSide, transparent: true, depthTest: false, depthWrite: false,
   });
 }
