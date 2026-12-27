@@ -98,8 +98,8 @@ function start() {
       forecast('temperature', 'Temperature', '2 m above the ground', { not: ['precipitation', 'wind', 'upper'] }),
       forecast('precipitation', 'Precipitation', 'Rain, snow, freezing rain or ice pellets', { not: ['temperature', 'wind', 'upper'] }),
       forecast('wind', 'Wind', () => aloft('wind'), { not: ['temperature', 'precipitation', 'upper'] }),
-      forecast('upper', 'Height, vorticity and wind', () => aloft('upper'), { not: ['temperature', 'precipitation', 'wind', 'pressure', 'thickness'] }),
-      forecast('pressure', 'Pressure', 'At sea level, with highs and lows. A line every 4 mb', { not: ['upper'] }),
+      forecast('upper', 'Height, vorticity and wind', () => aloft('upper'), { not: ['temperature', 'precipitation', 'wind', 'pressure'] }),
+      forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
       forecast('thickness', 'Thickness', '1000 to 500 mb, in dam. Blue up to 540, red above', { not: ['upper'], with: ['pressure'] }),
     ] },
     { name: 'Live', layers: [
