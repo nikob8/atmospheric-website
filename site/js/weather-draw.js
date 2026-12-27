@@ -141,11 +141,22 @@ export const mixture = () => colours(`
 /** Lines are drawn this little beside their value, or they would fill the flat tropics, where many points hold exactly that. */
 export const NUDGE = .05;
 
-/** Lines through equal values, counted from the field's zero. apart: how far from line to line. strong: one in so many stands out. */
-export const contours = (apart, strong) => surface({
-  order: 3, uniforms: uniforms({ ratio: shared.ratio, apart: { value: apart }, strong: { value: strong } }),
+/**
+ * Lines through equal values, counted from the field's zero. apart: how far from line to line. strong: one in so many
+ * stands out. colour: GLSL for the colour of line number n. dashed: whether they are.
+ */
+export const contours = (apart, strong, colour = 'vec3(.72, .62, .92)', dashed = false) => surface({
+  order: 3, uniforms: uniforms({ ratio: shared.ratio, scale: shared.scale, apart: { value: apart }, strong: { value: strong } }),
   paint: `
-    uniform float ratio, apart, strong;
+    uniform float ratio, scale, apart, strong;
+    // 1 on a dash and 0 between two. The line is cut where one of the coordinates of p passes a round number: the one that
+    // changes the most along it. So dashes stay in their place on the Earth, about 11 to 27 pixels from one to the next.
+    float dash(vec3 p, float v) {
+      vec3 along = abs(dFdx(p) * dFdy(v) - dFdy(p) * dFdx(v));
+      float cuts = exp2(floor(2. * log2(scale / 11.)) / 2.);
+      float at = fract(cuts * (along.x > max(along.y, along.z) ? p.x : along.y > along.z ? p.y : p.z));
+      return clamp((.32 - abs(at - .5)) * scale * ratio / cuts + .5, 0., 1.);
+    }
     ${blend(EXACT)}
     vec4 paint(vec3 p, float h, float edge) {
       vec2 at = place(p);
@@ -153,7 +164,7 @@ export const contours = (apart, strong) => surface({
       float bold = mod(n, strong) == 0. ? 1. : 0., width = mix(1.1, 1.7, bold) * ratio;
       float ink = clamp(width * .5 + .5 - abs(v - n) / max(steep, 1e-5), 0., 1.);
       ink *= smoothstep(.45, .35, steep * ratio) * smoothstep(1., .97, h) * edge * open(at); // not where they would run together
-      ink *= mix(.55, .95, bold) * shown;
-      return vec4(vec3(.72, .62, .92) * ink, ink);
+      ink *= mix(.55, .95, bold) * shown${dashed ? ' * dash(p, v)' : ''};
+      return vec4(${colour} * ink, ink);
     }`,
 });
