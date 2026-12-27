@@ -178,7 +178,8 @@ def numbers(file, name, unit, level=None):
     data = file[name]
     if data.attrs['units'].decode() != unit:
         raise ValueError(f"{name} is in {data.attrs['units'].decode()} instead of {unit}")
-    values = (data[0] if level is None else data[0, file['lev'][:].tolist().index(level)])[::-1].astype(float)
+    values = data[()] if level is None else data[0, file['lev'][:].tolist().index(level)]
+    values = values.reshape(data.shape[-2:])[::-1].astype(float)  # GEOS-CF has a level of its own, the lowest
     return np.where(values > 1e14, np.nan, values)
 
 
