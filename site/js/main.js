@@ -180,6 +180,7 @@ function start() {
     const { forecast } = weather, past = film();
     if (past.ready && (!ahead() || forecast.wanted === forecast.first && (by < 0 || past.behind))) {
       if (forecast.playing) forecast.play(false);
+      if (by < 0) forecast.asked = null; // back from now, and no longer at a time picked before
       (used = past).step(by);
     } else if (ahead()) {
       past.rest(); // so that nothing moves on by itself

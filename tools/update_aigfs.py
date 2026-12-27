@@ -7,7 +7,7 @@ shrink it for the page.
 
 Needs no keys. AIGFS starts anew at 00, 06, 12 and 18 UTC and arrives just under four hours later. Does nothing when the
 folder already has the newest complete run. A new one is about 1 GB to download from NOAA's server, in some 200
-requests, and 0.2 GB of GFS from its public copy, and 50 MB once shrunk.
+requests, and 0.2 GB of GFS from its public copy, and 46 MB once shrunk.
 
 The folder is like the one that update_weather.py makes, with every sixth hour, which is all that AIGFS has. Its
 precipitation is not that of a moment but the mean of the six hours before: `over` in index.json says so. AIGFS does not
@@ -50,7 +50,7 @@ turn, asked, began = threading.Lock(), [0.], time.monotonic()
 
 
 def politely(url, *part):
-    """get(), but never too soon after the last time, nor so late that the job is stopped halfway."""
+    """get(), but never too soon after the last time, nor so late that the job is likely to be stopped halfway."""
     with turn:
         time.sleep(max(0, asked[0] + PAUSE - time.monotonic()))
         if time.monotonic() - began > UNTIL:
@@ -62,6 +62,7 @@ def politely(url, *part):
 def fetch(url, wanted, hour, get=get, gap=0):
     """The wanted messages of one GRIB file, by name, found with the index beside it. Those that are close together come in
     one request."""
+    wanted = set(wanted)
     rows = [line.split(':') for line in get(url + '.idx').decode().splitlines()]
     starts, times, places = [int(row[1]) for row in rows], ('anl', f'{hour} hour fcst', f'{hour - EVERY}-{hour} hour acc fcst'), []
     for i, row in enumerate(rows[:-1]):  # how long the last one is is not known, and it is never needed
@@ -69,7 +70,7 @@ def fetch(url, wanted, hour, get=get, gap=0):
         if name in wanted and row[5] in times and name not in [place[0] for place in places]:
             places.append((name, starts[i], starts[i + 1]))
     if len(places) < len(wanted):
-        raise ValueError(f'{url}: no {set(wanted) - {place[0] for place in places}}')
+        raise ValueError(f'{url}: no {wanted - {place[0] for place in places}}')
     groups = []
     for place in places:
         if groups and place[1] - groups[-1][-1][2] <= gap:
@@ -134,14 +135,15 @@ def make(run, hour, folder, before, now):
     start, _ = moment(*before, valid - dt.timedelta(hours=EVERY))
     end, ground = moment(*now, valid)
     model, field = end[0], lambda name: read(now[0][name], valid)
-    winds = {level: [field(f'{part}:{where}') for part in WIND] for level, where in {'': '10 m above ground', **{level: f'{level} mb' for level in (*LEVELS, JET)}}.items()}
+    soft = lambda field: weather.blur(weather.blur(field, 1), 1)  # single points aloft can be 200 m, or 40 m/s, off
+    near, winds = [field(f'{part}:10 m above ground') for part in WIND], {level: [field(f'{part}:{level} mb') for part in WIND] for level in (*LEVELS, JET)}
     heights = {level: model['heights'][level] if level in LOW else field(f'HGT:{level} mb') for level in (1000, *LEVELS)}
-    soft = lambda field: weather.blur(weather.blur(field, 1), 1)  # late in the forecast, single points can be 200 m off
     rate = field('APCP:surface') / EVERY
     if not (rate.min() >= -.01 and rate.max() < 200):  # amount() would hide a mistake
         raise ValueError(f'precipitation out of range: {rate.min()} to {rate.max()}')
     return weather.write(
-        folder, hour, hour == HOURS[0], model['near_ground'], field(PRESSURE) / 100, ground, winds,
+        folder, hour, hour == HOURS[0], model['near_ground'], field(PRESSURE) / 100, ground,
+        winds={'': near} | {level: [soft(part) for part in wind] for level, wind in winds.items()},
         heights={level: soft(height) for level, height in heights.items()}, spins={level: soft(spin(*winds[level])) for level in LEVELS},
         rate=rate, kind=kind(start, end, ground, rate >= .1, KINDS),
     )
