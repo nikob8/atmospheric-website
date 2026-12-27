@@ -182,7 +182,7 @@ within 200 m of the height of the ground in the model. GFS is its own type for t
 | 23 to 27 December 2026, forecasts for 12 hours, 2 days and 5 days ahead, 124,000 reports | 96% | 93% | 15% | 14% | none of 100 | none of 100 |
 | 20 cases of ice in the winters of 2024-25 and 2025-26, 12 hours and 2 days ahead, by the forerunner of AIGFS, 236,000 reports | 89% | 85% | 40% | 34% | 14% | 41% |
 
-The limits in `tools/precipitation_type.py` were chosen with those 20 cases, so the first row is the fairer test. Rain or snow is nearly always right. Freezing rain
+The limits in `tools/precipitation_type.py` were chosen with those 20 cases, so the first row is the fairer test. Where it says rain or snow, that was right about nine times in ten or better. Freezing rain
 and ice pellets are hard for every model: of the freezing rain on the map by AIGFS, airports reported something else more than half of the time, and of the ice pellets nine
 times in ten. GFS finds more ice pellets because it draws them over four times as large an area, and is as often wrong. Without the help from GFS, AIGFS finds 9% of the ice pellets instead of 14%, and 38% of the freezing rain
 instead of 40%.
