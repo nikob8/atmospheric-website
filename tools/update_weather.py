@@ -194,13 +194,27 @@ def calm(field, ripple):
     return smooth + off * t * t * (3 - 2 * t)
 
 
+def broad(field, reach):
+    """The mean of the points up to so many rows away, and as far to the east and west. Near the poles that is many
+    more points than rows, and at a pole the whole circle, so that it has one value there."""
+    import numpy as np
+    size, half = 2 * reach + 1, WIDTH // 2
+    down = np.pad(field, ((reach + 1, reach), (0, 0)), 'edge').cumsum(0)
+    down = (down[size:] - down[:-size]) / size  # first, or the pole would not come out even
+    circle = np.sin(np.radians(np.arange(HEIGHT) / 4))  # how long each row is, next to the equator
+    across = np.minimum(np.rint(reach / np.maximum(circle, 1e-9)), half - 1).astype(int)[:, None]
+    total = np.pad(down, ((0, 0), (half, half)), 'wrap').cumsum(1)
+    rows, columns = np.arange(HEIGHT)[:, None], np.arange(WIDTH) + half
+    return (total[rows, columns + across] - total[rows, columns - across - 1]) / (2 * across + 1)
+
+
 def layer(bottom, top, ground):
     """How thick the air between two pressure levels is, in metres. Where the land is high, the lower level is far
     under the ground. The model then makes up the air down there, differently for each mountain and valley. Only what
     is about the same for a few hundred kilometres is kept there."""
     import numpy as np
     thickness = top - bottom
-    smooth = blur(blur(blur(thickness, 6), 6), 6)
+    smooth = broad(broad(broad(thickness, 6), 6), 6)
     high = np.clip((blur(blur(ground, 3), 3) - 700) / 1000, 0, 1)
     return calm(thickness, 8) * (1 - high) + smooth * high
 
