@@ -48,7 +48,7 @@ export class NightLights {
       if (!answer.ok) throw new Error(`night lights: ${answer.status}`);
       this.mesh.material.uniforms.map.value = await picture(await answer.blob());
       this.failed = false;
-      this.state = 'Cities where it is night now, from a satellite map of 2024';
+      this.state = 'Cities where it is night now, from a satellite map of 2025';
     } catch (error) {
       console.warn(error);
       this.state = ''; // so that check() tries again
