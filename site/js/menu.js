@@ -2,9 +2,6 @@
 // Everything shown here is set as text, never as markup, because part of it
 // comes from other people's feeds.
 
-import { memory } from './memory.js';
-
-const SAVED = 'globe.layers.2'; // a new name when what starts on changes, so that everyone gets to see it
 const $ = id => document.getElementById(id);
 const make = (tag, text = '', props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
 
@@ -12,19 +9,17 @@ export class Menu {
   /**
    * groups: { name, note, layers }, where note is a function and may be left out. A layer has an id, a name,
    * whether it starts on, and set(on). It may have a note, or a function that returns one; not, the ids of
-   * layers it cannot be on together with, which one of the two may say for both; with, the ids of layers that come on when it does; key, a list of [name, colour]; list(), which returns
-   * { name, detail, at, go } rows to pick from, `at` being the age of what go() uses; and forget, for a switch that starts the same way on every visit.
+   * layers it cannot be on together with, which one of the two may say for both; with, the ids of layers that come on when it does; key, a list of [name, colour]; and list(), which returns
+   * { name, detail, at, go } rows to pick from, `at` being the age of what go() uses. Nothing is remembered: every visit starts the same way, and
+   * autocomplete="off" in index.html keeps browsers from setting the switches back by themselves when somebody returns to the page.
    */
   constructor(groups, changed) {
     this.groups = groups;
     this.layers = groups.flatMap(g => g.layers);
-    const saved = Object(memory.get('localStorage', SAVED));
-    const first = !saved.brought, brought = saved.brought = Object(saved.brought); // which layers came on with another. They go off with it too
-    if (first) for (const { id, with: along = [] } of this.layers) if (saved[id]) for (const other of along) if (!saved[other]) saved[other] = brought[other] = true; // saved before layers did
+    const brought = {}; // which layers came on with another. They go off with it too
     const turn = (layer, on, along = false) => {
       layer.set(on);
       layer.box.checked = on;
-      if (!layer.forget) saved[layer.id] = on;
       brought[layer.id] = along;
       if (on) return;
       for (const other of this.layers) {
@@ -47,7 +42,7 @@ export class Menu {
         row.append(text, box);
         set.append(row);
         if (layer.list) set.append(layer.rows = make('ul'));
-        box.checked = !layer.forget && typeof saved[layer.id] === 'boolean' ? saved[layer.id] : layer.on;
+        box.checked = layer.on;
         layer.set(box.checked);
         box.addEventListener('change', () => {
           const on = box.checked;
@@ -56,7 +51,6 @@ export class Menu {
             if (on && other.box.checked && (layer.not?.includes(other.id) || other.not?.includes(layer.id))) turn(other, false);
             if (on && !other.box.checked && layer.with?.includes(other.id)) turn(other, true, true);
           }
-          memory.set('localStorage', SAVED, saved);
           this.refresh();
           changed();
         });

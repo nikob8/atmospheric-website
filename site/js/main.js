@@ -7,7 +7,6 @@ import { Daylight } from './daylight.js';
 import { Fires } from './fires.js';
 import { Grid } from './grid.js';
 import { shared } from './lines.js';
-import { memory } from './memory.js';
 import { Card, Menu } from './menu.js';
 import { Names } from './names.js';
 import { NightLights } from './nightlights.js';
@@ -48,8 +47,8 @@ function start() {
   const again = () => { frame ||= requestAnimationFrame(draw); };
   const changed = () => { stale = true; again(); };
   const arrived = () => { menu?.refresh(); card.refresh(); forget(); changed(); };
-  /** A place where there was nothing must not open a card by itself later. Weather may still have to arrive. */
-  const forget = () => { if (!weather.on && !radar.wanted && $('card').hidden) card.show(null); };
+  /** A place where there was nothing must not open a card by itself later. Weather or the radar may still have to arrive. */
+  const forget = () => { if (!weather.on && !radar.awaited && $('card').hidden) card.show(null); };
 
   const overlay = new Overlay($('names'));
   const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);
@@ -123,7 +122,7 @@ function start() {
       forecast('air', 'Air quality', () => `${weather.air}, near the ground. ${weather.forecast.note(weather.layers.air.level)}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze'] }),
     ] },
     { name: 'Live', layers: [
-      { id: 'radar', name: 'Radar', note: () => radar.note, on: false, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },
+      { id: 'radar', name: 'Radar', note: () => radar.note, on: true, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },
       { id: 'radarfilm', name: 'Radar loop', note: () => radar.filmNote, on: true, set: on => { radar.moving = on; } },
       { id: 'clouds', name: 'Clouds', note: () => clouds.note, on: true, set: on => { clouds.on = on; } },
       { id: 'cloudfilm', name: 'Moving clouds', note: () => clouds.filmNote, on: !matchMedia('(prefers-reduced-motion: reduce)').matches, set: on => { clouds.moving = on; } },
@@ -157,7 +156,7 @@ function start() {
       { id: 'grid', name: 'Latitude and longitude', on: false, set: on => { grid.on = on; } },
       { id: 'lights', name: 'Night lights', note: () => lights.note, on: true, set: on => { lights.on = on; } },
       { id: 'daylight', name: 'Day and night', note: 'Sunlight and twilight right now', on: false, set: on => { daylight.on = on; } },
-      { id: 'spin', name: 'Slow spin', on: false, set: on => { if (on) controls.take(); controls.spinning = on; }, forget: true },
+      { id: 'spin', name: 'Slow spin', on: false, set: on => { if (on) controls.take(); controls.spinning = on; } },
     ] },
   ], () => { forget(); changed(); });
 
@@ -293,7 +292,6 @@ function start() {
     drawn = now;
     const alive = weather.blowing || film().playing;
     last = moving || alive ? now : 0;
-    if (!moving && stale) memory.set('sessionStorage', 'globe.view', { lon: view.lon, lat: view.lat, zoom: view.zoom });
     stale = false;
     if (moving || shifted) changed(); // the names keep clear of a line that came or went
     else if (alive) again();
@@ -315,16 +313,11 @@ function start() {
     draw(performance.now()); // at once, so resizing does not flicker
   }
 
-  // Open on the reader's own part of the world, going by their clock, or where they left off.
+  // Open on the reader's own part of the world, going by their clock, and turning. A refresh starts over.
 
   view.resize(canvas.clientWidth, canvas.clientHeight);
-  const before = memory.get('sessionStorage', 'globe.view');
-  if (before && [before.lon, before.lat, before.zoom].every(Number.isFinite)) {
-    view.set(before.lon, before.lat, 1 + (view.fitDist - 1) / before.zoom);
-  } else {
-    view.set(-new Date().getTimezoneOffset() / 4 * RAD, 20 * RAD, view.fitDist);
-    controls.spinning = $('layer-spin').checked = !controls.still.matches;
-  }
+  view.set(-new Date().getTimezoneOffset() / 4 * RAD, 20 * RAD, view.fitDist);
+  controls.spinning = $('layer-spin').checked = !controls.still.matches;
 
   new ResizeObserver(resize).observe(canvas);
   canvas.addEventListener('webglcontextrestored', changed);
