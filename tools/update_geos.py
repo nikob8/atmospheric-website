@@ -42,7 +42,9 @@ from update_weather import KINDS, UTC, amount, held, pack, renew
 SOURCE = 'https://portal.nccs.nasa.gov/datashare/gmao/'
 HEIGHT = 721  # points from pole to pole, a quarter of a degree apart
 AT_ONCE = 8  # files to read side by side
-PATIENCE = 200 if os.environ.get('GITHUB_ACTIONS') else 3600  # seconds for one model: there, the other must get its turn when the server is slow
+# By how many seconds after the start each model must be ready, in the order they get their turn. On GitHub the job has a
+# limit. The small one goes first and mostly has nothing new, so the large one can have nearly all of the time.
+UNTIL = {'geos-cf': 100, 'geos-fp': 400} if os.environ.get('GITHUB_ACTIONS') else {'geos-cf': 3600, 'geos-fp': 7200}
 LATE = dt.timedelta(days=3)  # a forecast this old means more than a bad day at NASA
 # file: with when the run started and when the numbers are for. Runs of GEOS-FP at 06 and 18 are too short to use, and the
 # one at 00 is long enough to last until the next. hours: of a run, from the first that is not over when it arrives.
@@ -285,12 +287,12 @@ def build(name, run, end, folder):
             try:
                 centres.append(made.next(max(0, end - time.monotonic())))
             except multiprocessing.TimeoutError:
-                raise ValueError(f'only {len(centres)} of {len(hours)} times in {PATIENCE} seconds') from None
+                raise ValueError(f'only {len(centres)} of {len(hours)} times before the time was up') from None
     index = {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(hours), 'fields': shapes(model)}
     return index | {'centres': centres} if model.get('weather') else index
 
 
-def update(name, path, now):
+def update(name, path, now, end):
     """Bring one model up to date. Returns whether what the folder has now will do, so that one missed run is no alarm."""
     model = MODELS[name]
     path.mkdir(parents=True, exist_ok=True)
@@ -302,7 +304,7 @@ def update(name, path, now):
         if have and run <= have:
             print(f'{name}: already has the newest run, {have:%d %b %H:%M} UTC')
         else:
-            size = renew(path, run, last, functools.partial(build, name, run, began + PATIENCE))
+            size = renew(path, run, last, functools.partial(build, name, run, end))
             print(f"{name}: run of {run:%d %b %H:%M} UTC, {len(model['hours'][run.hour])} times, {size / 1e6:.0f} MB, in {time.monotonic() - began:.0f} s")
             have = run
     except Exception as error:
@@ -313,8 +315,9 @@ def update(name, path, now):
 
 
 def main(folder):
-    now = dt.datetime.now(UTC)
-    old = [name for name in MODELS if not update(name, pathlib.Path(folder) / name, now)]  # one after the other, to go easy on the server
+    now, began = dt.datetime.now(UTC), time.monotonic()
+    # one after the other, to go easy on the server
+    old = [name for name, seconds in UNTIL.items() if not update(name, pathlib.Path(folder) / name, now, began + seconds)]
     if old:
         sys.exit(f"no recent forecast from {' and '.join(old)}")
 
