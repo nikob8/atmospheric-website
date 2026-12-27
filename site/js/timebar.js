@@ -60,6 +60,7 @@ export class Timebar {
       return [bar, make('span', name ?? key.unit)];
     });
     $('key').replaceChildren(...rows, marks, make('span', named ? key.unit : ''));
+    if (key.credit) $('key').append(make('a', key.credit.text, { href: key.credit.url, target: '_blank', rel: 'noopener' }));
   }
 
   /** The levels to pick from. The buttons stay the same ones while the choice does, to keep keyboard focus. */

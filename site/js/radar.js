@@ -12,6 +12,7 @@ import { surface } from './surface.js';
 import { wrap } from './view.js';
 
 const SOURCE = 'https://api.rainviewer.com/public/weather-maps.json';
+const CREDIT = { text: 'Weather data by RainViewer', url: 'https://www.rainviewer.com/' }; // which they ask for
 const TAU = 2 * Math.PI, MINUTE = 60000;
 const LAST = 90 * MINUTE;   // an older picture is not shown at all
 const WORLD = { z: 2, left: 0, top: 0, columns: 4, rows: 4 };
@@ -125,6 +126,7 @@ export class Radar {
 
   set on(on) {
     this.wanted = this.feed.on = on;
+    this.tried = 0;
     this.work();
   }
 
@@ -145,7 +147,7 @@ export class Radar {
     this.timer = setTimeout(() => {
       this.aimed = performance.now();
       const next = box(view);
-      if (!holds(this.box, next)) { this.box = next; this.work(); }
+      if (!holds(this.box, next)) { this.box = next; this.tried = 0; this.work(); }
     }, Math.max(0, Math.min(REST, this.aimed + LONG - now)));
   }
 
@@ -167,7 +169,10 @@ export class Radar {
     this.changed();
   }
 
-  /** The first thing that is missing. Returns whether there may be more. */
+  /**
+   * Fetch the first thing that is missing. Returns whether there may be more: also after nobody wanted it for a
+   * moment, which is when a sheet is null, if somebody does again.
+   */
   async next() {
     const { latest, box } = this, wanted = () => this.awake;
     const sheet = async (kind, path, box) => {
@@ -176,19 +181,19 @@ export class Radar {
     };
     if (this.picture?.path !== latest.path) { // a new one takes the place of the old one when all of it is here
       const world = await sheet(ECHOES, latest.path, WORLD), near = world && box && await sheet(ECHOES, latest.path, box);
-      if (!world || box && !near) { world?.dispose(); return false; }
+      if (!world || box && !near) { world?.dispose(); return this.awake; }
       const old = this.picture;
       this.show({ ...latest, world, near });
       old?.world.dispose();
       old?.near?.dispose();
-    } else if (box && this.picture.near?.box !== box) {
-      const near = await sheet(ECHOES, latest.path, box), old = this.picture.near;
-      if (!near) return false;
+    } else if ((this.picture.near?.box ?? null) !== box) {
+      const near = box && await sheet(ECHOES, latest.path, box), old = this.picture.near;
+      if (box && !near) return this.awake;
       this.show({ ...this.picture, near });
       old?.dispose();
     } else if (!this.reach) {
       this.reach = await sheet(REACH, latest.reach, WORLD);
-      if (!this.reach) return false;
+      if (!this.reach) return this.awake;
       this.mesh.material.uniforms.reach.value = this.reach.map;
     } else return false;
     this.changed();
@@ -203,7 +208,8 @@ export class Radar {
     else u.box.value.set(0, 0, 0, 0);
   }
 
-  get time() { return this.picture?.time ?? Date.now(); }
+  /** When it was, or now if there is nothing current: an old picture must not keep the next one from being fetched. */
+  get time() { return this.current ? this.picture.time : Date.now(); }
   get current() { return !!this.picture && Date.now() - this.picture.time < LAST; }
 
   /** Whether it is on the globe, or about to be. */
@@ -227,22 +233,24 @@ export class Radar {
 
   get note() {
     if (!this.wanted) return 'Rain and snow right now, where there are radars';
+    if (this.hidden) return 'Hidden while the forecast is for another time';
     if (!this.picture) return this.feed.failed || this.tried ? 'Not available right now' : 'Loading';
     if (!this.current) return `No current picture. The last is from ${ago(this.picture.time)}`;
-    return this.hidden ? 'Hidden while the weather forecast is showing' : `Rain and snow ${ago(this.picture.time)}. Only the lighter areas have radars`;
+    return `Rain and snow ${ago(this.picture.time)}. Not every place has radars: tap one to see`;
   }
 
   /** What the colours mean, as weather.js describes it, or null. */
   get key() {
     if (!this.visible) return null;
-    return { rows: [{ name: 'Rain', css: RAIN.css }, { name: 'Snow', css: SNOW.css }], unit: 'dBZ', marks: [10, 20, 30, 40, 50, 60].map(dbz => ({ at: RAIN.along(dbz), text: `${dbz}` })) };
+    return { rows: [{ name: 'Rain', css: RAIN.css }, { name: 'Snow', css: SNOW.css }], unit: 'dBZ', marks: [10, 20, 30, 40, 50, 60].map(dbz => ({ at: RAIN.along(dbz), text: `${dbz}` })), credit: CREDIT };
   }
 
-  /** What the radars see at a place: { dbz, snow }, with 0 for nothing, or null where there are none. */
+  /** What the radars see at a place: { dbz, kind }, with 0 for nothing, or null where there are none. unsure: whether there are is not known yet. */
   at(place) {
     const { near, world } = this.picture, echo = near?.at(place) ?? world.at(place);
     if (!echo || !echo[0] && this.reach && !(this.reach.at(place)?.[0] > 127)) return null;
-    return { dbz: Math.round(echo[0] / STEPS), snow: echo[1] > 0 };
+    const kind = !echo[1] ? 'Rain' : echo[1] === echo[0] ? 'Snow' : 'Rain and snow';
+    return { dbz: Math.round(echo[0] / STEPS), kind, unsure: !echo[0] && !this.reach };
   }
 
   /** For the line under the pointer. */
@@ -250,20 +258,21 @@ export class Radar {
     if (!this.visible) return '';
     const seen = this.at(place);
     if (!seen) return 'No radar here';
-    return seen.dbz > RAIN.low ? `${seen.snow ? 'Snow' : 'Rain'} ${seen.dbz} dBZ` : 'No rain or snow on radar';
+    return seen.dbz > RAIN.low ? `${seen.kind} ${seen.dbz} dBZ` : seen.unsure ? '' : 'No rain or snow on radar';
   }
 
   /** The card about a place, or null. name: how to call the place, and more: other lines to add. */
   about(place, name, more = []) {
     if (!this.visible) return null;
-    const seen = this.at(place), link = { text: 'Radar by RainViewer', url: 'https://www.rainviewer.com/' };
+    const seen = this.at(place), link = CREDIT;
     const when = `Radar picture of ${clock(this.picture.time)}`;
     if (!seen) return { title: 'No radar here', lines: ['Rain or snow here would not show.', name, ...more], link };
-    const { dbz, snow } = seen;
+    const { dbz, kind, unsure } = seen;
+    if (unsure) return { title: 'Nothing on radar', lines: ['There may be no radar here.', name, when, ...more], link };
     if (dbz <= RAIN.low) return { title: 'No rain or snow on radar', lines: [name, when, ...more], link };
     const how = ['Very light', 'Light', 'Moderate', 'Heavy', 'Very heavy'][[20, 30, 40, 50].filter(from => dbz >= from).length];
     const rate = (10 ** (dbz / 10) / 200) ** (1 / 1.6); // mm an hour of ordinary rain: Marshall and Palmer
-    const amount = snow ? '' : dbz >= 53 ? ', which may be hail' : `, about ${rate < 9.5 ? rate.toFixed(1) : Math.round(rate)} mm an hour`;
-    return { title: `${how} ${snow ? 'snow' : 'rain'}`, lines: [`${dbz} dBZ${amount}`, name, when, ...more], link };
+    const amount = kind !== 'Rain' ? '' : dbz >= 53 ? ', which may be hail' : `, about ${rate < 9.5 ? rate.toFixed(1) : Math.round(rate)} mm an hour`;
+    return { title: `${how} ${kind.toLowerCase()}`, lines: [`${dbz} dBZ${amount}`, name, when, ...more], link };
   }
 }

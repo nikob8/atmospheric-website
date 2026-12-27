@@ -80,6 +80,7 @@ function start() {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
       const near = reach / view.scale;
       card.show(cyclones.about(p, view, reach) ?? warnings.about(p, view, reach) ?? (place && about(place, near)));
+      if ($('card').hidden && !weather.on && !radar.wanted) card.show(null); // or it would open by itself with the next layer
       if (!place || $('card').hidden) return;
       const box = $('card').getBoundingClientRect();
       const under = p[0] > box.left - 20 && p[0] < box.right + 20 && p[1] > box.top - 20 && p[1] < box.bottom + 20;
@@ -228,7 +229,7 @@ function start() {
       const before = layer.hidden;
       moving = layer.update(dt, covered(time) || layer === lights && radar.visible, weather.coming) || moving;
       clouds.paused = radar.visible;
-      if (layer.hidden !== before) menu.refresh();
+      if (layer.hidden !== before) { menu.refresh(); card.refresh(); }
     }
     if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, names]); }
     renderer.render(scene, camera);

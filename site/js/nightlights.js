@@ -58,7 +58,7 @@ export class NightLights {
   }
 
   get note() {
-    if (this.wanted && this.hidden) return 'Hidden under the forecast and the radar, whose colours they look like';
+    if (this.wanted && this.hidden) return 'Hidden while Radar or the weather forecast is showing';
     return this.failed ? 'Not available right now' : this.state || 'Cities where it is night now';
   }
 

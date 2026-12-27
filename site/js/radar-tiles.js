@@ -10,7 +10,8 @@ const KEEP = 32;             // megabytes of tiles to keep ready
 const TIMEOUT = 20000;
 
 // RainViewer paints only in the colours it calls Universal Blue. These are the stops: from dBZ to dBZ, and the red, green,
-// blue and cover there. https://www.rainviewer.com/api/color-schemes.html has the whole table.
+// blue and cover there. https://www.rainviewer.com/api/color-schemes.html has the whole table, but for the pinks. Those lie
+// between rain and snow in the pictures, so they are taken for a mixture. Their stops fit all that were seen, up to 35 dBZ.
 const RAIN = [
   [-10, 5, [99, 97, 89, 20], [146, 136, 113, 100]], [5, 10, [146, 136, 113, 100], [206, 192, 135, 150]], [10, 14, [206, 192, 135, 150], [222, 208, 151, 190]],
   [15, 20, [136, 221, 238, 255], [0, 163, 224, 255]], [20, 25, [0, 163, 224, 255], [0, 119, 170, 255]], [25, 30, [0, 119, 170, 255], [0, 85, 136, 255]],
@@ -22,23 +23,24 @@ const SNOW = [
   [-10, 10, [207, 255, 255, 0], [191, 255, 255, 255]], [10, 25, [191, 255, 255, 255], [95, 159, 255, 255]], [25, 55, [95, 159, 255, 255], [0, 63, 255, 255]],
   [55, 75, [0, 63, 255, 255], [0, 0, 255, 255]],
 ];
+const MIXED = [[-10, 10, [255, 255, 255, 0], [255, 182, 204, 255]], [10, 55, [255, 182, 204, 255], [255, 15, 88, 255]]];
 
-/** All colours of a tile: [red, green, blue, cover, dBZ, whether it is snow]. */
-export const COLOURS = [RAIN, SNOW].flatMap((stops, snow) => stops.flatMap(([low, high, from, to]) =>
-  Array.from({ length: high - low + 1 }, (_, i) => [...from.map((x, k) => x + (to[k] - x) * i / Math.max(1, high - low)), low + i, snow])));
+/** All colours of a tile: [red, green, blue, cover, dBZ, kind], with 0 for rain, 1 for snow and 2 for both. */
+export const COLOURS = [RAIN, SNOW, MIXED].flatMap((stops, kind) => stops.flatMap(([low, high, from, to]) =>
+  Array.from({ length: high - low + 1 }, (_, i) => [...from.map((x, k) => x + (to[k] - x) * i / Math.max(1, high - low)), low + i, kind])));
 
 const known = new Map(); // what colours mean, so that each is looked up once
-/** A colour as the strength of the echo, plus 256 when it is snow. By the nearest one, because browsers round a little. */
+/** A colour as the strength of the echo, plus 256 times its kind. By the nearest one, because browsers round a little. */
 function meaning(r, g, b, a) {
   let best = 0, least = 30 ** 2; // further off than this it is no colour of theirs
-  for (const [red, green, blue, cover, dbz, snow] of COLOURS) {
+  for (const [red, green, blue, cover, dbz, kind] of COLOURS) {
     const off = ((r * a - red * cover) / 255) ** 2 + ((g * a - green * cover) / 255) ** 2 + ((b * a - blue * cover) / 255) ** 2 + (a - cover) ** 2;
-    if (off < least) { least = off; best = Math.max(0, dbz) * STEPS + (dbz > 0 ? 256 * snow : 0); }
+    if (off < least) { least = off; best = dbz > 0 ? dbz * STEPS + 256 * kind : 0; }
   }
   return best;
 }
 
-/** The echoes: two numbers for each pixel, how strong it is, and that once more where it is snow. */
+/** The echoes: two numbers for each pixel, how strong it is, and how much of that is snow: nothing, half or all. */
 export const ECHOES = {
   parts: 2,
   address: (path, z, x, y) => `${path}/${SIZE}/${z}/${x}/${y}/2/0_1.png`, // the colours, not smoothed, and snow in its own
@@ -55,7 +57,7 @@ export const ECHOES = {
       if (!value) continue;
       some = true;
       found[2 * i] = value & 255;
-      if (value > 255) found[2 * i + 1] = value & 255;
+      if (value > 255) found[2 * i + 1] = (value & 255) / (value >> 8);
     }
     return some ? found : NOTHING;
   },

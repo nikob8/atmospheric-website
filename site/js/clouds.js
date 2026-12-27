@@ -90,7 +90,7 @@ export class Clouds {
 
   /** Fetch the hours before the newest picture, if they are wanted and not there yet. */
   async check() {
-    if (!this.wanted || !this.filming || !this.time || this.steps.length && !this.later || this.busy || this.waits || this.paused || document.hidden || Date.now() - (this.tried ?? 0) < AGAIN) return;
+    if (!this.wanted || !this.filming || !this.time || this.steps.length && !this.later || this.busy || this.waits || document.hidden || Date.now() - (this.tried ?? 0) < AGAIN) return;
     this.busy = true;
     const { time } = this.later ?? this, steps = [];
     let all = false;
@@ -185,7 +185,7 @@ export class Clouds {
   update(dt, hidden, coming) {
     const waited = this.waits;
     this.hidden = hidden;
-    this.waits = hidden || coming;
+    this.waits = hidden || coming || this.paused;
     if (waited && !this.waits) this.check();
     const shown = this.mesh.material.uniforms.shown, now = shown.value;
     const goal = this.wanted && !hidden && this.time && Date.now() - this.time < LAST ? 1 : 0;
@@ -205,7 +205,7 @@ export class Clouds {
 
   /** How old the clouds on the globe are, for the line under it while the film runs. */
   get words() {
-    if (!this.ready) return '';
+    if (!this.ready || this.hidden) return '';
     const minutes = Math.round((Date.now() - this.moment) / 600000) * 10;
     return `Clouds ${minutes < 60 ? '' : `${Math.floor(minutes / 60)} h `}${`${minutes % 60}`.padStart(2, '0')} min ago`;
   }
