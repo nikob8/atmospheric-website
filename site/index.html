@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Black globe</title>
-<meta name="claude:search" content="An interactive black globe of the Earth with thin outlines of continents and countries on a black background. Drag to rotate it, scroll or pinch to zoom in anywhere. It shows the clouds as satellites see them, moving over the past five hours, and the lights of cities where it is night. A radar layer shows where it rains and snows right now, from the weather radars of the world. Live layers show storms and fires seen by satellite, and a tap on one opens a short card. Weather layers show the GFS forecast for the next five days, with a time slider: temperature, rain, snow, freezing rain and ice pellets, wind from the ground up to the jet stream, pressure, and geopotential height with vorticity at 850, 700, 500 and 300 mb. Air layers show NASA forecasts of desert dust and wildfire smoke, from GEOS-FP, and of air quality, from GEOS-CF: fine particles (PM2.5), ozone, nitrogen dioxide, sulfur dioxide and carbon monoxide. A small Layers menu switches the layers, borders, US states, names, night lights, and day and night. Also called a 3D Earth, a weather globe, or a live fire and storm map.">
+<meta name="claude:search" content="An interactive black globe of the Earth with thin outlines of continents and countries on a black background. Drag to rotate it, scroll or pinch to zoom in anywhere. It shows the clouds as satellites see them, moving over the past five hours, and the lights of cities where it is night. A radar layer shows where it rains and snows, now and over the past two hours in a loop, from the weather radars of the world. Live layers show storms and fires seen by satellite, and a tap on one opens a short card. Weather layers show the GFS forecast for the next five days, with a time slider: temperature, rain, snow, freezing rain and ice pellets, wind from the ground up to the jet stream, pressure, and geopotential height with vorticity at 850, 700, 500 and 300 mb. Air layers show NASA forecasts of desert dust and wildfire smoke, from GEOS-FP, and of air quality, from GEOS-CF: fine particles (PM2.5), ozone, nitrogen dioxide, sulfur dioxide and carbon monoxide. A small Layers menu switches the layers, borders, US states, names, night lights, and day and night. Also called a 3D Earth, a weather globe, or a live fire and storm map.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
@@ -15,7 +15,7 @@
 <body>
 <h1 class="hidden">Interactive black globe</h1>
 <main>
-  <canvas id="globe" tabindex="0" role="application" aria-label="Globe. Arrow keys rotate, plus and minus zoom, zero shows the whole globe, Enter describes what is in the middle. While clouds or a forecast can play, left and right go one picture back or on, Shift with them rotates, and Space plays or pauses."></canvas>
+  <canvas id="globe" tabindex="0" role="application" aria-label="Globe. Arrow keys rotate, plus and minus zoom, zero shows the whole globe, Enter describes what is in the middle. While clouds, radar or a forecast can play, left and right go one picture back or on, Shift with them rotates, and Space plays or pauses."></canvas>
   <canvas id="names" aria-hidden="true"></canvas>
   <p id="message" role="status">Loading the globe</p>
 </main>

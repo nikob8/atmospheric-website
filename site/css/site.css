@@ -169,5 +169,5 @@ main:has(#globe:focus-visible)::after {
 @media (max-width: 440px) { #film, #readout { font-size: 14px; } #readout { white-space: normal; margin-right: -16px; } #time:not([hidden]) ~ #readout { min-height: 2.8em; } }
 @media (max-width: 360px) { #time p, #film, #readout, #levels { font-size: 14px; } #levels label { min-width: 32px; padding: 0 4px; } }
 @media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { max-height: calc(100vh - 208px); overflow-y: auto; }
-  #card > * { flex: none; } #card-lines { overflow: visible; } #card-close { position: sticky; top: -10px; right: auto; order: -1; align-self: flex-end; margin: -10px -46px -34px 0; } }
+  #foot > #card { min-height: 64px; } #card > * { flex: none; } #card-lines { overflow: visible; } #card-close { position: sticky; top: -10px; right: auto; order: -1; align-self: flex-end; margin: -10px -46px -34px 0; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
