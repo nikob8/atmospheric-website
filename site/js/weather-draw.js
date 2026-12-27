@@ -25,8 +25,8 @@ export const VORTICITY = new Ramp([
   [20, [182, 84, 26]], [32, [222, 146, 54]], [48, [238, 208, 140]],
 ]);
 
-/** Precipitation in mm an hour on the scale of its file: amount() in tools/update_weather.py. And back. */
-export const amount = rate => 10 * Math.log2(1 + rate / .1);
+/** Precipitation in mm an hour on the scale of its file: amount() in tools/update_weather.py. And back. With another least, the same for other things. */
+export const amount = (rate, least = .1) => 10 * Math.log2(1 + rate / least);
 export const rate = amount => .1 * (2 ** (amount / 10) - 1);
 const falling = (dark, middle, light) => new Ramp([
   [amount(.1), dark, 0], [amount(.25), dark, .7], [amount(2), middle], [amount(12), light], [amount(80), light.map(x => Math.round(x + (255 - x) * .55))],
@@ -39,6 +39,31 @@ export const KINDS = [
   { name: 'Ice pellets', ramp: falling([48, 28, 92], [126, 86, 208], [186, 156, 248]) },
 ];
 const kinds = stack(KINDS.map(kind => kind.ramp));
+
+// Dust and smoke, by the optical depth of the two together. Sand and violet stay apart for people who are colour-blind.
+const HAZY = .05; // the `log` of their field in tools/update_geos.py
+export const depth = haze => amount(haze, HAZY);
+const veil = (...colours) => new Ramp([.05, .12, .35, 1.1, 4].map((haze, i) => [depth(haze), colours[i], [0, .7][i]]));
+export const HAZE = [
+  { name: 'Dust', ramp: veil([48, 32, 12], [66, 44, 18], [128, 84, 32], [196, 140, 62], [236, 204, 142]) },
+  { name: 'Smoke', ramp: veil([36, 28, 60], [50, 40, 82], [92, 76, 148], [146, 130, 208], [208, 200, 242]) },
+];
+const veils = stack(HAZE.map(kind => kind.ramp));
+
+// Air pollution near the ground, with the same colours for each kind. `least` is the `log` of its field in tools/update_geos.py, if
+// that has one. Black is what is usual far from cities and fires. limit: the US air quality standard. under: the smallest amount to write.
+const foul = (least, values) => {
+  const along = least ? value => amount(value, least) : value => value;
+  const colours = [[[34, 18, 50], 0], [[46, 24, 74], .75], [[94, 34, 104]], [[148, 46, 92]], [[182, 74, 64]], [[204, 126, 68]], [[228, 200, 148]]];
+  return { under: least ? .1 : 1, along, ramp: new Ramp(values.map((value, i) => [along(value), ...colours[i]])) };
+};
+export const AIR = {
+  pm25: { name: 'PM2.5', words: 'Fine particles (PM2.5)', unit: 'µg/m³', marks: [10, 35, 100, 300], limit: '35 on average over a day', ...foul(2, [5, 10, 20, 35, 80, 180, 500]) },
+  ozone: { name: 'Ozone', words: 'Ozone', unit: 'ppb', marks: [50, 70, 100], limit: '70 on average over 8 hours', ...foul(0, [42, 50, 60, 70, 85, 100, 120]) },
+  no2: { name: 'NO₂', words: 'Nitrogen dioxide', unit: 'ppb', marks: [1, 5, 20, 100], limit: '100 on average over an hour', ...foul(.2, [.5, 1.5, 4, 10, 25, 60, 150]) },
+  so2: { name: 'SO₂', words: 'Sulfur dioxide', unit: 'ppb', marks: [1, 10, 75, 500], limit: '75 on average over an hour', ...foul(.2, [.5, 1.5, 4, 12, 35, 100, 600]) },
+  co: { name: 'CO', words: 'Carbon monoxide', unit: 'ppb', marks: [150, 500, 2000], limit: '9,000 on average over 8 hours', ...foul(50, [110, 160, 260, 450, 900, 2000, 5000]) },
+};
 
 const QUICK = `
   vec4 smoothed(sampler2D map, vec2 at) { // in four looks, each a blend of four points by the graphics card
@@ -128,6 +153,14 @@ export const mixture = () => colours(`
   return (texture2D(ramp, vec2(along, .125)) * f.r + texture2D(ramp, vec2(along, .375)) * f.g
     + texture2D(ramp, vec2(along, .625)) * f.b + texture2D(ramp, vec2(along, .875)) * f.a) / sum;`,
 { ramp: { value: kinds }, range: { value: new Vector2(KINDS[0].ramp.low, KINDS[0].ramp.high) } }, 'uniform sampler2D ramp; uniform vec2 range;');
+
+/** Dust and smoke: f holds how much there is of each, on the scale of depth(). Coloured by their sum, and mixed by their shares. */
+export const hazes = () => colours(`
+  vec2 haze = ${HAZY} * (exp2(max(f.rg, 0.) / 10.) - 1.);
+  float sum = haze.r + haze.g, along = clamp((10. * log2(1. + sum / ${HAZY}) - range.x) / (range.y - range.x), 0., 1.);
+  if (along <= 0.) return vec4(0.);
+  return (texture2D(ramp, vec2(along, .25)) * haze.r + texture2D(ramp, vec2(along, .75)) * haze.g) / sum;`,
+{ ramp: { value: veils }, range: { value: new Vector2(HAZE[0].ramp.low, HAZE[0].ramp.high) } }, 'uniform sampler2D ramp; uniform vec2 range;');
 
 /** Lines are drawn this little beside their value, or they would fill the flat tropics, where many points hold exactly that. */
 export const NUDGE = .05;

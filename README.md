@@ -1,8 +1,9 @@
 # Atmospheric website
 
 An interactive black Earth with the clouds of the past five hours as satellites see them, the rain and snow that
-radars saw in the past two hours, city lights at night, live cyclones, fires, and US weather warnings and watches, and a five-day weather
-forecast. Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
+radars saw in the past two hours, city lights at night, live cyclones, fires, and US weather warnings and watches, a
+five-day weather forecast, and forecasts of dust, smoke and air quality. Plain HTML, CSS and JavaScript, with no build
+step. `site/` is the whole website.
 
 To see it on your own computer, fetch the live files once and start a small web server, because
 browsers block modules opened from disk:
@@ -10,13 +11,14 @@ browsers block modules opened from disk:
     python3 tools/update_events.py site/data
     python3 -m http.server --directory site
 
-Then open http://localhost:8000. For the clouds, the weather layers and all of the warnings and watches, also
+Then open http://localhost:8000. For the clouds, the weather and air layers and all of the warnings and watches, also
 fetch those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
 
     python3 -m venv .venv
     .venv/bin/pip install -r tools/requirements.txt
     .venv/bin/python tools/update_clouds.py site/data
     .venv/bin/python tools/update_weather.py site/data/gfs
+    .venv/bin/python tools/update_geos.py site/data
     .venv/bin/python tools/update_alerts.py site/data
 
 On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
@@ -40,6 +42,14 @@ site holds the last two forecasts, well within the 1 GB that GitHub Pages allows
 time at a time, 90 to 450 kB for each layer. No server is needed for this. GitHub Pages is meant for up to
 100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
 
+Dust, smoke and air quality come from two models of NASA. GEOS-FP makes a new forecast at 00 and 12 UTC, which is there
+9 to 15 hours later, and GEOS-CF one at 09 UTC, which is there about 11 hours later. NASA's files for one forecast add up
+to hundreds of gigabytes, but its server also gives out parts of a file, so the job downloads about 280 and 230 MB and
+shrinks them to 5 and 32 MB. The two models do not wait for each other or for GFS. NASA calls these forecasts experimental, and
+[made for research](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/): they can come late or
+stay away for a day. The site then keeps the last one and says how old it is, and the job fails only when one is three days old.
+`MODELS` in `tools/update_geos.py` has the addresses.
+
 A new version of GFS is planned for late 2027, and NOAA has said that its folders and file names will
 change. `FILE` in `tools/update_weather.py` is what to change then. Until that is done, the site keeps
 the last forecast, says that it is old, and the job fails. The clouds need GFS
@@ -52,6 +62,8 @@ too, to know how warm the ground is, and disappear after a day without it.
 | Wind, height, vorticity at a level | The same | 850, 700, 500 and 300 mb, and 200 mb for wind. Where the ground is higher than a level in the standard atmosphere, nothing is shown. Vorticity is relative to the Earth, a little smoothed, and coloured so that turning the way storms do is orange in both hemispheres. That fades out within 3° of the equator, where neither way is a storm's. |
 | Pressure, height lines | The same | Ripples of under 1 mb, or 8 m, are smoothed out. Every second height line is stronger and says its height in tens of metres (dam). The last blue height line is 144 dam at 850 mb, 294 at 700, 552 at 500 and 912 at 300: the numbered line closest to where that level is when the thickness is 540 and the pressure at sea level is normal. |
 | Thickness | The same, the height of 500 mb less that of 1000 mb | A dashed line every 60 m, numbered in tens of metres (dam). The colder the air, the thinner the layer: near sea level, rain often turns into snow around 540, the last blue line. Over high land, 1000 mb is far under the ground and the model makes up the air down there, so the lines are smoothed more. |
+| Dust and smoke | [NASA GEOS-FP](https://gmao.gsfc.nasa.gov/gmao-products/geos-fp/), a point every 25 to 35 km | Every 3 hours, up to 5 days ahead, but only 4 for some hours each day. An experimental forecast. Optical depth counts all the dust or smoke from the ground up: 0.1 is a thin veil, and 1 takes 63% out of the direct light of a sun overhead. So it can be high up, with clean air at the ground. Smoke is what the model calls brown carbon, from fires. The soot and haze of cities are not in it. |
+| Air quality | [NASA GEOS-CF](https://gmao.gsfc.nasa.gov/gmao-products/geos-cf/), a point every 28 km | Every 3 hours, 3.5 to 4.5 days ahead. An experimental forecast of the lowest 130 m of the air, at that moment. A point is the mean of a whole area, so a busy street is worse. PM2.5 is all particles under 2.5 micrometres, and that includes desert dust and sea salt. NASA found PM2.5 about 15% too high on average, more so in winter, and the ozone peaks over the US [about 10 ppb too high](https://gmao.gsfc.nasa.gov/science-snapshots/improved-atmospheric-composition-forecasting-in-geos-cf-version-2/). The card gives the [US standard](https://www.epa.gov/criteria-air-pollutants/naaqs-table) for scale, which is for an average over hours or a day and not for one moment. |
 | Clouds | [NOAA GMGSI](https://registry.opendata.aws/noaa-gmgsi/), all the weather satellites over the equator in one infrared picture, a point every 8 km | One an hour, about 40 minutes after the hour. Works by day and night. Clouds are what looks colder than the ground should be by GFS, so low cloud and fog, which are nearly as warm, show faintly or not at all. Nothing is seen near the poles. A picture older than a day is not shown. |
 | Moving clouds | The same, the last five hours in a loop | The pictures are an hour apart. In between, the page moves the clouds the way they went from one picture to the next, so those moments are filled in, not seen. A cloud that grows or fades on the spot does so gradually. About 4 MB to fetch, once an hour. |
 | Radar | [RainViewer](https://www.rainviewer.com/api.html), which joins the public weather radars of the world into one picture every 10 minutes | Where there are no radars, as in most of Africa, on the oceans and near the poles, rain does not show. The faintly lighter areas are the ones with radars, from a map that RainViewer does not update often. A point every 10 to 20 km on the whole globe, and down to 1 km from close by. In dBZ, the strength of the echo: birds, hills and wind farms can echo too. RainViewer tells snow from rain, and what lies between is taken for a mixture. While Radar is on, the night lights are hidden. |
@@ -88,16 +100,17 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/radar.js`: the radar layer. `radar-tiles.js` fetches its pictures and turns their colours back into numbers
 - `site/js/clouds.js`, `nightlights.js`: pictures of the whole Earth, drawn with `picture.js`
 - `site/js/film.js`: the clock of a loop of the past hours, which the clouds and the radar have, and how to stop it
-- `site/js/weather.js`: the weather layers and their levels. `weather-draw.js` has their colours and lines,
-  `forecast.js` their data and the time that is showing, `field-build.js` unpacks a file, `ramp.js` holds a
-  colour scale, `streaks.js` draws the moving wind, and `timebar.js` is the time slider with the model and the start of its run, the key to the
-  colours and the picker for a level
+- `site/js/weather.js`: the weather and air layers and their levels. `weather-draw.js` has their colours and lines,
+  `forecast.js` their data, from which model it is, and the time that is showing, `field-build.js` unpacks a file, `ramp.js` holds a
+  colour scale, `streaks.js` draws the moving wind, and `timebar.js` is the time slider with the models and the
+  start of their runs, the key to the colours and the picker for a level
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
 - `tools/update_alerts.py`: fetches the counties and rivers of the US weather warnings and watches, and joins them
 - `tools/update_clouds.py`: fetches the satellite pictures of the last hours, and finds the clouds in them and how they move
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it
+- `tools/update_geos.py`: does the same for the forecasts of dust, smoke and air quality
 - `tools/build_night_lights.py`: rebuilds the night lights from the map of a year
 - `tools/build_outlines.py`: rebuilds the outlines and names from Natural Earth
 
@@ -141,10 +154,18 @@ Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 day
 3. In `main.js`, add it to the Weather group of the menu. Only one layer of colours can be on at a time, so
    list the others in its `not`. Lines may go over any of them.
 
+A field from GEOS-FP or GEOS-CF goes into `MODELS` in `tools/update_geos.py` instead, and its name into `MODELS` in
+`site/js/forecast.js`. For another kind of air pollution that is all, with an entry in `AIR` in `site/js/weather-draw.js`. When
+layers from several models are on, the time slider offers the times that all of them have.
+
 ## Credits
 
 - Weather: made from NOAA's Global Forecast System, public domain, accessed from
   https://registry.opendata.aws/noaa-gfs-bdp-pds. NOAA does not endorse this site.
+- Dust, smoke and air quality: made from the GEOS-FP and GEOS-CF forecasts, which have been provided by the Global Modeling
+  and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for
+  Climate Simulation. GEOS-CF is described by [Keller et al. (2021)](https://doi.org/10.1029/2020MS002413) and
+  [Knowland et al. (2022)](https://doi.org/10.1029/2021MS002852). NASA does not endorse this site.
 - Clouds: made from NOAA's Global Mosaic of Geostationary Satellite Imagery, public domain, accessed from
   https://registry.opendata.aws/noaa-gmgsi, and from GFS. NOAA does not endorse this site.
 - Night lights: made from "VIIRS/JPSS1 Lunar BRDF-Adjusted Nighttime Lights Yearly L3 Global 15 arc second

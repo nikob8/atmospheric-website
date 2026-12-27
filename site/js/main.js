@@ -109,13 +109,17 @@ function start() {
   const forecast = (id, name, note, more) => ({ id, name, note, on: false, set: on => { weather.set(id, on); timebar.refresh(); card.refresh(); }, ...more });
   const aloft = id => { const where = weather.where(id); return `${where[0].toUpperCase()}${where.slice(1)}`; };
   menu = new Menu([
-    { name: 'Weather', note: () => weather.forecast.note, layers: [
+    { name: 'Weather', note: () => weather.forecast.note('gfs'), layers: [
       forecast('temperature', 'Temperature', '2 m above the ground', { not: ['radar', 'precipitation', 'wind', 'upper'] }),
       forecast('precipitation', 'Precipitation', 'Rain, snow, freezing rain or ice pellets. Comes with pressure and thickness', { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
       forecast('wind', 'Wind', () => aloft('wind'), { not: ['radar', 'temperature', 'precipitation', 'upper'] }),
       forecast('upper', 'Height, vorticity and wind', () => `${aloft('upper')}. Height lines blue up to ${weather.cold / 10} dam, red above`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
       forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
       forecast('thickness', 'Thickness', '1000 to 500 mb, in dam. Blue up to 540, red above', { not: ['upper'], with: ['pressure'] }),
+    ] },
+    { name: 'Air', layers: [
+      forecast('haze', 'Dust and smoke', () => `From the ground up to space. ${weather.forecast.note('geos-fp')}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper'] }),
+      forecast('air', 'Air quality', () => `${weather.air}, near the ground. ${weather.forecast.note('geos-cf')}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze'] }),
     ] },
     { name: 'Live', layers: [
       { id: 'radar', name: 'Radar', note: () => radar.note, on: false, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },

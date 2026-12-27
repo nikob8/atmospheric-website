@@ -18,7 +18,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 23
+    timeout-minutes: 30
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
@@ -57,6 +57,29 @@ jobs:
         with:
           path: site/data/gfs
           key: gfs-${{ hashFiles('site/data/gfs/index.json') }}
+      # The same for NASA's forecasts of dust, smoke and air quality, which come two and one times a day.
+      - name: Start from the last air forecasts
+        id: air
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            site/data/geos-fp
+            site/data/geos-cf
+          key: geos-newest # no such key either
+          restore-keys: geos-
+      - name: Fetch new ones, if there are any
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: timeout 7m /tmp/python/bin/python tools/update_geos.py site/data || { rm -rf site/data/geos-*/making; exit 1; }
+      - name: Keep them for the next time
+        if: ${{ !cancelled() && hashFiles('site/data/geos-*/index.json') != '' && steps.air.outputs.cache-matched-key != format('geos-{0}', hashFiles('site/data/geos-*/index.json')) }}
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            site/data/geos-fp
+            site/data/geos-cf
+          key: geos-${{ hashFiles('site/data/geos-*/index.json') }}
       - name: Fetch the newest clouds
         if: ${{ !cancelled() }}
         timeout-minutes: 3

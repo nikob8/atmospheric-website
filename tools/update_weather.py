@@ -249,11 +249,12 @@ def centres(pressure, ground):
     return [centre for _, centre in sorted(found)]
 
 
-def amount(rate):
+def amount(rate, least=.1):
     """Precipitation in mm an hour, on a scale with room for drizzle and for cloudbursts: every 10 steps are
-    about twice as much. 0.1 mm an hour is 10, 1 is 35, 10 is 67 and 100 is 100. Anything less than 0.1 is 0."""
+    about twice as much. 0.1 mm an hour is 10, 1 is 35, 10 is 67 and 100 is 100.
+    With another least, the same for other things that come in very different amounts."""
     import numpy as np
-    return np.where(rate < .1, 0, np.minimum(10 * np.log2(1 + np.maximum(rate, 0) / .1), 255))
+    return np.minimum(10 * np.log2(1 + np.maximum(rate, 0) / least), 255)
 
 
 def kinds(flags, celsius):
@@ -276,6 +277,7 @@ def spin(absolute):
 
 def make(source, run, hour, folder):
     """Write the files of one hour, and return its highs and lows."""
+    import numpy as np
     url, valid = source + FILE.format(run, hour), run + dt.timedelta(hours=hour)
     try:
         values = {name: read(message, valid) for name, message in messages(url, MESSAGES).items()}
@@ -283,7 +285,8 @@ def make(source, run, hour, folder):
         raise ValueError(f'{url}: {error}') from None
     celsius, pressure, ground = values['TMP:2 m above ground'] - 273.15, values['PRMSL:mean sea level'] / 100, values['HGT:surface']
     wind = lambda where: [values[f'{part}:{where}'] for part in WIND]
-    rate = amount(values['PRATE:surface'] * 3600)
+    rate = values['PRATE:surface'] * 3600
+    rate = amount(np.where(rate < .1, 0, rate))  # less than that counts as dry
     kind = kinds({name: values[f'{name}:surface'] for name in KINDS}, celsius)
     fields = {'temperature': [celsius], 'wind': wind('10 m above ground'), 'pressure': [calm(pressure, 1)], f'wind{JET}': wind(f'{JET} mb')}
     fields['precipitation'] = [rate, kind * (rate > 0)]
@@ -325,16 +328,40 @@ def build(source, run, folder):
     return {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(HOURS), 'fields': shapes(), 'centres': found}
 
 
-def held(path):
-    """The index in the folder and when its run started, or two Nones when it is missing or of another make."""
+def held(path, fits=lambda last, run: last['hours'] == list(HOURS) and last['fields'] == shapes() and files()):
+    """The index in the folder and when its run started, or two Nones when it is missing or of another make.
+    fits() returns the names of the files that should be there, or something false."""
     try:
         last = json.loads((path / 'index.json').read_text(encoding='utf-8'))
         have = dt.datetime.fromisoformat(last['updated'].replace('Z', '+00:00'))
-        if last['hours'] == list(HOURS) and last['fields'] == shapes() and files() <= {f.name for f in (path / last['folder']).iterdir()}:
+        names = fits(last, have)
+        if names and names <= {f.name for f in (path / last['folder']).iterdir()}:
             return last, have
     except (OSError, ValueError, KeyError):
         pass
     return None, None
+
+
+def renew(path, run, last, build):
+    """Make a run and let it take over. build() fills the folder it is given and returns the index. The run before,
+    which last is the index of, stays too. Returns the size in bytes."""
+    making = path / 'making'
+    try:
+        shutil.rmtree(making, ignore_errors=True)
+        folder = making / f'{run:%Y%m%d%H}'
+        folder.mkdir(parents=True)
+        index = build(folder)
+    except Exception:
+        shutil.rmtree(making, ignore_errors=True)
+        raise
+    shutil.rmtree(path / folder.name, ignore_errors=True)
+    folder.rename(path / folder.name)
+    making.rmdir()
+    (path / 'index.json').write_text(json.dumps(index, separators=(',', ':')), encoding='utf-8')
+    for old in path.iterdir():
+        if old.is_dir() and old.name not in (folder.name, last and last['folder']):
+            shutil.rmtree(old)
+    return sum(f.stat().st_size for f in (path / folder.name).iterdir())
 
 
 def main(path):
@@ -354,24 +381,12 @@ def main(path):
     for run, source in runs:
         if have and run <= have:
             break
-        making, began = path / 'making', time.monotonic()
+        began = time.monotonic()
         try:
-            shutil.rmtree(making, ignore_errors=True)
-            folder = making / f'{run:%Y%m%d%H}'
-            folder.mkdir(parents=True)
-            index = build(source, run, folder)
+            size = renew(path, run, last, lambda folder: build(source, run, folder))
         except Exception as error:
             print(f'weather: {source}: {error!r}', file=sys.stderr)
-            shutil.rmtree(making, ignore_errors=True)
             continue
-        shutil.rmtree(path / folder.name, ignore_errors=True)
-        folder.rename(path / folder.name)
-        making.rmdir()
-        (path / 'index.json').write_text(json.dumps(index, separators=(',', ':')), encoding='utf-8')
-        for old in path.iterdir():
-            if old.is_dir() and old.name not in (folder.name, last and last['folder']):
-                shutil.rmtree(old)
-        size = sum(f.stat().st_size for f in (path / folder.name).iterdir())
         print(f'weather: run of {run:%d %b %H:%M} UTC, {len(HOURS)} times, {size / 1e6:.0f} MB, in {time.monotonic() - began:.0f} s')
         return
     if have and now - have < dt.timedelta(hours=12):  # the next try is soon enough
