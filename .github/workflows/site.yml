@@ -1,10 +1,9 @@
-# Publishes the site, and refreshes its live files twice an hour.
+# Publishes the site, and refreshes its live files. An outside timer, tools/timer.gs, starts it every 30 minutes, and
+# backup.yml does when that has not.
 name: Site
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: '13,43 * * * *'
   workflow_dispatch:
 
 permissions:
