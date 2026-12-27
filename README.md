@@ -18,6 +18,7 @@ fetch those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
     .venv/bin/pip install -r tools/requirements.txt
     .venv/bin/python tools/update_clouds.py site/data
     .venv/bin/python tools/update_weather.py site/data/gfs
+    .venv/bin/python tools/update_aigfs.py site/data/aigfs
     .venv/bin/python tools/update_geos.py site/data
     .venv/bin/python tools/update_alerts.py site/data
 
@@ -38,9 +39,14 @@ again, open Actions, choose Site, and press Enable workflow.
 The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
 00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
 hour. The job downloads only the fields the globe shows, about 870 MB, and shrinks them to 111 MB. The
-site holds the last two forecasts of each model, about 550 MB with everything else, and GitHub Pages allows 1 GB. The page fetches one
+site holds the last two forecasts of each model, about 620 MB with everything else, and GitHub Pages allows 1 GB. The page fetches one
 time at a time, 90 to 450 kB for each layer. No server is needed for this. GitHub Pages is meant for up to
 100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
+
+AIGFS is the version of GFS that NOAA makes with artificial intelligence, and is there to compare with GFS. It starts at the same
+times and is complete just under four hours later. The job downloads 1 GB and shrinks it to 50 MB, which is less than for GFS because AIGFS has
+only every sixth hour. That takes two and a half minutes, most of it waiting: NOAA's server for it, [NOMADS](https://nomads.ncep.noaa.gov/),
+blocks whoever asks more than 120 times a minute. NOAA also has files called `aigfs` on Amazon's servers. Those are from a version that is still in development.
 
 Dust, smoke and air quality come from two models of NASA. GEOS-FP makes a new forecast at 00 and 12 UTC, which is there
 9 to 15 hours later, and GEOS-CF one at 09 UTC, which is there about 11 hours later. GEOS-FP also has the weather, to compare
@@ -58,6 +64,8 @@ too, to know how warm the ground is, and disappear after a day without it.
 | Layer | Source | Good to know |
 | --- | --- | --- |
 | Weather | [NOAA GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/), a point every 28 km | Every 3 hours, from now to 5 days ahead. A forecast, not a measurement, also for now. All but temperature and precipitation are kept at every second point. |
+| Weather by AIGFS | [NOAA AIGFS](https://www.nco.ncep.noaa.gov/pmb/products/aigfs/), a point every 28 km | Pick it on the time bar, or switch with M. Every 6 hours, up to 5 days ahead. It learned from past weather to go from one map to the next, and does not calculate the physics. NOAA [says](https://www.noaa.gov/news-release/noaa-deploys-new-generation-of-ai-driven-global-weather-models) that it is better than GFS at large weather systems and at the tracks of tropical cyclones late in the forecast, and that its first version was worse at how strong those get. Its maps are smoother than those of GFS. Precipitation is the mean of the six hours before, not that of one moment, so showers look wider and weaker than by GFS. |
+| Precipitation type by AIGFS | Worked out by `tools/precipitation_type.py` | AIGFS does not say what falls. The type is worked out from its temperature and humidity at six levels up to 500 mb and near the ground: how much falling snow would melt in warm layers, and freeze again in cold ones below. Between its levels, up to half of what GFS has there is added, taken from places within 250 km where the two models are alike. That finds more ice pellets and freezing rain, and makes the two models a little less independent. See [how good it is](#how-good-the-precipitation-type-of-aigfs-is). |
 | Weather by GEOS-FP | [NASA GEOS-FP](https://gmao.gsfc.nasa.gov/gmao-products/geos-fp/), a point every 25 to 35 km near the ground and every 55 to 70 km at the levels above | Pick it on the time bar, or switch with M. An experimental forecast, up to 5 days ahead, but only 4 for some hours each day. Its run is often older than that of GFS, so part of the difference between the two is the age: the bar says when each started. The numbers are put on the grid of GFS and smoothed in the same way. The wind 10 m above the ground is the mean of two hours around the moment. GEOS-FP tells snow from rain and nothing else, so freezing rain here is rain where it is below 0 °C near the ground, and ice pellets never show. |
 | Precipitation | The same | How much falls at that moment, from 0.1 mm an hour, and as what. Snow is counted as water. For some showers, mostly in the tropics, the model does not say what falls: those are shown as rain, or as snow below 1.5 °C. |
 | Wind, height, vorticity at a level | The same | 850, 700, 500 and 300 mb, and 200 mb for wind. Where the ground is higher than a level in the standard atmosphere, nothing is shown. Vorticity is relative to the Earth, a little smoothed, and coloured so that turning the way storms do is orange in both hemispheres. That fades out within 3° of the equator, where neither way is a storm's. |
@@ -81,9 +89,9 @@ None of these are for safety decisions.
 
 | Key | What it does |
 | --- | --- |
-| Left, right | One picture back or on, and stop there. With the focus in the player, only the radar moves. The radar goes in steps of ten minutes, the clouds from one satellite picture to the next, an hour apart, and the forecast in steps of three hours. While Radar is on, the clouds follow it. With pressure lines and clouds or radar together, it is one line of time: right from the newest picture goes into the forecast, and left from now goes into the past hours. |
+| Left, right | One picture back or on, and stop there. With the focus in the player, only the radar moves. The radar goes in steps of ten minutes, the clouds from one satellite picture to the next, an hour apart, and the forecast in steps of three hours, or six for AIGFS. While Radar is on, the clouds follow it. With pressure lines and clouds or radar together, it is one line of time: right from the newest picture goes into the forecast, and left from now goes into the past hours. |
 | Space | Pause whatever is playing, or play again what was last used |
-| M | Take the weather from the other model, GFS or GEOS-FP, at the same time and place. If that model ends before then, its last time shows |
+| M | Take the weather from the next model, of GFS, AIGFS and GEOS-FP, at the same place and time, or the closest time that it has |
 | Up, down, and Shift with left or right | Turn the globe. When nothing can play, left and right do so without Shift |
 | +, −, 0 | Zoom in, zoom out, and the whole globe |
 | Enter | What is in the middle of the globe |
@@ -113,6 +121,8 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `tools/update_alerts.py`: fetches the counties and rivers of the US weather warnings and watches, and joins them
 - `tools/update_clouds.py`: fetches the satellite pictures of the last hours, and finds the clouds in them and how they move
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it
+- `tools/update_aigfs.py`: does the same for the weather of AIGFS. `tools/precipitation_type.py` works out for it whether rain, snow, freezing rain or
+  ice pellets fall
 - `tools/update_geos.py`: does the same for the forecasts of dust, smoke and air quality, and for the weather of GEOS-FP
 - `tools/build_night_lights.py`: rebuilds the night lights from the map of a year
 - `tools/build_outlines.py`: rebuilds the outlines and names from Natural Earth
@@ -157,15 +167,31 @@ Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 day
 3. In `main.js`, add it to the Weather group of the menu. Only one layer of colours can be on at a time, so
    list the others in its `not`. Lines may go over any of them.
 
-GEOS-FP has the same weather fields as GFS, so a new one also has to be read in `sky()` in `tools/update_geos.py`, and
-goes through `write()` in `tools/update_weather.py`. Anything else from GEOS-FP or GEOS-CF goes into `MODELS` in `tools/update_geos.py` instead, and its name into `MODELS` in
+GEOS-FP and AIGFS have the same weather fields as GFS, so a new one also has to be read in `sky()` in `tools/update_geos.py` and in `make()` in
+`tools/update_aigfs.py`, and goes through `write()` in `tools/update_weather.py`. Anything else from GEOS-FP or GEOS-CF goes into `MODELS` in `tools/update_geos.py` instead, and its name into `MODELS` in
 `site/js/forecast.js`. For another kind of air pollution that is all, with an entry in `AIR` in `site/js/weather-draw.js`. When
 layers from several models are on, the time slider offers the times that all of them have.
+
+## How good the precipitation type of AIGFS is
+
+Checked against the weather that airports all over the world report every hour, where both models had precipitation and the airport is
+within 200 m of the height of the ground in the model. GFS is its own type for the same six hours.
+
+| | Right, AIGFS | Right, GFS | Freezing rain found, AIGFS | GFS | Ice pellets found, AIGFS | GFS |
+| --- | --- | --- | --- | --- | --- | --- |
+| 23 to 27 December 2026, forecasts for 12 hours, 2 days and 5 days ahead, 124,000 reports | 96% | 93% | 15% | 14% | none of 100 | none of 100 |
+| 20 cases of ice in the winters of 2024-25 and 2025-26, 12 hours and 2 days ahead, by the forerunner of AIGFS, 236,000 reports | 89% | 85% | 40% | 34% | 14% | 41% |
+
+The limits in `tools/precipitation_type.py` were chosen with those 20 cases, so the first row is the fairer test. Rain or snow is nearly always right. Freezing rain
+and ice pellets are hard for every model: of the freezing rain on the map by AIGFS, airports reported something else more than half of the time, and of the ice pellets nine
+times in ten. GFS finds more ice pellets because it draws them over four times as large an area, and is as often wrong. Without the help from GFS, AIGFS finds 9% of the ice pellets instead of 14%, and 38% of the freezing rain
+instead of 40%.
 
 ## Credits
 
 - Weather: made from NOAA's Global Forecast System, public domain, accessed from
-  https://registry.opendata.aws/noaa-gfs-bdp-pds. NOAA does not endorse this site.
+  https://registry.opendata.aws/noaa-gfs-bdp-pds, and Artificial Intelligence Global Forecast System, public domain, accessed from
+  https://nomads.ncep.noaa.gov. NOAA does not endorse this site.
 - Dust, smoke and air quality, and the weather by GEOS-FP: made from the GEOS-FP and GEOS-CF forecasts, which have been provided by the Global Modeling
   and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for
   Climate Simulation. GEOS-CF is described by [Keller et al. (2021)](https://doi.org/10.1029/2020MS002413) and

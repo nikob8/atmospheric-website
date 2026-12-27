@@ -120,6 +120,15 @@ export class Weather {
   /** What a layer says in the menu about its level. */
   where(id) { return about(this.layers[id].level); }
 
+  /**
+   * The hours that precipitation is the mean of, for a model that does not have it for one moment, or undefined. Such a model does not say what falls
+   * either, and tools/precipitation_type.py works that out.
+   */
+  get over() { return (this.forecast.shown?.fields.precipitation ?? this.forecast.weather.index?.fields.precipitation)?.over; }
+
+  /** What the menu says about that. */
+  get estimate() { return this.forecast.weathered && this.over ? `${this.forecast.weather.name} does not say which, so that is worked out here from its temperature and humidity. ` : ''; }
+
   /** What the air layer shows, in words. */
   get air() { return AIR[this.layers.air.level].words; }
 
@@ -190,7 +199,7 @@ export class Weather {
   get key() {
     const { layers } = this, key = (ramp, values, unit, to = v => v) => ({ rows: [{ css: ramp.css }], unit, marks: values.map(v => ({ at: ramp.along(to(v)), text: minus(`${v}`) })) });
     if (this.live(layers.temperature)) return key(TEMPERATURE, [-40, -20, 0, 20, 40], '°C');
-    if (this.live(layers.precipitation)) return { ...key(KINDS[0].ramp, [.1, .5, 2, 10, 50], 'mm/h', amount), rows: KINDS.map(({ name, ramp }) => ({ name, css: ramp.css })) };
+    if (this.live(layers.precipitation)) return { ...key(KINDS[0].ramp, [.1, .5, 2, 10, 50], this.over ? `mm/h, ${this.over} h mean` : 'mm/h', amount), rows: KINDS.map(({ name, ramp }) => ({ name, css: ramp.css })) };
     if (this.live(layers.wind)) return LEVELS[layers.wind.showing].wind === JET ? key(JET, [0, 100, 200, 300], 'km/h', v => v / KMH) : key(WIND, [0, 40, 80, 120, 160], 'km/h', v => v / KMH);
     if (this.live(layers.upper)) return key(VORTICITY, [-20, 0, 20, 40], '10⁻⁵/s');
     if (this.live(layers.haze)) return { ...key(HAZE[0].ramp, [.1, .3, 1, 3], 'optical depth', depth), rows: HAZE.map(({ name, ramp }) => ({ name, css: ramp.css })) };
@@ -258,7 +267,7 @@ export class Weather {
     if (temperature !== undefined) words.push([minus(`${round(temperature)} °C (${round(temperature * 1.8 + 32)} °F)`), '']);
     if (falls) {
       const snow = falls.kind === 'Snow' ? 'of water, as snow ' : '', inches = falls.rate / INCH;
-      words.push(falls.rate && falls.kind ? [falls.kind, `${digits(falls.rate)} mm an hour ${snow}(${inches < .005 ? 'under 0.01' : inches.toFixed(2)} in)`] : ['No rain or snow', '']);
+      words.push(falls.rate && falls.kind ? [falls.kind, `${digits(falls.rate)} mm an hour ${snow}(${inches < .005 ? 'under 0.01' : inches.toFixed(2)} in)${this.over ? `, the mean of the ${this.over} hours before. Its type is an estimate` : ''}`] : ['No rain or snow', '']);
     }
     if (buried) words.push([`Under the ground at ${buried} mb`, 'The land here is higher than this level.']);
     if (height !== undefined) words.push([`${level} mb at ${round(height).toLocaleString('en')} m`, '']);

@@ -18,7 +18,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 38
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
@@ -57,6 +57,25 @@ jobs:
         with:
           path: site/data/gfs
           key: gfs-${{ hashFiles('site/data/gfs/index.json') }}
+      # The same for AIGFS, the version of GFS made with artificial intelligence. After GFS, so that the packages are installed.
+      - name: Start from the last forecast of AIGFS
+        id: ai
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@v5
+        with:
+          path: site/data/aigfs
+          key: aigfs-newest # no such key either
+          restore-keys: aigfs-
+      - name: Fetch a new one, if there is one, of AIGFS
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: timeout 7m /tmp/python/bin/python tools/update_aigfs.py site/data/aigfs || { rm -rf site/data/aigfs/making; exit 1; }
+      - name: Keep it for the next time too
+        if: ${{ !cancelled() && hashFiles('site/data/aigfs/index.json') != '' && steps.ai.outputs.cache-matched-key != format('aigfs-{0}', hashFiles('site/data/aigfs/index.json')) }}
+        uses: actions/cache/save@v5
+        with:
+          path: site/data/aigfs
+          key: aigfs-${{ hashFiles('site/data/aigfs/index.json') }}
       # The same for NASA's forecasts: GEOS-FP comes twice a day with weather, dust and smoke, and GEOS-CF once with air quality.
       - name: Start from the last air forecasts
         id: air

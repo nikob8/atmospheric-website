@@ -1,0 +1,19 @@
+# Only to see how long the download of AIGFS takes on GitHub's machine. To be removed before this goes to main.
+name: Try the AIGFS download
+on:
+  push:
+    branches: [claude/project-thread-cyoold]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          python3 -m venv /tmp/python
+          /tmp/python/bin/pip install --quiet --disable-pip-version-check -r tools/requirements.txt
+          time timeout 7m /tmp/python/bin/python tools/update_aigfs.py site/data/aigfs
+          du -sh site/data/aigfs
+          time /tmp/python/bin/python tools/update_aigfs.py site/data/aigfs

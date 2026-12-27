@@ -15,11 +15,12 @@ const PATIENCE = 400; // milliseconds before the page says that it is loading
 const AT_ONCE = 3; // times to fetch side by side, so that the wanted one does not wait behind those the slider has left
 const LINES = /^(pressure|height|thickness)/; // calmer without raising their peaks
 
-// The models. id: the folder of their files, which tools/update_weather.py and update_geos.py make and describe. kinds: the
+// The models. id: the folder of their files, which tools/update_weather.py, update_aigfs.py and update_geos.py make and describe. kinds: the
 // fields that only they have. weather: whether they have all the others too, so that the reader can pick one of these models.
 // good: the hours after their start until a newer one is due.
 const MODELS = [
   { id: 'gfs', name: 'GFS', kinds: [], weather: true, good: 14 },
+  { id: 'aigfs', name: 'AIGFS', kinds: [], weather: true, good: 14 },
   { id: 'geos-fp', name: 'GEOS-FP', kinds: ['haze'], weather: true, good: 30 },
   { id: 'geos-cf', name: 'GEOS-CF', kinds: ['pm25', 'ozone', 'no2', 'so2', 'co'], good: 38 },
 ];
@@ -153,10 +154,11 @@ export class Forecast {
   /** Whether some weather is wanted, and not only what one of the models has. */
   get weathered() { return [...this.kinds].some(kind => !this.models.some(model => model.kinds.includes(kind))); }
 
-  /** Take the weather from another model. What is showing stays until that is here. Without an id, from the next one. */
+  /** Take the weather from another model. What is showing stays until that is here. Without an id, from the next one that has any. */
   pick(id) {
-    const next = id ? this.choice.find(model => model.id === id) : this.choice[(this.choice.indexOf(this.weather) + 1) % this.choice.length];
-    if (!next.able) return;
+    const { choice } = this, at = choice.indexOf(this.weather);
+    const next = id ? choice.find(model => model.id === id) : [...choice.slice(at + 1), ...choice.slice(0, at)].find(model => model.able);
+    if (!next?.able) return;
     this.picked = next;
     memory.set('localStorage', 'globe.model', next.id);
     this.align();
@@ -199,10 +201,13 @@ export class Forecast {
     this.advance();
   }
 
+  /** Half of the time from one map to the next, in milliseconds. */
+  get half() { return this.times.length > 1 ? (this.times[1] - this.times[0]) / 2 : 1.5 * HOUR; }
+
   advance() {
     const { times, first } = this, now = Date.now();
     if (!times.length) return;
-    this.first = Math.max(0, times.findLastIndex(t => t - now <= 1.5 * HOUR));
+    this.first = Math.max(0, times.findLastIndex(t => t - now <= this.half));
     this.last = times.findLastIndex(t => t - times[this.first] <= AHEAD);
     if (this.wanted === first || this.wanted < this.first) this.wanted = this.first; // whoever looks at now keeps looking at now
     if (this.first !== first) this.changed();
