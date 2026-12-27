@@ -57,7 +57,7 @@ jobs:
         with:
           path: site/data/gfs
           key: gfs-${{ hashFiles('site/data/gfs/index.json') }}
-      # The same for NASA's forecasts of dust, smoke and air quality, which come two and one times a day.
+      # The same for NASA's forecasts: GEOS-FP comes twice a day with weather, dust and smoke, and GEOS-CF once with air quality.
       - name: Start from the last air forecasts
         id: air
         if: ${{ !cancelled() }}

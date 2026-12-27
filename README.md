@@ -38,14 +38,14 @@ again, open Actions, choose Site, and press Enable workflow.
 The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
 00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
 hour. The job downloads only the fields the globe shows, about 870 MB, and shrinks them to 111 MB. The
-site holds the last two forecasts, well within the 1 GB that GitHub Pages allows. The page fetches one
+site holds the last two forecasts of each model, about 550 MB with everything else, and GitHub Pages allows 1 GB. The page fetches one
 time at a time, 90 to 450 kB for each layer. No server is needed for this. GitHub Pages is meant for up to
 100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
 
 Dust, smoke and air quality come from two models of NASA. GEOS-FP makes a new forecast at 00 and 12 UTC, which is there
-9 to 15 hours later, and GEOS-CF one at 09 UTC, which is there about 11 hours later. NASA's files for one forecast add up
-to hundreds of gigabytes, but its server also gives out parts of a file, so the job downloads about 280 and 230 MB and
-shrinks them to 5 and 32 MB. The two models do not wait for each other or for GFS. NASA calls these forecasts experimental, and
+9 to 15 hours later, and GEOS-CF one at 09 UTC, which is there about 11 hours later. GEOS-FP also has the weather, to compare
+with GFS. NASA's files for one forecast add up to hundreds of gigabytes, but its server also gives out parts of a file, so the
+job downloads about 800 and 230 MB and shrinks them to about 110 and 32 MB. The two models do not wait for each other or for GFS. NASA calls these forecasts experimental, and
 [made for research](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/): they can come late or
 stay away for a day. The site then keeps the last one and says how old it is, and the job fails only when one is three days old.
 `MODELS` in `tools/update_geos.py` has the addresses.
@@ -58,6 +58,7 @@ too, to know how warm the ground is, and disappear after a day without it.
 | Layer | Source | Good to know |
 | --- | --- | --- |
 | Weather | [NOAA GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/), a point every 28 km | Every 3 hours, from now to 5 days ahead. A forecast, not a measurement, also for now. All but temperature and precipitation are kept at every second point. |
+| Weather by GEOS-FP | [NASA GEOS-FP](https://gmao.gsfc.nasa.gov/gmao-products/geos-fp/), a point every 25 to 35 km near the ground and every 55 to 70 km at the levels above | Pick it on the time bar, or switch with M. An experimental forecast, up to 5 days ahead, but only 4 for some hours each day. Its run is often older than that of GFS, so part of the difference between the two is the age: the bar says when each started. The numbers are put on the grid of GFS and smoothed in the same way. The wind 10 m above the ground is the mean of two hours around the moment. GEOS-FP tells snow from rain and nothing else, so freezing rain here is rain where it is below 0 °C near the ground, and ice pellets never show. |
 | Precipitation | The same | How much falls at that moment, from 0.1 mm an hour, and as what. Snow is counted as water. For some showers, mostly in the tropics, the model does not say what falls: those are shown as rain, or as snow below 1.5 °C. |
 | Wind, height, vorticity at a level | The same | 850, 700, 500 and 300 mb, and 200 mb for wind. Where the ground is higher than a level in the standard atmosphere, nothing is shown. Vorticity is relative to the Earth, a little smoothed, and coloured so that turning the way storms do is orange in both hemispheres. That fades out within 3° of the equator, where neither way is a storm's. |
 | Pressure, height lines | The same | Ripples of under 1 mb, or 8 m, are smoothed out. Every second height line is stronger and says its height in tens of metres (dam). The last blue height line is 144 dam at 850 mb, 294 at 700, 552 at 500 and 912 at 300: the numbered line closest to where that level is when the thickness is 540 and the pressure at sea level is normal. |
@@ -82,11 +83,12 @@ None of these are for safety decisions.
 | --- | --- |
 | Left, right | One picture back or on, and stop there. The radar goes in steps of ten minutes, the clouds from one satellite picture to the next, an hour apart, and the forecast in steps of three hours. While Radar is on, the clouds follow it. With pressure lines and clouds or radar together, it is one line of time: right from the newest picture goes into the forecast, and left from now goes into the past hours. |
 | Space | Pause whatever is playing, or play again what was last used |
+| M | Take the weather from the other model, GFS or GEOS-FP, at the same time and place |
 | Up, down, and Shift with left or right | Turn the globe. When nothing can play, left and right do so without Shift |
 | +, −, 0 | Zoom in, zoom out, and the whole globe |
 | Enter | What is in the middle of the globe |
 
-For the keys that turn, zoom and ask, click the globe first. A button, a switch or the picker for the levels keeps its own keys while it has the focus: Space presses it, and the arrows pick a level.
+For the keys that turn, zoom and ask, click the globe first. A button, a switch or a picker keeps its own keys while it has the focus: Space presses it, and the arrows pick a level or a model.
 
 ## Files
 
@@ -102,15 +104,15 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/film.js`: the clock of a loop of the past hours, which the clouds and the radar have, and how to stop it
 - `site/js/weather.js`: the weather and air layers and their levels. `weather-draw.js` has their colours and lines,
   `forecast.js` their data, from which model it is, and the time that is showing, `field-build.js` unpacks a file, `ramp.js` holds a
-  colour scale, `streaks.js` draws the moving wind, and `timebar.js` is the time slider with the models and the
-  start of their runs, the key to the colours and the picker for a level
+  colour scale, `streaks.js` draws the moving wind, and `timebar.js` is the time slider with the picker for
+  the model and the start of each run, the key to the colours and the picker for a level
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
 - `tools/update_alerts.py`: fetches the counties and rivers of the US weather warnings and watches, and joins them
 - `tools/update_clouds.py`: fetches the satellite pictures of the last hours, and finds the clouds in them and how they move
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it
-- `tools/update_geos.py`: does the same for the forecasts of dust, smoke and air quality
+- `tools/update_geos.py`: does the same for the forecasts of dust, smoke and air quality, and for the weather of GEOS-FP
 - `tools/build_night_lights.py`: rebuilds the night lights from the map of a year
 - `tools/build_outlines.py`: rebuilds the outlines and names from Natural Earth
 
@@ -154,7 +156,8 @@ Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 day
 3. In `main.js`, add it to the Weather group of the menu. Only one layer of colours can be on at a time, so
    list the others in its `not`. Lines may go over any of them.
 
-A field from GEOS-FP or GEOS-CF goes into `MODELS` in `tools/update_geos.py` instead, and its name into `MODELS` in
+GEOS-FP has the same weather fields as GFS, so a new one also has to be read in `sky()` in `tools/update_geos.py`, and
+goes through `write()` in `tools/update_weather.py`. Anything else from GEOS-FP or GEOS-CF goes into `MODELS` in `tools/update_geos.py` instead, and its name into `MODELS` in
 `site/js/forecast.js`. For another kind of air pollution that is all, with an entry in `AIR` in `site/js/weather-draw.js`. When
 layers from several models are on, the time slider offers the times that all of them have.
 
@@ -162,7 +165,7 @@ layers from several models are on, the time slider offers the times that all of 
 
 - Weather: made from NOAA's Global Forecast System, public domain, accessed from
   https://registry.opendata.aws/noaa-gfs-bdp-pds. NOAA does not endorse this site.
-- Dust, smoke and air quality: made from the GEOS-FP and GEOS-CF forecasts, which have been provided by the Global Modeling
+- Dust, smoke and air quality, and the weather by GEOS-FP: made from the GEOS-FP and GEOS-CF forecasts, which have been provided by the Global Modeling
   and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for
   Climate Simulation. GEOS-CF is described by [Keller et al. (2021)](https://doi.org/10.1029/2020MS002413) and
   [Knowland et al. (2022)](https://doi.org/10.1029/2021MS002852). NASA does not endorse this site.

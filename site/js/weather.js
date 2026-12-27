@@ -289,7 +289,7 @@ export class Weather {
     return { title, lines: [rest && rest[0].toUpperCase() + rest.slice(1), ...others.map(pair => pair.join(' ').trim()), name, this.when].filter(Boolean) };
   }
 
-  get when() { return `Forecast for ${clock(this.forecast.shown.time)}`; }
+  get when() { return `${this.forecast.sources.map(({ name }) => name).join(' and ')} forecast for ${clock(this.forecast.shown.time)}`; }
 
   // Highs and lows, and the numbers on the height and thickness lines, on the flat canvas
 
