@@ -12,15 +12,14 @@ export class Menu {
   /**
    * groups: { name, note, layers }, where note is a function and may be left out. A layer has an id, a name,
    * whether it starts on, and set(on). It may have a note, or a function that returns one; not, the ids of
-   * layers it cannot be on together with, which one of the two may say for both; with, the ids of layers that come
-   * on when it does, and go off with it unless they were switched on by hand; list(), which returns
+   * layers it cannot be on together with, which one of the two may say for both; with, the ids of layers that come on when it does; list(), which returns
    * { name, detail, at, go } rows to pick from, `at` being the age of what go() uses; and forget, for a switch that starts the same way on every visit.
    */
   constructor(groups, changed) {
     this.groups = groups;
     this.layers = groups.flatMap(g => g.layers);
     const saved = Object(memory.get('localStorage', SAVED));
-    const first = !saved.brought, brought = saved.brought = Object(saved.brought); // the ids of layers that came on with another
+    const first = !saved.brought, brought = saved.brought = Object(saved.brought); // which layers came on with another. They go off with it too
     if (first) for (const { id, with: along = [] } of this.layers) if (saved[id]) for (const other of along) if (!saved[other]) saved[other] = brought[other] = true; // saved before layers did
     const turn = (layer, on, along = false) => {
       layer.set(on);
