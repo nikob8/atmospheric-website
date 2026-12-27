@@ -134,12 +134,13 @@ export const NUDGE = .05;
 
 /**
  * Lines through equal values, counted from the field's zero. apart: how far from line to line. strong: one in so many
- * stands out. colour: GLSL for the colour of line number n. dashed: whether they are.
+ * stands out. split: whether they are blue up to line number `cold`, and red above it. dashed: whether they are. rim:
+ * whether they get a dark edge, to stand out from colours below them.
  */
-export const contours = (apart, strong, colour = 'vec3(.72, .62, .92)', dashed = false) => surface({
-  order: 3, uniforms: uniforms({ ratio: shared.ratio, scale: shared.scale, apart: { value: apart }, strong: { value: strong } }),
+export const contours = (apart, strong, { split = false, dashed = false, rim = false } = {}) => surface({
+  order: 3, uniforms: uniforms({ ratio: shared.ratio, scale: shared.scale, apart: { value: apart }, strong: { value: strong }, cold: { value: 0 } }),
   paint: `
-    uniform float ratio, scale, apart, strong;
+    uniform float ratio, scale, apart, strong, cold;
     // 1 on a dash and 0 between two. The line is cut where one of the coordinates of p passes a round number: the one that
     // changes the most along it. So dashes stay in their place on the Earth, about 11 to 27 pixels from one to the next.
     float dash(vec3 p, float v) {
@@ -153,9 +154,10 @@ export const contours = (apart, strong, colour = 'vec3(.72, .62, .92)', dashed =
       vec2 at = place(p);
       float v = (field(at).r + ${NUDGE}) / apart, n = floor(v + .5), steep = length(vec2(dFdx(v), dFdy(v)));
       float bold = mod(n, strong) == 0. ? 1. : 0., width = mix(1.1, 1.7, bold) * ratio;
-      float ink = clamp(width * .5 + .5 - abs(v - n) / max(steep, 1e-5), 0., 1.);
-      ink *= smoothstep(.45, .35, steep * ratio) * smoothstep(1., .97, h) * edge * open(at); // not where they would run together
-      ink *= mix(.55, .95, bold) * shown${dashed ? ' * dash(p, v)' : ''};
-      return vec4(${colour} * ink, ink);
+      float away = abs(v - n) / max(steep, 1e-5), ink = clamp(width * .5 + .5 - away, 0., 1.);
+      float whole = smoothstep(.45, .35, steep * ratio) * smoothstep(1., .97, h) * edge * open(at); // not where they would run together
+      whole *= mix(.55, .95, bold) * shown${dashed ? ' * dash(p, v)' : ''};
+      vec3 colour = ${split ? 'mix(vec3(.45, .68, 1.), vec3(1., .5, .42), step(cold + .5, n))' : 'vec3(.72, .62, .92)'};
+      return vec4(colour * ink, ${rim ? 'max(ink, .7 * clamp(width * .5 + 2.2 * ratio - away, 0., 1.))' : 'ink'}) * whole;
     }`,
 });

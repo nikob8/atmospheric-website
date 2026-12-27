@@ -16,18 +16,20 @@ const RAD = Math.PI / 180;
 const KMH = 3.6, KNOTS = 1.94384, MPH = 2.23694, INCH = 25.4;
 const DRY = amount(.1); // under this, nothing falls
 const LINES = '#d9c8ff', COLD = '#8fc0ff', WARM = '#ff9d8a'; // the numbers on the lines
-const FREEZING = 5400; // metres of thickness: about where rain turns into snow, near sea level
+const FREEZING = 5400; // metres of thickness: about where rain turns into snow, near sea level. The last blue line
 const EQUATOR = .06; // the sine of the latitude up to which turning one way or the other is not called cyclonic
 
 // The levels to pick from. '' is the wind near the ground. The others are pressures in mb, with how high that is in the
-// standard atmosphere, in metres, the colours for the wind there, the pace of its streaks, and how far apart the height
-// lines are. Every second one is stronger and has its height on it.
+// standard atmosphere, in metres, the colours for the wind there, the pace of its streaks, how far apart the height
+// lines are, and the last blue one. Every second line is stronger and has its height on it. The last blue one is the
+// numbered line closest to where the level is when the thickness is 5400 m and the pressure at sea level is normal, so
+// blue and red mean about the same at every level.
 const LEVELS = {
   '': { name: '10 m', words: '10 m above the ground', wind: WIND, pace: 1 },
-  850: { height: 1457, wind: WIND, pace: .9, apart: 30 },
-  700: { height: 3012, wind: WIND, pace: .8, apart: 30 },
-  500: { height: 5574, wind: JET, pace: .6, apart: 60 },
-  300: { height: 9164, wind: JET, pace: .45, apart: 120 },
+  850: { height: 1457, wind: WIND, pace: .9, apart: 30, cold: 1440 },
+  700: { height: 3012, wind: WIND, pace: .8, apart: 30, cold: 3000 },
+  500: { height: 5574, wind: JET, pace: .6, apart: 60, cold: 5520 },
+  300: { height: 9164, wind: JET, pace: .45, apart: 120, cold: 9120 },
   200: { height: 11784, wind: JET, pace: .45 },
 };
 const about = level => LEVELS[level].words ?? `${level} mb, about ${(LEVELS[level].height / 1000).toFixed(1)} km up`;
@@ -54,9 +56,9 @@ export class Weather {
       precipitation: layer({ precipitation: mixture() }),
       wind: layer({ wind: shade(WIND, 'length(f.rg)') }, ['', '850', '700', '500', '300', '200']),
       // Turning like a storm does is anticlockwise in the north and clockwise in the south, and has no meaning on the equator.
-      upper: layer({ vorticity: shade(VORTICITY, `f.r * clamp(p.y / ${EQUATOR}, -1., 1.)`), height: contours(60, 2), wind: null }, ['850', '700', '500', '300'], '500'),
+      upper: layer({ vorticity: shade(VORTICITY, `f.r * clamp(p.y / ${EQUATOR}, -1., 1.)`), height: contours(60, 2, { split: true, rim: true }), wind: null }, ['850', '700', '500', '300'], '500'),
       pressure: layer({ pressure: contours(4, 5) }),
-      thickness: layer({ thickness: contours(60, 2, 'mix(vec3(.45, .68, 1.), vec3(1., .5, .42), step(-5.5, n))', true) }), // from 5760 m, so -6 is 5400 m
+      thickness: layer({ thickness: contours(60, 2, { split: true, dashed: true }) }),
     };
     this.saved = Object(memory.get('localStorage', 'globe.levels'));
     for (const [id, layer] of Object.entries(this.layers)) {
@@ -112,6 +114,9 @@ export class Weather {
   /** What a layer says in the menu about its level. */
   where(id) { return about(this.layers[id].level); }
 
+  /** The last blue height line at the level that was picked, in metres. */
+  get cold() { return LEVELS[this.layers.upper.level].cold; }
+
   /** The kind of field with the wind to show as streaks, or null. */
   get windy() { return this.levelled ? `wind${this.levelled.showing}` : null; }
 
@@ -145,6 +150,7 @@ export class Weather {
         u.level.value = ground ? level.height : 0;
         if (kind === 'wind') scale(mesh, level.wind);
         if (kind === 'height') u.apart.value = level.apart;
+        if (kind === 'height' || kind === 'thickness') u.cold.value = ((level.cold ?? FREEZING) - pair.after.zero) / u.apart.value; // counted from the field's zero
       }
     }
     const kind = this.windy, wind = kind && forecast.pair(kind), { mesh, uniforms: u } = streaks;
@@ -316,15 +322,15 @@ export class Weather {
     pen.textAlign = 'center';
     if (pressure) this.mark(pen, view, taken); // first, because these matter most
     pen.font = FONT(13);
-    if (thickness) this.number(pen, view, taken, this.numbers(view, thickness, 120), metres => metres > FREEZING ? WARM : COLD);
+    if (thickness) this.number(pen, view, taken, this.numbers(view, thickness, 120), FREEZING);
     if (height) {
-      const { apart, height: level } = LEVELS[this.layers.upper.showing];
-      this.number(pen, view, taken, this.numbers(view, height, 2 * apart, level), () => LINES);
+      const { apart, height: level, cold } = LEVELS[this.layers.upper.showing];
+      this.number(pen, view, taken, this.numbers(view, height, 2 * apart, level), cold);
     }
   }
 
-  /** Write numbers on their lines, in tens of metres. */
-  number(pen, view, taken, numbers, colour) {
+  /** Write numbers on their lines, in tens of metres. cold: the last blue one, in metres. */
+  number(pen, view, taken, numbers, cold) {
     for (const { lon, lat, value } of numbers) {
       const at = view.project(lon, lat);
       if (at.facing < .25 || at.x < 0 || at.x > view.width || at.y < 0 || at.y > view.height) continue;
@@ -332,7 +338,7 @@ export class Weather {
       if (overlaps(box, taken)) continue;
       taken.push(box);
       pen.globalAlpha = Math.min(1, (at.facing - .25) / .2);
-      write(pen, `${value / 10}`, at.x, at.y, colour(value));
+      write(pen, `${value / 10}`, at.x, at.y, value > cold ? WARM : COLD);
     }
   }
 
