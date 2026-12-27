@@ -33,17 +33,18 @@ export class Timebar {
       this.explain(key);
       this.offer(levels);
       this.compare(models);
-      $('time-sources').replaceChildren(...sources.sort((a, b) => b.weather - a.weather).map(({ name, start, weather }) => make('span', `${weather ? '' : `${name} · `}init ${clock(start)}`)));
+      $('time-sources').replaceChildren(...sources.sort((a, b) => b.weather - a.weather).map(({ name, start, weather }) => make('span', `${weather ? '' : `${name} · `}init ${clock(start)}`)), make('span', 'interpolated', { id: 'time-filled' }));
       this.moved();
     }
     if (!show) return;
-    const { wanted, first, last, times, playing } = forecast, time = times[wanted], hours = Math.round((time - Date.now()) / 3600000);
+    const { wanted, first, last, times, playing, filled } = forecast, time = times[wanted], hours = Math.round((time - Date.now()) / 3600000);
     slider.min = first;
     slider.max = last;
     slider.value = wanted;
     slider.style.setProperty('--at', `${100 * (wanted - first) / Math.max(1, last - first)}%`);
     const when = `${day.format(time).replace(',', '')}, ${hour.format(time)} UTC`, ahead = wanted === first ? 'Now' : `In ${hours} h`;
-    slider.setAttribute('aria-valuetext', `${when}, ${ahead}`);
+    slider.setAttribute('aria-valuetext', `${when}, ${ahead}${filled ? ', interpolated' : ''}`);
+    $('time-filled').style.visibility = filled ? '' : 'hidden'; // it keeps its place, so that nothing jumps while playing
     $('time-when').textContent = when;
     $('time-ahead').textContent = forecast.failed ? 'Retrying' : forecast.loading ? 'Loading' : ahead;
     $('time').classList.toggle('playing', playing);

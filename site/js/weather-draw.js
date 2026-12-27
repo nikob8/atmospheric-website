@@ -1,7 +1,7 @@
 // How the weather is drawn: the colours of each field, and lines through equal
 // values. weather.js decides what shows, and forecast.js has the numbers.
 
-import { Vector2 } from 'three';
+import { DataTexture, Vector2 } from 'three';
 import { DAYLIGHT, shared } from './lines.js';
 import { Ramp, stack } from './ramp.js';
 import { surface } from './surface.js';
@@ -66,8 +66,8 @@ export const AIR = {
 };
 
 const QUICK = `
-  vec4 smoothed(sampler2D map, vec2 at) { // in four looks, each a blend of four points by the graphics card
-    at = at * size - .5;
+  vec4 smoothed(sampler2D map, vec2 at, vec2 size) { // in four looks, each a blend of four points by the graphics card
+    at -= .5;
     vec2 f = fract(at), i = at - f, g = 1. - f;
     vec2 w0 = g * g * g / 6., w1 = 2. / 3. - f * f * (1. - f / 2.), w3 = f * f * f / 6., w2 = 1. - w0 - w1 - w3;
     vec2 near = w0 + w1, far = w2 + w3, a = (i - .5 + w1 / near) / size, b = (i + 1.5 + w3 / far) / size;
@@ -75,8 +75,8 @@ const QUICK = `
       + far.y * (near.x * texture2D(map, vec2(a.x, b.y)) + far.x * texture2D(map, b));
   }`;
 const EXACT = `
-  vec4 smoothed(sampler2D map, vec2 at) { // point by point: the card's own blending is too coarse for lines seen from close by
-    at = at * size - .5;
+  vec4 smoothed(sampler2D map, vec2 at, vec2 size) { // point by point: the card's own blending is too coarse for lines seen from close by
+    at -= .5;
     vec2 f = fract(at), g = 1. - f;
     ivec2 i = ivec2(at - f), wide = ivec2(size);
     vec4 x = vec4(g.x * g.x * g.x, 4. - f.x * f.x * (6. - 3. * f.x), 4. - g.x * g.x * (6. - 3. * g.x), f.x * f.x * f.x) / 6.;
@@ -91,27 +91,51 @@ const EXACT = `
 
 /**
  * Two moments of a field, blended, and smoothed between its points with a cubic B-spline, so that zooming in shows
- * no squares. open() is 0 where the ground is higher than `level` metres, and 1 elsewhere or when level is 0.
+ * no squares. Each moment is a part of the way from one map to another, and what is on them moves along: Moment in
+ * forecast.js does the same. Places are longitudes and latitudes in radians. open() is 0 where the ground is higher
+ * than `level` metres, and 1 elsewhere or when level is 0.
  */
 const blend = smoothed => `
-  uniform sampler2D before, after, ground;
-  uniform vec2 size;
+  uniform sampler2D before[3], after[3], ground; // the maps from and to, and how things move from the one to the other
+  uniform vec2 parts; // of the way, before and after
   uniform float mixed, shown, level;
   ${smoothed}
-  vec2 place(vec3 p) {
-    float lon = atan(p.x, p.z), lat = atan(p.y, length(p.xz));
-    return vec2(lon / 6.283185307 + .5 / size.x, ((.5 - lat / 3.141592654) * (size.y - 1.) + .5) / size.y);
+  vec2 place(vec3 p) { return vec2(atan(p.x, p.z), atan(p.y, length(p.xz))); }
+  vec2 point(vec2 at, vec2 size) { return vec2(at.x / 6.283185307 * size.x + .5, (.5 - at.y / 3.141592654) * (size.y - 1.) + .5); }
+  vec4 look(sampler2D map, vec2 at) {
+    vec2 size = vec2(textureSize(map, 0));
+    return smoothed(map, point(at, size), size);
+  }
+  vec4 moment(sampler2D from, sampler2D to, sampler2D motion, float part, vec2 at) {
+    if (part == 0.) return look(from, at);
+    vec2 way = radians(look(motion, at).rg);
+    return mix(look(from, at - part * way), look(to, at + (1. - part) * way), part);
   }
   vec4 field(vec2 at) {
-    vec4 now = smoothed(after, at);
-    return mixed < 1. ? mix(smoothed(before, at), now, mixed) : now;
+    vec4 now = moment(after[0], after[1], after[2], parts.y, at);
+    return mixed < 1. ? mix(moment(before[0], before[1], before[2], parts.x, at), now, mixed) : now;
   }
-  float open(vec2 at) { return level > 0. ? 1. - smoothstep(level - 90., level + 90., texture2D(ground, at).r) : 1.; }`;
+  float open(vec2 at) {
+    if (level <= 0.) return 1.;
+    vec2 size = vec2(textureSize(ground, 0));
+    return 1. - smoothstep(level - 90., level + 90., texture2D(ground, point(at, size) / size).r);
+  }`;
 
+const NOTHING = new DataTexture(new Uint8Array(4), 1, 1); // for maps that are not needed, and where nothing moves
+NOTHING.needsUpdate = true;
 const uniforms = more => ({
-  before: { value: null }, after: { value: null }, size: { value: new Vector2(1, 1) }, mixed: { value: 1 }, shown: { value: 0 },
-  ground: { value: null }, level: { value: 0 }, ...more,
+  before: { value: [NOTHING, NOTHING, NOTHING] }, after: { value: [NOTHING, NOTHING, NOTHING] }, parts: { value: new Vector2() }, mixed: { value: 1 }, shown: { value: 0 },
+  ground: { value: NOTHING }, level: { value: 0 }, ...more,
 });
+
+/** Say what to draw: a pair of moments from forecast.js, and the ground as another moment, or null where it does not matter. */
+export function draw({ material: { uniforms: u } }, { before, after, mixed }, ground, level) {
+  for (const [name, { from, to, motion }] of [['before', before], ['after', after]]) u[name].value = [from, to, motion].map(field => field?.map ?? NOTHING);
+  u.parts.value.set(before.part, after.part);
+  u.mixed.value = mixed;
+  u.ground.value = ground?.from.map ?? NOTHING;
+  u.level.value = ground ? level : 0;
+}
 
 /** A field as colours, darker at night while the daylight layer is on. colour: the body of vec4 colour(vec4 f, vec3 p). */
 const colours = (colour, more, helpers = '') => surface({

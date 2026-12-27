@@ -5,7 +5,7 @@
     python3 tools/update_weather.py site/data/gfs
 
 Needs no keys. Does nothing when the folder already has the newest complete run,
-which takes a second to find out. A new run is about 870 MB to download and 111 MB
+which takes a second to find out. A new run is about 870 MB to download and 112 MB
 once shrunk. The folder changes only when the whole of a new run is ready, so if
 anything goes wrong the last forecast stays, with its own time on it.
 
@@ -35,6 +35,12 @@ index.json      {updated, folder, hours, fields, centres}: updated is when the r
                                 is anticlockwise.
                 precipitation   how much falls at that moment, as amount() writes it,
                                 then what it is: a number from KINDS, or 0
+                motion500       how far the storms at that level have moved since the
+                                hour before in the list, in degrees to the east and
+                                then to the north. With that, the page makes the maps
+                                for the hours in between. The first hour has none. motion is for
+                the wind near the ground: that at 850 hPa, but only at sea, because
+                at a coast that wind stays where it is.
 <run>/ground.bin
                 The height of the ground in the model, in metres. Where it is above
                 the height of a pressure level, that level is under the ground, and
@@ -42,7 +48,9 @@ index.json      {updated, folder, hours, fields, centres}: updated is when the r
 """
 import concurrent.futures
 import datetime as dt
+import functools
 import http.client
+import itertools
 import json
 import pathlib
 import shutil
@@ -51,6 +59,8 @@ import time
 import urllib.error
 import urllib.request
 import zlib
+
+import motion
 
 UTC = dt.timezone.utc
 SOURCES = (  # two public copies of NOAA's files, laid out the same way
@@ -82,9 +92,10 @@ FIELDS = {
     **{f'height{level}': {'every': 2, 'step': .25, 'zero': zero, 'low': zero - 2500, 'high': zero + 2500} for level, zero in LEVELS.items()},
     'thickness': {'every': 2, 'step': .5, 'zero': 5760, 'low': 3800, 'high': 6800},  # the zero is in the tropics here too
     **{f'vorticity{level}': {'every': 2, 'step': .5, 'zero': 0, 'low': -1000, 'high': 1000} for level in LEVELS},
+    **{f'motion{level}': {'every': motion.APART, 'step': .25 / motion.FINEST, 'zero': 0, 'low': -90, 'high': 90} for level in ('', *LEVELS)},
     'ground': {'every': 2, 'step': 20, 'zero': 0, 'low': -500, 'high': 9000},
 }
-PARTS = {name: 2 if name.startswith(('wind', 'precipitation')) else 1 for name in FIELDS}
+PARTS = {name: 2 if name.startswith(('wind', 'precipitation', 'motion')) else 1 for name in FIELDS}
 
 
 def get(url, first=None, last=None):
@@ -276,9 +287,16 @@ def spin(absolute):
     return blur(blur((absolute - earth[:, None]) * 1e5, 1), 1)
 
 
+def open_sea(ground):
+    """1 from 4 degrees off the land, and 0 up to 2 degrees from it and on it. ground: its height in metres."""
+    import numpy as np
+    return broad((broad((np.abs(ground) > 1).astype(float), 12) < 1e-6).astype(float), 4)
+
+
 def write(folder, hour, first, celsius, pressure, ground, winds, heights, spins, rate, kind):
     """Write the files of one hour, from fields on the grid and in the units above, and return its highs and lows. winds,
-    heights and spins, the vorticity, are by level. winds has '' too, near the ground, and heights 1000."""
+    heights and spins, the vorticity, are by level. winds has '' too, near the ground, and heights 1000. Leaves what
+    moves() needs."""
     import numpy as np
     wet = rate >= .1  # less than that counts as dry
     fields = {'temperature': [celsius], 'pressure': [calm(pressure, 1)], 'precipitation': [amount(np.where(wet, rate, 0)), kind * wet]}
@@ -292,7 +310,25 @@ def write(folder, hour, first, celsius, pressure, ground, winds, heights, spins,
         (folder / f'{name}-{hour}.bin').write_bytes(pack(parts, **FIELDS[name]))
     if first:
         (folder / 'ground.bin').write_bytes(pack([ground], **FIELDS['ground']))
+        np.save(folder / 'sea.npy', open_sea(ground))
+    np.save(folder / f'{hour}.npy', np.stack([motion.turning(spins[level], level) for level in LEVELS]))
     return centres(pressure, ground)
+
+
+def moves(folder, hours):
+    """Write how the weather moves from one hour to another, from what write() has left there for both."""
+    import numpy as np
+    before, after, sea = (np.load(folder / f'{name}.npy') for name in (*hours, 'sea'))
+    flows = {level: motion.for_page(motion.follow(before[i], after[i], hours[1] - hours[0], motion.FASTEST[level])) for i, level in enumerate(LEVELS)}
+    flows[''] = [part * sea for part in flows[850]]
+    for level, flow in flows.items():
+        (folder / f'motion{level}-{hours[1]}.bin').write_bytes(pack(flow, **FIELDS[f'motion{level}']))
+
+
+def tidy(folder):
+    """Clear away what write() left for moves()."""
+    for file in folder.glob('*.npy'):
+        file.unlink()
 
 
 def make(source, run, hour, folder):
@@ -322,7 +358,7 @@ def shapes():
 
 def files(hours=HOURS):
     """The names of all files of a run."""
-    return {'ground.bin'} | {f'{name}-{hour}.bin' for name in FIELDS if name != 'ground' for hour in hours}
+    return {'ground.bin'} | {f'{name}-{hour}.bin' for name in FIELDS if name != 'ground' for hour in (hours[1:] if name.startswith('motion') else hours)}
 
 
 def build(source, run, folder):
@@ -331,9 +367,11 @@ def build(source, run, folder):
         jobs = [pool.submit(make, source, run, hour, folder) for hour in HOURS]
         try:
             found = [job.result() for job in jobs]
+            list(pool.map(functools.partial(moves, folder), itertools.pairwise(HOURS)))
         except Exception:
             pool.shutdown(cancel_futures=True)
             raise
+    tidy(folder)
     return {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(HOURS), 'fields': shapes(), 'centres': found}
 
 

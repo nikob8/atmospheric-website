@@ -16,10 +16,10 @@ DRY_AIR = 287.05  # the gas constant, in J/kg/K
 MELTS = 2.5       # J/kg of warm air down to the ground above which snow arrives as rain
 WETS = 10         # J/kg in a warm layer above cold air, under which snow stays snow
 FREEZES = 90, .66  # J/kg of cold air that turn a drop back into ice: this much, and this part of what the warm layer had
-MOMENTS = 1 / 6, 1 / 2, 5 / 6  # of the hours that the precipitation is for
 
 REACH = 250   # km around a place where GFS may have a layer that belongs there
 ALIKE = 3     # K of difference between the models at the levels around, from which on nothing is taken from GFS
+MILD, COLD = 12, -8  # °C near the ground from which on it is rain, and nowhere above which it is snow, whatever GFS has
 SHARE = .5    # the most of a layer in GFS that is added. The rest of the weight stays with the model itself
 STEP = 2      # look at every second point of GFS around
 KM = 27.8     # from one point to the next, north to south
@@ -122,28 +122,36 @@ def column(model, other, rows, columns, ground):
     pick = lambda fields: {level: fields[level][rows, columns].astype(float) for level in levels}
     celsius, humidity, heights = pick(model['celsius']), pick(model['humidity']), pick(model['heights'])
     pressure, damp = at_ground(levels, np.stack([heights[level] for level in levels]), np.stack([humidity[level] for level in levels]), ground[rows, columns])
+    near_ground = model['near_ground'][rows, columns].astype(float)
+    open = (near_ground < MILD) & (np.max([near_ground, *celsius.values()], 0) > COLD)  # elsewhere no layer changes what falls
     for low, high in zip(levels, levels[1:]):
         middles = [level for level in other if high < level < low]
         if not middles or high not in other:
             continue
-        for level, more in hidden(celsius, other, rows, columns, low, high, middles).items():
+        here = {level: values[open] for level, values in celsius.items()}
+        for level, found in hidden(here, other, rows[open], columns[open], low, high, middles).items():
+            more = np.zeros(len(rows))
+            more[open] = found
             part = between(low, high, level)
             line = lambda fields: fields[low] * (1 - part) + fields[high] * part
             celsius[level], humidity[level] = line(celsius) + more, line(humidity)
-    return celsius, humidity, pressure, model['near_ground'][rows, columns].astype(float), damp
+    return celsius, humidity, pressure, near_ground, damp
 
 
-def kind(before, after, ground, wet, kinds):
+def kind(times, moments, ground, wet, kinds):
     """What falls during some hours at each point of the grid where wet says that something does: a number from kinds, and
-    0 elsewhere. before and after are (model, GFS) at the start and the end of those hours. model has 'celsius', 'humidity'
+    0 elsewhere. times has a (model, GFS) for each of two or more times, evenly apart. model has 'celsius', 'humidity'
     and 'heights' by level in hPa, and 'near_ground', the temperature 2 m above it, in °C. GFS has temperatures by
-    level, also at levels in between. ground is its height in metres. It is what falls at most of three moments."""
+    level, also at levels in between. ground is its height in metres. It is what falls at most of the moments, which are
+    counted in steps from the first time: 1.5 is halfway from the second to the third."""
     rows, columns = np.nonzero(wet)
-    ends = [column(*moment, rows, columns, ground) for moment in (before, after)]
-    levels = sorted(ends[0][0], reverse=True)
+    times = [column(*time, rows, columns, ground) for time in times]
+    levels = sorted(times[0][0], reverse=True)
     votes = np.zeros((max(kinds.values()) + 1, len(rows)))
-    for part in MOMENTS:
-        mix = lambda i, level=None: (ends[0][i] if level is None else ends[0][i][level]) * (1 - part) + (ends[1][i] if level is None else ends[1][i][level]) * part
+    for moment in moments:
+        i = min(int(moment), len(times) - 2)
+        part, before, after = moment - i, times[i], times[i + 1]
+        mix = lambda i, level=None: (before[i] if level is None else before[i][level]) * (1 - part) + (after[i] if level is None else after[i][level]) * part
         pressure = mix(2)
         found = judge(*energies(levels, [wet_bulb(mix(0, level), mix(1, level), level) for level in levels], pressure, wet_bulb(mix(3), mix(4), pressure)), kinds)
         votes[found, np.arange(len(rows))] += 1

@@ -29,6 +29,7 @@ import contextlib
 import datetime as dt
 import functools
 import io
+import itertools
 import multiprocessing
 import os
 import pathlib
@@ -288,6 +289,9 @@ def build(name, run, end, folder):
                 centres.append(made.next(max(0, end - time.monotonic())))
             except multiprocessing.TimeoutError:
                 raise ValueError(f'only {len(centres)} of {len(hours)} times before the time was up') from None
+        if model.get('weather'):
+            pool.map(functools.partial(weather.moves, folder), itertools.pairwise(hours))
+            weather.tidy(folder)
     index = {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(hours), 'fields': shapes(model)}
     return index | {'centres': centres} if model.get('weather') else index
 
