@@ -4,7 +4,7 @@
 
 import { memory } from './memory.js';
 
-const SAVED = 'globe.layers.3'; // a new name when what starts on changes, so that everyone gets to see it
+const SAVED = 'globe.layers.2'; // a new name when what starts on changes, so that everyone gets to see it
 const $ = id => document.getElementById(id);
 const make = (tag, text = '', props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
 
@@ -20,7 +20,8 @@ export class Menu {
     this.groups = groups;
     this.layers = groups.flatMap(g => g.layers);
     const saved = Object(memory.get('localStorage', SAVED));
-    const brought = saved.brought = Object(saved.brought); // the ids of layers that came on with another
+    const first = !saved.brought, brought = saved.brought = Object(saved.brought); // the ids of layers that came on with another
+    if (first) for (const { id, with: along = [] } of this.layers) if (saved[id]) for (const other of along) if (!saved[other]) saved[other] = brought[other] = true; // saved before layers did
     const turn = (layer, on, along = false) => {
       layer.set(on);
       layer.box.checked = on;

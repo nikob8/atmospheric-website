@@ -27,7 +27,7 @@ const EQUATOR = .06; // the sine of the latitude up to which turning one way or 
 const LEVELS = {
   '': { name: '10 m', words: '10 m above the ground', wind: WIND, pace: 1 },
   850: { height: 1457, wind: WIND, pace: .9, apart: 30, cold: 1440 },
-  700: { height: 3012, wind: WIND, pace: .8, apart: 30, cold: 3000 },
+  700: { height: 3012, wind: WIND, pace: .8, apart: 30, cold: 2940 },
   500: { height: 5574, wind: JET, pace: .6, apart: 60, cold: 5520 },
   300: { height: 9164, wind: JET, pace: .45, apart: 120, cold: 9120 },
   200: { height: 11784, wind: JET, pace: .45 },
