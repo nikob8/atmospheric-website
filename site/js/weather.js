@@ -40,7 +40,7 @@ const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest'
 const round = x => Math.round(x) || 0; // never minus zero
 const minus = text => text.replaceAll('-', '−');
 const digits = x => x < 9.95 ? x.toFixed(1) : `${round(x)}`;
-const parts = x => x < .1 ? 'under 0.1' : x < 9.95 ? x.toFixed(1) : round(x).toLocaleString('en');
+const parts = (x, under) => x < under ? `under ${under}` : x < 9.95 ? x.toFixed(1) : round(x).toLocaleString('en');
 
 export class Weather {
   group = new Group();
@@ -93,6 +93,9 @@ export class Weather {
 
   get on() { return Object.values(this.layers).some(l => l.on); }
 
+  /** Whether a layer is on and its model has a forecast. */
+  live(layer) { return layer.on && this.forecast.owner(Object.keys(layer.meshes)[0] + layer.level).usable; }
+
   /** Whether some is switched on that has not been shown yet, and may still arrive. */
   get coming() { return this.on && this.forecast.coming; }
 
@@ -102,7 +105,7 @@ export class Weather {
   /** For the picker: what there is to choose from, called what and in which unit, and what was picked. Or null. */
   get levels() {
     const { air } = this.layers, layer = air.on ? air : this.levelled;
-    if (!layer) return null;
+    if (!layer || !this.live(layer)) return null;
     return { options: layer.levels.map(id => ({ id, name: (AIR[id] ?? LEVELS[id]).name ?? id })), level: layer.level, ...air.on ? { title: 'What is in the air', unit: '' } : { title: 'Level of the wind and heights', unit: 'mb' } };
   }
 
@@ -186,12 +189,12 @@ export class Weather {
   /** What the colours mean, for the key: { rows: [{ css, name }], unit, marks: [{ at, text }] }. A single row has no name. Or null. The radar's has a credit too: { text, url }. */
   get key() {
     const { layers } = this, key = (ramp, values, unit, to = v => v) => ({ rows: [{ css: ramp.css }], unit, marks: values.map(v => ({ at: ramp.along(to(v)), text: minus(`${v}`) })) });
-    if (layers.temperature.on) return key(TEMPERATURE, [-40, -20, 0, 20, 40], '°C');
-    if (layers.precipitation.on) return { ...key(KINDS[0].ramp, [.1, .5, 2, 10, 50], 'mm/h', amount), rows: KINDS.map(({ name, ramp }) => ({ name, css: ramp.css })) };
-    if (layers.wind.on) return LEVELS[layers.wind.showing].wind === JET ? key(JET, [0, 100, 200, 300], 'km/h', v => v / KMH) : key(WIND, [0, 40, 80, 120, 160], 'km/h', v => v / KMH);
-    if (layers.upper.on) return key(VORTICITY, [-20, 0, 20, 40], '10⁻⁵/s');
-    if (layers.haze.on) return { ...key(HAZE[0].ramp, [.1, .3, 1, 3], 'optical depth', depth), rows: HAZE.map(({ name, ramp }) => ({ name, css: ramp.css })) };
-    if (layers.air.on) { const { ramp, marks, unit, along } = AIR[layers.air.showing]; return key(ramp, marks, unit, along); }
+    if (this.live(layers.temperature)) return key(TEMPERATURE, [-40, -20, 0, 20, 40], '°C');
+    if (this.live(layers.precipitation)) return { ...key(KINDS[0].ramp, [.1, .5, 2, 10, 50], 'mm/h', amount), rows: KINDS.map(({ name, ramp }) => ({ name, css: ramp.css })) };
+    if (this.live(layers.wind)) return LEVELS[layers.wind.showing].wind === JET ? key(JET, [0, 100, 200, 300], 'km/h', v => v / KMH) : key(WIND, [0, 40, 80, 120, 160], 'km/h', v => v / KMH);
+    if (this.live(layers.upper)) return key(VORTICITY, [-20, 0, 20, 40], '10⁻⁵/s');
+    if (this.live(layers.haze)) return { ...key(HAZE[0].ramp, [.1, .3, 1, 3], 'optical depth', depth), rows: HAZE.map(({ name, ramp }) => ({ name, css: ramp.css })) };
+    if (this.live(layers.air)) { const { ramp, marks, unit, along } = AIR[layers.air.showing]; return key(ramp, marks, unit, along); }
     return null;
   }
 
@@ -219,8 +222,8 @@ export class Weather {
   /** For the line under the pointer. */
   read(place) {
     const { temperature, falls, wind, height, vorticity, pressure, thickness, buried, haze, air } = this.values(place), words = [];
-    if (haze) words.push(this.hazy(haze).map(({ name, much }) => `${name} ${much}`).join(', ') || 'Clear');
-    if (air !== undefined) { const { name, unit } = AIR[this.layers.air.showing]; words.push(`${name} ${parts(air)} ${unit}`); }
+    if (haze) words.push(this.hazy(haze).map(({ name, much }) => `${name} ${much}`).join(', ') || 'Little dust or smoke');
+    if (air !== undefined) { const { name, unit, under } = AIR[this.layers.air.showing]; words.push(`${name} ${parts(air, under)} ${unit}`); }
     if (temperature !== undefined) words.push(minus(`${round(temperature)} °C`));
     if (falls) words.push(falls.rate && falls.kind ? `${falls.kind} ${digits(falls.rate)} mm/h` : 'Dry');
     if (buried) words.push('Under the ground');
@@ -249,8 +252,8 @@ export class Weather {
       words.push(...there.length ? there.map(({ name, much, taken }) => [`${name} with an optical depth of ${much}`, `taking ${taken} out of the direct light of a high sun`]) : [['Little dust or smoke', '']]);
     }
     if (air !== undefined) {
-      const { words: name, unit, limit } = AIR[this.layers.air.showing];
-      words.push([`${name} ${parts(air)} ${unit}`, `against a US limit of ${limit}`]);
+      const { words: name, unit, limit, under } = AIR[this.layers.air.showing];
+      words.push([`${name} ${parts(air, under)} ${unit}`, `against a US limit of ${limit}`]);
     }
     if (temperature !== undefined) words.push([minus(`${round(temperature)} °C (${round(temperature * 1.8 + 32)} °F)`), '']);
     if (falls) {

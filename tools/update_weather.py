@@ -87,25 +87,21 @@ FIELDS = {
 PARTS = {name: 2 if name.startswith(('wind', 'precipitation')) else 1 for name in FIELDS}
 
 
-def ask(url, first=None, last=None, waits=(3, 10), patience=30):
-    """A file, or the bytes from first to last of one, and the headers that came with it."""
+def get(url, first=None, last=None):
+    """A file, or the bytes from first to last of one."""
     headers = {'User-Agent': 'globe-updater/1'}
     if first is not None:
         headers['Range'] = f'bytes={first}-{last}'
-    for wait in (*waits, None):
+    for wait in (3, 10, None):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=patience) as answer:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as answer:
                 if first is not None and answer.status != 206:
                     raise ValueError(f'{url}: asked for a part, got the whole file')
-                return answer.read(), answer.headers
+                return answer.read()
         except (OSError, http.client.HTTPException) as error:
             if wait is None or isinstance(error, urllib.error.HTTPError) and error.code < 500:
                 raise
             time.sleep(wait)
-
-
-def get(url, first=None, last=None):
-    return ask(url, first, last)[0]
 
 
 def newest(source, now):
@@ -255,10 +251,10 @@ def centres(pressure, ground):
 
 def amount(rate, least=.1):
     """Precipitation in mm an hour, on a scale with room for drizzle and for cloudbursts: every 10 steps are
-    about twice as much. 0.1 mm an hour is 10, 1 is 35, 10 is 67 and 100 is 100. Anything less than 0.1 is 0.
+    about twice as much. 0.1 mm an hour is 10, 1 is 35, 10 is 67 and 100 is 100.
     With another least, the same for other things that come in very different amounts."""
     import numpy as np
-    return np.where(rate < least, 0, np.minimum(10 * np.log2(1 + np.maximum(rate, 0) / least), 255))
+    return np.minimum(10 * np.log2(1 + np.maximum(rate, 0) / least), 255)
 
 
 def kinds(flags, celsius):
@@ -281,6 +277,7 @@ def spin(absolute):
 
 def make(source, run, hour, folder):
     """Write the files of one hour, and return its highs and lows."""
+    import numpy as np
     url, valid = source + FILE.format(run, hour), run + dt.timedelta(hours=hour)
     try:
         values = {name: read(message, valid) for name, message in messages(url, MESSAGES).items()}
@@ -288,7 +285,8 @@ def make(source, run, hour, folder):
         raise ValueError(f'{url}: {error}') from None
     celsius, pressure, ground = values['TMP:2 m above ground'] - 273.15, values['PRMSL:mean sea level'] / 100, values['HGT:surface']
     wind = lambda where: [values[f'{part}:{where}'] for part in WIND]
-    rate = amount(values['PRATE:surface'] * 3600)
+    rate = values['PRATE:surface'] * 3600
+    rate = amount(np.where(rate < .1, 0, rate))  # less than that counts as dry
     kind = kinds({name: values[f'{name}:surface'] for name in KINDS}, celsius)
     fields = {'temperature': [celsius], 'wind': wind('10 m above ground'), 'pressure': [calm(pressure, 1)], f'wind{JET}': wind(f'{JET} mb')}
     fields['precipitation'] = [rate, kind * (rate > 0)]

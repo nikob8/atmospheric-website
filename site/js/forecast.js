@@ -231,8 +231,8 @@ export class Forecast {
     return name ? !!this.cache.get(name)?.failed : index !== null || feed.failed;
   }
 
-  /** Whether the last try to fetch the wanted time failed. */
-  get failed() { return this.usable && [...this.kinds].some(kind => this.broken(kind, this.times[this.wanted])); }
+  /** Whether the last try to fetch the wanted time failed. A model without a forecast does not count: the menu says so, and the others go on. */
+  get failed() { return this.usable && [...this.kinds].some(kind => this.owner(kind).usable && this.broken(kind, this.times[this.wanted])); }
 
   /** Whether nothing shows yet, and something may still arrive. */
   get coming() {
@@ -243,7 +243,7 @@ export class Forecast {
   /** Whether what is showing is not yet what was asked for, and has not been for a moment. */
   get loading() {
     return this.usable && performance.now() - this.since > PATIENCE
-      && (this.shown?.time !== this.times[this.wanted] || [...this.kinds].some(kind => !this.shown.fields[kind]));
+      && (this.shown?.time !== this.times[this.wanted] || [...this.kinds].some(kind => !this.settled(kind)));
   }
 
   load(time) {
@@ -284,6 +284,7 @@ export class Forecast {
 
   /** Called before each frame. Returns true while one time is turning into another. */
   update(dt) {
+    if (!this.usable) this.align(); // the first of the models in use may just have come to its end
     if (!this.usable) { this.shown = this.before = null; return false; }
     if (!this.kinds.size) return false;
     const settled = performance.now() - (this.moved ?? -1e9);
@@ -347,6 +348,9 @@ export class Forecast {
     const after = this.shown?.fields[kind], before = this.before?.fields[kind];
     return after ? { before: before ?? after, after, mixed: before ? this.mixed : 1 } : null;
   }
+
+  /** For the time bar: the models that what is on comes from, each as { name, start }, with when its run started in milliseconds. */
+  get sources() { return this.usable ? this.models.filter(model => model.feed.wanted && model.usable).map(({ name, index }) => ({ name, start: Date.parse(index.updated) })) : []; }
 
   /** The values of a kind at a place, at the time showing. Or null. */
   at(kind, { lon, lat }) {

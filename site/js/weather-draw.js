@@ -41,7 +41,7 @@ export const KINDS = [
 const kinds = stack(KINDS.map(kind => kind.ramp));
 
 // Dust and smoke, by the optical depth of the two together. Sand and violet stay apart for people who are colour-blind.
-const HAZY = .02; // the `log` of their field in tools/update_geos.py
+const HAZY = .05; // the `log` of their field in tools/update_geos.py
 export const depth = haze => amount(haze, HAZY);
 const veil = (...colours) => new Ramp([.05, .12, .35, 1.1, 4].map((haze, i) => [depth(haze), colours[i], [0, .7][i]]));
 export const HAZE = [
@@ -51,15 +51,15 @@ export const HAZE = [
 const veils = stack(HAZE.map(kind => kind.ramp));
 
 // Air pollution near the ground, with the same colours for each kind. `least` is the `log` of its field in tools/update_geos.py, if
-// that has one. Black is what is usual far from cities and fires. limit: the US air quality standard.
+// that has one. Black is what is usual far from cities and fires. limit: the US air quality standard. under: the smallest amount to write.
 const foul = (least, values) => {
   const along = least ? value => amount(value, least) : value => value;
   const colours = [[[34, 18, 50], 0], [[46, 24, 74], .75], [[94, 34, 104]], [[148, 46, 92]], [[182, 74, 64]], [[204, 126, 68]], [[228, 200, 148]]];
-  return { along, ramp: new Ramp(values.map((value, i) => [along(value), ...colours[i]])) };
+  return { under: least ? .1 : 1, along, ramp: new Ramp(values.map((value, i) => [along(value), ...colours[i]])) };
 };
 export const AIR = {
   pm25: { name: 'PM2.5', words: 'Fine particles (PM2.5)', unit: 'µg/m³', marks: [10, 35, 100, 300], limit: '35 on average over a day', ...foul(2, [5, 10, 20, 35, 80, 180, 500]) },
-  ozone: { name: 'Ozone', words: 'Ozone', unit: 'ppb', marks: [40, 60, 80, 100], limit: '70 on average over 8 hours', ...foul(0, [32, 42, 55, 70, 85, 100, 120]) },
+  ozone: { name: 'Ozone', words: 'Ozone', unit: 'ppb', marks: [50, 70, 100], limit: '70 on average over 8 hours', ...foul(0, [42, 50, 60, 70, 85, 100, 120]) },
   no2: { name: 'NO₂', words: 'Nitrogen dioxide', unit: 'ppb', marks: [1, 5, 20, 100], limit: '100 on average over an hour', ...foul(.2, [.5, 1.5, 4, 10, 25, 60, 150]) },
   so2: { name: 'SO₂', words: 'Sulfur dioxide', unit: 'ppb', marks: [1, 10, 75, 500], limit: '75 on average over an hour', ...foul(.2, [.5, 1.5, 4, 12, 35, 100, 600]) },
   co: { name: 'CO', words: 'Carbon monoxide', unit: 'ppb', marks: [150, 500, 2000], limit: '9,000 on average over 8 hours', ...foul(50, [110, 160, 260, 450, 900, 2000, 5000]) },

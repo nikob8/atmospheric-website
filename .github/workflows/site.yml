@@ -18,7 +18,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 28
+    timeout-minutes: 30
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
@@ -70,8 +70,8 @@ jobs:
           restore-keys: geos-
       - name: Fetch new ones, if there are any
         if: ${{ !cancelled() }}
-        timeout-minutes: 6
-        run: timeout 5m /tmp/python/bin/python tools/update_geos.py site/data || { rm -rf site/data/geos-*/making; exit 1; }
+        timeout-minutes: 8
+        run: timeout 7m /tmp/python/bin/python tools/update_geos.py site/data || { rm -rf site/data/geos-*/making; exit 1; }
       - name: Keep them for the next time
         if: ${{ !cancelled() && hashFiles('site/data/geos-*/index.json') != '' && steps.air.outputs.cache-matched-key != format('geos-{0}', hashFiles('site/data/geos-*/index.json')) }}
         uses: actions/cache/save@v5

@@ -1,4 +1,4 @@
-# For tools/update_weather.py, tools/update_clouds.py and tools/update_alerts.py, which read weather model files,
+# For the tools/update_*.py scripts but update_events.py. They read weather model files,
 # satellite pictures and the shapes of counties.
 # Python 3.12 or newer.
 eccodes==2.51.0
@@ -10,3 +10,4 @@ numpy==2.5.5
 opencv-python-headless==5.1.0.95
 pillow==13.0.0
 shapely==2.2.0
+urllib3==2.8.1
