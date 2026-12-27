@@ -18,8 +18,8 @@ import math
 import os
 import sys
 
-from shapely import line_merge, make_valid, union_all
-from shapely.geometry import shape
+from shapely import STRtree, line_merge, make_valid, union_all
+from shapely.geometry import LineString, shape
 
 from polyline import encode
 
@@ -112,21 +112,30 @@ def border_kind(props):
     return "disputed"
 
 
-def county_lines():
-    """The borders between counties of one state. Those along a state line are in the lines of the states."""
+def great_lakes():
+    """Those that counties meet in. Their borders and names stay on land."""
+    return union_all([make_valid(shape(f["geometry"])) for f in load("ne_10m_lakes") if size(lines_of(f["geometry"])[0]) > .5])
+
+
+def county_lines(others):
+    """The borders between counties of one state. Those along a state line are in the lines of the states, among the others."""
     states, slit, edge = collections.defaultdict(list), .002, .0003  # slit: neighbours are up to twice this apart in places
     for f in load("ne_10m_admin_2_counties"):
         states[f["properties"]["REGION"]].append(make_valid(shape(f["geometry"])))
+    lakes, lines = great_lakes(), []
     for counties in states.values():
         inside = union_all([c.buffer(slit) for c in counties]).buffer(-slit - edge)
-        borders = line_merge(union_all([c.boundary for c in counties]).intersection(inside))
-        yield from ([*line.coords] for line in getattr(borders, "geoms", [borders]) if line.length)
+        borders = line_merge(union_all([c.boundary for c in counties]).intersection(inside).difference(lakes))
+        lines += [line for line in getattr(borders, "geoms", [borders]) if line.length]
+    near = STRtree([LineString(line) for line in others] + lines)
+    return [[*line.coords] for line in lines if line.length > .01 or len(near.query(line, "dwithin", .004)) > 1]  # no specks by themselves
 
 
 def build(level, scale, tol, step, min_coast, min_lake, reservoirs, counties=False):
-    rows, total = [], {}
+    rows, total, drawn = [], {}, []
 
     def add(kind, line):
+        drawn.append(line)
         text, n = encode(densify(simplify(line, tol), step))
         if text:
             rows.append({"k": kind, "p": text})
@@ -156,7 +165,7 @@ def build(level, scale, tol, step, min_coast, min_lake, reservoirs, counties=Fal
             for line in lines_of(f["geometry"]):
                 add("state", line)
     if counties:  # the counties of Natural Earth fit its 10m lines only
-        for line in county_lines():
+        for line in county_lines([*drawn]):
             add("county", line)
     write(f"outlines-{level}.json", rows)
     print(level, total)
@@ -210,8 +219,11 @@ def places():
 COUNTIES = {"The Bronx": "Bronx", "Brooklyn": "Kings", "Staten Island": "Richmond", "Coös": "Coos"}
 
 
-def room(polygon, lon, lat):
-    """The middle of the widest free row near a point in a polygon, and how wide and high it is there, in degrees."""
+def room(polygon, lon, lat, ratio):
+    """The middle of the widest free row near a point in a polygon, and how wide and high it is there, in degrees.
+
+    ratio: how high the text is for its width.
+    """
     rings = [ring.coords for ring in (polygon.exterior, *polygon.interiors)]
 
     def free(at, axis):  # from edge to edge through a point, along a row or a column
@@ -219,27 +231,34 @@ def room(polygon, lon, lat):
                       for ring in rings for a, b in zip(ring, ring[1:]) if (a[1 - axis] > at[1 - axis]) != (b[1 - axis] > at[1 - axis]))
         return min(zip(cuts[::2], cuts[1::2]), key=lambda cut: max(cut[0] - at[axis], at[axis] - cut[1], 0), default=(at[axis], at[axis]))
 
+    def row(x, y):  # free also at the top and at the bottom of the text
+        west, east = free((x, y), 0)
+        half, middle = min((east - west) * squeeze * ratio / 2, .07), (west + east) / 2  # .07: half the height at 80 pixels per degree
+        rows = [(west, east), free((middle, y - half), 0), free((middle, y + half), 0)]
+        return max(r[0] for r in rows), min(r[1] for r in rows), y
+
     west, south, east, north = polygon.bounds
     if not (west < lon < east and south < lat < north):  # on another island
         lon, lat = (west + east) / 2, (south + north) / 2
+    squeeze = math.cos(math.radians(lat))
     south, north = free((lon, lat), 1)
-    rows = [free((lon, lat + (north - south) * part), 0) + (lat + (north - south) * part,) for part in (0, -.06, .06, -.12, .12)]
-    west, east, y = max(rows, key=lambda r: round(r[1] - r[0], 2))
+    west, east, y = max((row(lon, lat + (north - south) * part) for part in (0, -.06, .06, -.12, .12, -.2, .2)), key=lambda r: round(r[1] - r[0], 2))
     x = (west + east) / 2
     south, north = free((x, y), 1)
-    return {"lon": round(x, 3), "lat": round(y, 3), "h": round(north - south, 2), "w": round((east - west) * math.cos(math.radians(y)), 2)}
+    return {"lon": round(x, 3), "lat": round(y, 3), "h": round(north - south, 2), "w": round(max(east - west, 0) * squeeze, 2)}
 
 
 def counties():
     """n name, lon and lat of its label, and the room for it, h and w, in degrees."""
-    rows = []
+    rows, lakes = [], great_lakes()
     for f in load("ne_10m_admin_2_counties"):
-        p, area = f["properties"], shape(f["geometry"])
+        p, area = f["properties"], make_valid(shape(f["geometry"])).difference(lakes)
         if p["TYPE_EN"] in ("City", "District of Columbia"):  # independent cities, which are among the cities
             continue
         name = p["NAME_EN"].removesuffix(" Parish").replace("Saint ", "St. ").replace("–", "-")
-        main = max(getattr(area, "geoms", [area]), key=lambda polygon: polygon.area)
-        rows.append({"n": COUNTIES.get(name, name), **room(main, p["longitude"], p["latitude"])})
+        name = COUNTIES.get(name, name)
+        main = max((g for g in getattr(area, "geoms", [area]) if g.geom_type == "Polygon"), key=lambda polygon: polygon.area)
+        rows.append({"n": name, **room(main, p["longitude"], p["latitude"], 1.6 / len(name))})
     rows.sort(key=lambda r: (-r["w"], r["n"]))
     write("counties.json", rows)
 

@@ -8,8 +8,8 @@ const INKS = {
   coast: { color: [.80, .85, .89], width: 1.25, order: 13 },
   lake: { color: [.37, .43, .48], width: 1, order: 12 },
   border: { color: [.52, .58, .63], width: 1, order: 11 },
-  state: { color: [.39, .43, .46], width: 1, order: 10 },
-  county: { color: [.24, .265, .285], width: 1, order: 9 }, // of the United States, in the last file only
+  state: { color: [.39, .43, .46], width: 1, order: 10, over: true },
+  county: { color: [.24, .265, .285], width: 1, order: 9, over: true }, // of the United States, in the last file only
   disputed: { color: [.52, .58, .63], width: 1, order: 10, dashed: true },
 };
 
@@ -19,6 +19,7 @@ const LEVELS = [
   { file: 'outlines-1.json', cell: 30, from: 14, load: 11 },
   { file: 'outlines-2.json', cell: 10, from: 70, load: 45 },
 ];
+const OVER = { state: [.50, .55, .59], county: [.36, .39, .42] }; // close up, over clouds or the colours of the weather
 const FADE = .25; // seconds
 
 function read(url, cell) {
@@ -65,8 +66,8 @@ export class Outlines {
     }
   }
 
-  /** Called before each frame. Returns true while one level is fading into another. */
-  update(view, camera, dt) {
+  /** Called before each frame. covered: something is drawn beneath the lines. Returns true while one level is fading into another. */
+  update(view, camera, dt, covered) {
     const perDegree = view.scale * Math.PI / 180;
     for (const level of this.levels) {
       if (level.state === 'idle' && perDegree >= level.load && performance.now() > level.retry) this.load(level).catch(console.warn);
@@ -82,11 +83,17 @@ export class Outlines {
       level.group.visible = level.alpha > 0;
       if (!level.group.visible) continue;
       for (const m of Object.values(level.materials)) m.uniforms.alpha.value = level.alpha;
-      const counties = level.materials.county && !this.hidden.has('county'); // some of their borders are those of the states
+      const { state, county } = level.materials, counties = !!county && !this.hidden.has('county');
+      if (county) {
+        // Some borders of counties are those of a state. They stay, as faint as the others, when the states are switched off.
+        for (const [material, kind] of [[county, 'county'], [state, counties && this.hidden.has('state') ? 'county' : 'state']]) {
+          material.uniforms.color.value.set(...(covered ? OVER[kind] : INKS[kind].color));
+        }
+      }
       for (const mesh of level.group.children) {
         const { kind, center: c, radius } = mesh.userData, { x, y, z } = camera.position;
         const above = c[0] * x + c[1] * y + c[2] * z + radius * view.dist > 1; // some of the cell is this side of the horizon
-        mesh.visible = above && (!this.hidden.has(kind) || kind === 'state' && counties);
+        mesh.visible = above && (!this.hidden.has(kind) || counties && kind === 'state');
       }
     }
     return fading;

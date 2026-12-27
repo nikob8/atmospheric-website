@@ -251,7 +251,7 @@ function start() {
     camera.translateZ(view.dist);
     camera.updateMatrixWorld();
     shared.scale.value = view.scale;
-    moving = outlines.update(view, camera, dt) || moving;
+    moving = outlines.update(view, camera, dt, clouds.mesh.visible || radar.visible || weather.group.children.some(mesh => mesh.visible && mesh.renderOrder === 2)) || moving;
     moving = daylight.update(dt) || moving;
     grid.update(view);
     fires.update(view);

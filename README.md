@@ -99,7 +99,7 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | US weather warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Solid lines: dangerous weather is there or on its way. Tornado in red, severe thunderstorm in yellow, hurricane, tropical storm and storm surge in purple, winter storm, cold and freeze in blue, wind on land and at sea in orange, flood in green, and heat and fire weather in pink. Where lines run together, the one shown is the more urgent, in that order. Tornado, thunderstorm, flash flood, flood and snow squall warnings, and those for the extreme wind of a hurricane, are for a small area each, and the page asks for them every three minutes. Without an answer they disappear after an hour. Those for a river say how high the flood is expected to be. The others go by county, and neighbouring ones of one colour are drawn as one area. Rivers and counties are as old as the last run of the job, and not shown from a file older than 12 hours. High surf, dust and short warnings at sea are left out. |
 | US weather watches | The same | Dashed lines in the same colours: dangerous weather is possible, hours or days from now. Drawn as the warnings by county are, but each tornado or thunderstorm watch by itself. A new one of those is the box that the Storm Prediction Center announced, until the next run of the job brings its counties. A watch that becomes a warning turns into a solid line. |
 | US counties | [Natural Earth](https://www.naturalearthdata.com/), as the other outlines | From the zoom at which a state fills much of the screen. Also the parishes of Louisiana, the boroughs of Alaska and the municipalities of Puerto Rico. Connecticut has its eight counties, as in the weather warnings, and not the planning regions that the Census uses since 2022. A name shows once it fits in its county. |
-| Cities | [Natural Earth](https://www.naturalearthdata.com/) for 7,300 places and how early each appears, and [GeoNames](https://www.geonames.org/) for the names and for 23,000 more towns | The largest and those that matter most in their region first, and close up all places with over 15,000 people, but not the parts of large cities. A name that has no room waits until you are closer. Names are mostly the English ones, and without accents where a place is written in other letters. |
+| Cities | [Natural Earth](https://www.naturalearthdata.com/) for 7,300 places and how early each appears, and [GeoNames](https://www.geonames.org/) for most of the names and for 23,000 more towns | The largest and those that matter most in their region first, and close up nearly all places with over 15,000 people. Most parts of large cities are left out. A name that has no room waits until you are closer, so some suburbs never show. Names are mostly the English ones, and without accents where a place is written in other letters. |
 
 None of these are for safety decisions.
 
@@ -145,7 +145,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `tools/timer.gs`: the outside timer that starts all of these every 30 minutes, described above
 - `tools/build_night_lights.py`: rebuilds the night lights from the map of a year
 - `tools/build_outlines.py`: rebuilds the outlines, and the names of countries, US states and counties, from Natural Earth
-- `tools/build_cities.py`: rebuilds the names of cities, after that
+- `tools/build_cities.py`: rebuilds the names of cities, after that. `tools/city_lists.json` says which places to leave out, or to show although a larger city is close
 
 ## Adding a layer
 
@@ -226,6 +226,8 @@ in those 20 cases instead of 14%, and 38% of the freezing rain instead of 40%. I
   must be credited with a link, and may stop at any time. A site that earns money needs an agreement with them, or another
   source: [LibreWXR](https://github.com/JoshuaKimsey/LibreWXR) answers in the same way, with fewer countries. `SOURCE` and `CREDIT`
   in `site/js/radar.js` are what to change then, and the name in `site/index.html` and in this file.
+- Cities: Natural Earth 5.1.2, public domain, and [GeoNames](https://www.geonames.org/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+  through the Python package geonamescache 3.0.2, with some names changed.
 - Outlines: Natural Earth 5.1.2, public domain. Dashed borders are the ones Natural Earth marks as
   disputed, indefinite or a line of control.
 - Drawing: three.js 0.185.1, MIT licence, loaded from jsDelivr.

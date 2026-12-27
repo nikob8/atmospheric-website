@@ -11,7 +11,8 @@ const INKS = {
   city: { size: 13, color: '#c6cdd3' }, county: { size: 11, color: '#7d8790', spacing: '1px' }, // in capitals
 };
 const LEADING = 15;
-const SHIFTS = [0, -17, 17, -34, 34]; // where the name of an area may go, in pixels from its middle, to keep clear of cities
+// Where the name of an area may go, in pixels from its middle, to keep clear of cities.
+const SHIFTS = [[0, 0], [0, -17], [0, 17], [0, -34], [0, 34], [-30, 0], [30, 0], [-30, -17], [30, -17], [-30, 17], [30, 17], [-60, 0], [60, 0]];
 // load: fetch at this zoom. A place appears at its own, from. Both are those of web maps, for a globe a little smaller than theirs.
 const FILES = [
   { file: 'places.json', list: 'areas', load: 0 },
@@ -106,56 +107,75 @@ export class Names {
         if (at.facing > .2) yield [place, at];
       }
     };
-    const outside = box => box[2] < 0 || box[0] > view.width || box[3] < 0 || box[1] > view.height;
+    // A name goes where it covers the fewest dots of cities, rather those of small ones, and none that appeared before it.
+    // It stays where it was if that is as good, or names would jump about as the globe turns.
+    const cities = wanted.cities ? [...near(this.lists.cities)] : [], dots = cities.map(([{ from }, { x, y }], n) => ({ x, y, from, n }));
+    const rows = {}; // of 32 pixels, to find those close to one quickly
+    for (const dot of dots) (rows[dot.y >> 5] ??= []).push(dot);
+    const pick = (place, spots, close = []) => { // close: the dots that it might cover
+      let best, least = Infinity;
+      for (const [n, spot] of spots.entries()) {
+        let cost = n * .01 - (place.spot === n ? .5 : 0);
+        if (cost >= least || overlaps(spot, taken)) continue;
+        for (const { x, y, from } of close) {
+          if (y > spot[1] - 5 && y < spot[3] + 5 && x > spot[0] - 5 && x < spot[2] + 5) cost += from < place.from ? Infinity : level - from + 1;
+        }
+        if (cost < least) { least = cost; best = n; }
+      }
+      place.spot = best;
+      const box = spots[best];
+      if (!box || box[2] < 0 || box[0] > view.width || box[3] < 0 || box[1] > view.height) return null;
+      taken.push(box);
+      return box;
+    };
     const draw = (place, x, y, facing) => {
       this.ready(place);
       pen.globalAlpha = shown * Math.min(1, (facing - .2) / .3);
       place.lines.forEach((line, n) => write(pen, line, x, y + (n - (place.lines.length - 1) / 2) * LEADING, INKS[place.kind].color));
     };
 
-    // Cities find their places among each other first, so that the names of areas can keep clear of them.
-    // The name of a city goes to the right of its dot, or else to the left.
-    const cities = [], dots = [];
-    for (const [place, at] of wanted.cities ? near(this.lists.cities) : []) {
-      const long = 12 + this.ready(place) * 2, sides = [[at.x - 5, at.y - 9, at.x + long, at.y + 9], [at.x - long, at.y - 9, at.x + 5, at.y + 9]];
-      const box = sides.find(box => !overlaps(box, taken) && !overlaps(box, dots));
-      if (!box || outside(box)) continue;
-      dots.push(box);
-      cities.push({ place, at, sides: [box, ...sides] });
-    }
-
     const states = this.states && this.lists.areas.some(p => p.kind === 'state' && p.from <= level);
-    const areas = (places, others) => {
+    const areas = places => {
       for (const [place, at] of places) {
         if (place.kind === 'state' ? !this.states : place.split && states) continue; // the states take over from their country's name
-        const size = place.tall * perDegree, room = place.wide * perDegree * .95;
-        const { lines, kind } = place, half = this.ready(place), tall = lines.length * LEADING, fits = half * 2 < room && tall < size * .7;
+        const high = place.tall * perDegree, room = place.wide * perDegree * .95;
+        const { lines, kind } = place, half = this.ready(place), tall = lines.length * LEADING, fits = half * 2 < room && tall < high * .7;
         if (!fits && (kind !== 'country' || place.from + 1 > level)) continue; // a name wider than its country waits until closer in
-        // On the country, or beneath it when the country is a speck compared with its name.
-        const middle = fits || size > tall * 2.5 ? at.y : at.y + size / 2 + tall / 2 + 2;
-        const spots = SHIFTS.filter(by => !by || fits && Math.abs(by) + tall / 2 < size * .4).map(by => [at.x - half - 5, middle + by - tall / 2 - 3, at.x + half + 5, middle + by + tall / 2 + 3])
-          .filter(box => !overlaps(box, taken));
-        const box = spots.find(box => !overlaps(box, others)) ?? (kind === 'country' ? spots[0] : null); // the name of a country goes before those of its cities
-        if (!box || outside(box)) continue;
-        taken.push(box);
-        draw(place, at.x, (box[1] + box[3]) / 2, at.facing);
+        // On the country, or beside it when it is small, and always when it is a speck compared with its name.
+        const shifts = fits || high > tall * 2.5 ? SHIFTS.filter(([x, y]) => (!x || Math.abs(x) + half < room * .4) && (!y || Math.abs(y) + tall / 2 < high * .4)) : [];
+        const beneath = high / 2 + tall / 2 + 2, aside = room / 2 + half + 4;
+        if (kind === 'country' && high < 150) shifts.push([0, beneath], [0, -beneath], [aside, 0], [-aside, 0]);
+        const box = pick(place, shifts.map(([x, y]) => [at.x + x - half - 5, at.y + y - tall / 2 - 3, at.x + x + half + 5, at.y + y + tall / 2 + 3]), kind === 'county' ? [] : dots);
+        if (box) draw(place, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, at.facing);
       }
     };
-    if (wanted.areas) areas(near(this.lists.areas), dots);
+    if (wanted.areas) areas(near(this.lists.areas));
 
-    for (const { place, at, sides } of cities) {
-      const box = sides.find(box => !overlaps(box, taken));
+    for (const [n, [place, at]] of cities.entries()) {
+      const { x, y } = at;
+      if (overlaps([x - 5, y - 5, x + 5, y + 5], taken)) continue; // another name is on its dot
+      const half = this.ready(place), long = 12 + half * 2;
+      // The box around the dot and the name, and where the name starts: to the right of the dot, to the left, beneath, above, and at the corners.
+      const spots = [
+        [x - 5, y - 9, x + long, y + 9, x + 7, y], [x - long, y - 9, x + 5, y + 9, x + 5 - long, y],
+        [x - half - 5, y - 5, x + half + 5, y + 22, x - half, y + 13], [x - half - 5, y - 22, x + half + 5, y + 5, x - half, y - 13],
+      ];
+      if (place.from < level - 1) spots.push( // for those that others came after
+        [x - 5, y - 19, x + long, y + 5, x + 5, y - 10], [x - 5, y - 5, x + long, y + 19, x + 5, y + 10],
+        [x - long, y - 19, x + 5, y + 5, x + 7 - long, y - 10], [x - long, y - 5, x + 5, y + 19, x + 7 - long, y + 10],
+      );
+      const later = [-1, 0, 1].flatMap(row => rows[(y >> 5) + row] ?? []).filter(dot => dot.n > n && Math.abs(dot.x - x) < long + 5);
+      const box = pick(place, spots, later);
       if (!box) continue;
-      taken.push(box);
-      draw(place, box[0] + (box[2] - at.x > 5 ? 12 : 5), at.y, at.facing);
+      draw(place, box[4], box[5], at.facing);
       pen.lineWidth = 2;
       pen.beginPath();
-      pen.arc(at.x, at.y, 2, 0, 7);
+      pen.arc(x, y, 2, 0, 7);
       pen.stroke();
       pen.fill();
     }
 
-    if (wanted.counties) areas(near(this.lists.counties), []);
+    if (wanted.counties) areas(near(this.lists.counties));
     pen.letterSpacing = '0px';
   }
 }
