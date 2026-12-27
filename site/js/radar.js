@@ -121,6 +121,7 @@ export class Radar extends Film {
   pace = 2.4;
   hidden = false; // by the weather, for the menu
   latest = null;  // the newest picture there is: { time, path, reach, past }, with those before it in past, from the oldest on
+  fresh = true;   // whether the film has just been switched on, and has not begun
   picture = null; // the one on the globe: { time, path, world, near }, with near the finer tiles for the window, or null
   reach = null;   // where there are radars,
   lost = null;    // and the picture with which RainViewer did not have it
@@ -176,14 +177,17 @@ export class Radar extends Film {
 
   set on(on) {
     this.wanted = this.feed.on = on;
+    this.fresh = true;
     this.held = null;
     this.tried = 0;
+    if (on) this.cut(); // it may still be fading out
     this.work();
   }
 
   /** Whether to play the hours before. */
   set moving(moving) {
     this.filming = moving;
+    this.fresh = true;
     this.held = null;
     this.tried = 0;
     this.cut();
@@ -319,10 +323,13 @@ export class Radar extends Film {
         this.coming = null;
       }
       const reels = [this.close && covers(this.close.box, strips[0]) && this.close, wide].filter(Boolean); // one that leaves nothing out
-      const reel = reels.find(reel => reel.enough(past)) ?? (this.frames.length ? reels.find(reel => reel.some(past)) : null);
+      const reel = reels.find(reel => reel.enough(past, this.held)) ?? (this.frames.length ? reels.find(reel => reel.some(past)) : null);
       this.frames = !reel ? [] : past.filter(({ path }) => reel.sheets.get(path)).map(({ time, path }) => ({ time, path, world: wide.sheets.get(path), near: this.close?.sheets.get(path) }));
     });
-    if (this.held !== null && this.frames.length) this.held = this.times.reduce((best, time) => Math.abs(time - this.held) < Math.abs(best - this.held) ? time : best); // a picture may be missing now
+    if (!this.frames.length) return;
+    if (this.fresh && this.still.matches) this.held = picture.time; // for whom nothing should move by itself
+    this.fresh = false;
+    if (this.held !== null) this.held = this.nearest(this.held); // that picture may be missing now
   }
 
   get there() { return this.mesh.visible && this.filming && this.frames.length > 0; }
@@ -400,18 +407,23 @@ export class Radar extends Film {
     if (!this.wanted) return 'Switch on Radar to see it';
     if (!this.current || this.hidden) return ''; // the note of the radar says why
     const { frames, latest: { past } } = this;
-    if (!frames.length) return this.tried || past.length < 2 ? 'Not available right now' : 'Loading';
+    if (!frames.length) return this.starting ? 'Loading' : 'Not available right now';
     if (frames.length < past.length && (this.coming ?? this.close)?.missing(past)) return 'Loading the pictures in between';
     if (this.coming) return 'Loading finer pictures';
     const hours = Math.round((this.picture.time - frames[0].time) / (60 * MINUTE));
     return hours > 1 ? `The past ${hours} hours` : 'The past hour';
   }
 
-  /** How old the picture on the globe is, for the line under it while the film runs. */
-  get words() {
-    if (!this.ready || this.hidden) return '';
-    const minutes = Math.max(0, Math.round((Date.now() - this.shown.time) / MINUTE));
-    return `Radar ${minutes < 60 ? minutes : `${Math.floor(minutes / 60)} h ${`${minutes % 60}`.padStart(2, '0')}`} min ago`;
+  /** Whether there is a film for the player, or there will be soon. */
+  get playable() { return this.visible && this.filming && !!this.shown && (this.there || this.starting); }
+
+  /** Whether the first pictures of the film are on their way. */
+  get starting() { return !this.tried && this.latest.past.length > 1 && !!this.wide.missing(this.latest.past); }
+
+  /** The times on the bar of the player: also of the pictures that are not here yet. */
+  get listed() {
+    const { time } = this.picture, times = [...this.latest.past.map(picture => picture.time).filter(one => one < time), ...this.times];
+    return [...new Set(times)].sort((a, b) => a - b);
   }
 
   /** The picture that the card is about: the newest one while the film runs, or the one at which it is stopped. */

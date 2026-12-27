@@ -13,6 +13,7 @@ import { Names } from './names.js';
 import { NightLights } from './nightlights.js';
 import { Outlines } from './outlines.js';
 import { Overlay } from './overlay.js';
+import { Player } from './player.js';
 import { Radar } from './radar.js';
 import { body } from './surface.js';
 import { Timebar } from './timebar.js';
@@ -123,7 +124,7 @@ function start() {
     ] },
     { name: 'Live', layers: [
       { id: 'radar', name: 'Radar', note: () => radar.note, on: false, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },
-      { id: 'radarfilm', name: 'Radar loop', note: () => radar.filmNote, on: !matchMedia('(prefers-reduced-motion: reduce)').matches, set: on => { radar.moving = on; } },
+      { id: 'radarfilm', name: 'Radar loop', note: () => radar.filmNote, on: true, set: on => { radar.moving = on; } },
       { id: 'clouds', name: 'Clouds', note: () => clouds.note, on: true, set: on => { clouds.on = on; } },
       { id: 'cloudfilm', name: 'Moving clouds', note: () => clouds.filmNote, on: !matchMedia('(prefers-reduced-motion: reduce)').matches, set: on => { clouds.moving = on; } },
       { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: false, set: on => { fires.on = on; card.refresh(); } },
@@ -162,8 +163,11 @@ function start() {
   $('zoom-in').addEventListener('click', () => controls.zoomBy(1.9));
   $('zoom-out').addEventListener('click', () => controls.zoomBy(1 / 1.9));
   $('zoom-home').addEventListener('click', () => controls.home());
-  $('film').addEventListener('click', () => (used = film()).play(!film().running));
-  for (const type of ['click', 'input']) $('time').addEventListener(type, () => { used = weather.forecast; });
+  $('film').addEventListener('click', () => (used = clouds).play(!clouds.running));
+  for (const type of ['click', 'input']) {
+    $('time').addEventListener(type, () => { used = weather.forecast; });
+    $('past').addEventListener(type, () => { used = radar; });
+  }
 
   // The keys for what can play. One line of time runs from the radar or the clouds of the past hours to the end of the forecast.
 
@@ -184,6 +188,8 @@ function start() {
     return true;
   }
 
+  const player = new Player(radar);
+
   /** What Space acts on: all that is running, or else the last one used. */
   function spaced() {
     const { forecast } = weather, past = film(), running = [forecast.playing && forecast, past.running && past].filter(Boolean);
@@ -194,7 +200,8 @@ function start() {
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio' && e.key.toLowerCase() !== 'm') return; // the arrows pick a level or a model there
     if (e.key.toLowerCase() === 'm' && !e.repeat && ahead() && weather.forecast.choices) weather.forecast.pick();
     const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (way ? !step(way) : e.key !== ' ' || e.target.matches('button, input:not([type=range]), a')) return; // Space presses those
+    if (way && radar.ready && $('past').contains(e.target)) (used = radar).step(way); // the player's keys are for the radar alone
+    else if (way ? !step(way) : e.key !== ' ' || e.target.matches('button, input:not([type=range]), a')) return; // Space presses those
     if (!way && !e.repeat) {
       const { on, what } = spaced();
       for (const one of what) one.play(on);
@@ -225,7 +232,7 @@ function start() {
   let ratio = 1, controlBoxes = [];
   /** Where the controls are, so that names keep clear of them. */
   function measure() {
-    controlBoxes = ['menu-button', 'readout', 'film', 'zoom', 'card', 'levels', 'key', 'time'].map(id => $(id).getBoundingClientRect())
+    controlBoxes = ['menu-button', 'readout', 'film', 'zoom', 'card', 'levels', 'key', 'past', 'time'].map(id => $(id).getBoundingClientRect())
       .map(b => [b.left, b.top, b.right, b.bottom]);
     controlBoxes[1][2] = controlBoxes[1][0] + 370; // the readout's words, not its whole row
   }
@@ -259,18 +266,18 @@ function start() {
     if (outlines.ready) $('message').textContent = '';
     const words = read();
     if ($('readout').textContent !== words) $('readout').textContent = words;
-    const past = film(), age = past.words, line = $('film'), shifted = line.hidden !== !age;
+    const age = clouds.words, line = $('film'), shifted = [player.refresh(), line.hidden !== !age].includes(true);
     if ($('film-age').textContent !== age) $('film-age').textContent = age;
     line.hidden = !age;
-    line.classList.toggle('playing', past.held === null);
+    line.classList.toggle('playing', clouds.held === null);
     const { what } = spaced();
-    for (const [button, one, plays] of [[line, past, past.held === null], [$('time-play'), weather.forecast, weather.forecast.playing]]) {
+    for (const [button, one, plays] of [[line, clouds, clouds.held === null], [$('past-play'), radar, radar.running], [$('time-play'), weather.forecast, weather.forecast.playing]]) {
       const does = `${plays ? 'Pause' : 'Play'}${what.includes(one) ? ' (Space)' : ''}. The arrow keys go one step back or on`;
       if (button.title !== does) button.title = does;
     }
     if (shifted) measure();
     drawn = now;
-    const alive = weather.blowing || past.playing;
+    const alive = weather.blowing || film().playing;
     last = moving || alive ? now : 0;
     if (!moving && stale) memory.set('sessionStorage', 'globe.view', { lon: view.lon, lat: view.lat, zoom: view.zoom });
     stale = false;

@@ -43,8 +43,17 @@
     <div id="levels-row"></div>
   </fieldset>
   <div id="key" hidden></div>
+  <section id="past" class="player" aria-label="Time of the radar" hidden>
+    <div>
+      <button id="past-back" type="button" aria-label="One picture back" title="One picture back (left arrow key)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 5v10M14 5l-6.5 5 6.5 5z"/></svg></button>
+      <button id="past-play" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="play" d="M7 4.5v11l8.5-5.5z"/><path class="pause" d="M7.5 5v10M12.5 5v10"/></svg></button>
+      <button id="past-next" type="button" aria-label="One picture on" title="One picture on (right arrow key)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M14 5v10M6 5l6.5 5L6 15z"/></svg></button>
+    </div>
+    <p><span id="past-when"></span><span id="past-ago"></span></p>
+    <input id="past-slider" type="range" min="0" max="1" value="1" aria-label="Time of the radar">
+  </section>
   <button id="film" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path class="play" d="M7 4.5v11l8.5-5.5z"/><path class="pause" d="M7.5 5v10M12.5 5v10"/></svg><span id="film-age"></span></button>
-  <section id="time" aria-label="Time of the forecast" hidden>
+  <section id="time" class="player" aria-label="Time of the forecast" hidden>
     <button id="time-play" type="button" aria-label="Play the forecast"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="play" d="M7 4.5v11l8.5-5.5z"/><path class="pause" d="M7.5 5v10M12.5 5v10"/></svg></button>
     <p><span id="time-when"></span><span id="time-ahead"></span></p>
     <input id="time-slider" type="range" min="0" max="1" value="0" aria-label="Time of the forecast">
