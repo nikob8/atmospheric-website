@@ -21,7 +21,7 @@ clouds.json     {updated, west, north, south, picture}: updated is when the
                 poles, so the clouds fade out towards the top and the bottom.
 clouds-past.json
                 {updated, steps: [{time, picture, reach, flow}]}: the same for up
-                to three hours before, oldest first, on the same map. updated is
+                to five hours before, oldest first, on the same map. updated is
                 that of the clouds.json it belongs to. flow is how the clouds move
                 from this picture to the next one, or from the last one to that in
                 clouds.json, so that the page can fill in the time between. It is a
@@ -33,6 +33,7 @@ import base64
 import concurrent.futures
 import datetime as dt
 import io
+import itertools
 import json
 import pathlib
 import re
@@ -41,8 +42,9 @@ import sys
 from update_weather import FILE, SOURCES, UTC, get, messages, newest, read
 
 BUCKET = 'https://noaa-gmgsi-pds.s3.amazonaws.com/'
-HOURS = 5  # to look at, so that one may be missing or damaged
-PAST = 3  # hours of movement
+PAST = 5  # hours of movement
+HOURS = PAST + 3  # to look in, because for much of an hour the newest picture is from two hours before
+MOST = PAST + 2  # pictures to fetch, so that one may be missing or damaged
 FASTEST = 300  # km/h, so that a cloud that comes or goes is not taken for one that moved
 WIDTH, QUALITY = 4096, 55
 AROUND = 5000  # columns in a full circle, though most files leave out the last one
@@ -217,11 +219,11 @@ def main(folder):
     now, newest, before = dt.datetime.now(UTC), pathlib.Path(folder) / 'clouds.json', pathlib.Path(folder) / 'clouds-past.json'
     have, made, last = held(newest), {}, None
     write = lambda file, data: file.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8')
-    there = list(pictures(now))
+    there = list(itertools.islice(pictures(now), MOST))
     if have and there and there[0][0] <= have and steps(before, have) >= {when for when, _ in there if dt.timedelta() < have - when <= dt.timedelta(hours=PAST)}:
         print(f'clouds: already has the newest picture, {have:%d %b %H:%M} UTC')
         return
-    with concurrent.futures.ProcessPoolExecutor(HOURS) as pool:  # side by side, because most of the time goes into waiting when something is wrong
+    with concurrent.futures.ProcessPoolExecutor(MOST) as pool:  # side by side, because most of the time goes into waiting when something is wrong
         for when, job in [(when, pool.submit(make, when, url)) for when, url in there]:  # newest first
             try:
                 made[when] = job.result()
