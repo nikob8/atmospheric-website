@@ -101,11 +101,8 @@ export class Cyclones {
     };
   }
 
-  /** The describer() of the cyclone at a screen position, or null. reach is in pixels. */
-  about(point, view, reach) {
-    const c = this.visible() && nearest(this.list, point, view, reach);
-    return c ? this.describer(c) : null;
-  }
+  /** The cyclone at a screen position: { item, away }, or null. reach and away are in pixels. */
+  at(point, view, reach) { return this.visible() && nearest(this.list, point, view, reach) || null; }
 }
 
 /** Two curved arms round a ring, turning the way the wind does; filled from hurricane strength. */
