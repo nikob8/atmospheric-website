@@ -15,6 +15,7 @@ const KEEP = 120;  // megabytes of fields to keep ready, more than one moment of
 const SETTLE = 120; // milliseconds that the slider rests before anything is fetched
 const PATIENCE = 400; // milliseconds before the page says that it is loading
 const AT_ONCE = 3; // times to fetch side by side, so that the wanted one does not wait behind those the slider has left
+const DAMP = 10, LIFT = .1; // precipitation of 0.1 mm an hour, on the scale of its file, and by how much more than that it is raised between two maps
 const LINES = /^(pressure|height|thickness)/; // calmer without raising their peaks
 
 // The models. id: the folder of their files, which tools/update_weather.py, update_aigfs.py and update_geos.py make and describe. kinds: the
@@ -116,9 +117,16 @@ class Moment {
     return take(from, lon - part * east, lat - part * north) * (1 - part) + take(to, lon + (1 - part) * east, lat + (1 - part) * north) * part;
   }
 
+  /**
+   * How much stronger precipitation is made in between two maps. Where they do not agree on a shower, mixing them leaves it wide and weak: only 60% as
+   * much of the globe has over 2 mm an hour as on the maps. This makes up for that. It is not needed for a mean of some hours, which has no single showers.
+   */
+  get lift() { return this.to && !this.from.over ? 1 + LIFT * Math.min(1, 4.5 * this.part * (1 - this.part)) : 1; }
+
   /** The value at a place, in radians. A field with `log` is on the scale of amount() in tools/update_weather.py. */
   at(lon, lat, i = 0) {
-    const value = this.blend((field, lon, lat) => field.at(lon, lat, i), lon, lat), { log } = this.from;
+    const value = this.blend((field, lon, lat) => field.at(lon, lat, i), lon, lat), { log, kinds } = this.from;
+    if (kinds) return DAMP + (value - DAMP) * this.lift;
     return log ? log * (2 ** (value / 10) - 1) : value;
   }
 

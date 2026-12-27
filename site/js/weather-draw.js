@@ -2,6 +2,7 @@
 // values. weather.js decides what shows, and forecast.js has the numbers.
 
 import { DataTexture, Vector2 } from 'three';
+import { NONE } from './field-build.js';
 import { DAYLIGHT, shared } from './lines.js';
 import { Ramp, stack } from './ramp.js';
 import { surface } from './surface.js';
@@ -28,9 +29,10 @@ export const VORTICITY = new Ramp([
 /** Precipitation in mm an hour on the scale of its file: amount() in tools/update_weather.py. And back. With another least, the same for other things. */
 export const amount = (rate, least = .1) => 10 * Math.log2(1 + rate / least);
 export const rate = amount => .1 * (2 ** (amount / 10) - 1);
+const STEPS = [.1, .25, .5, 1, 2, 5, 10, 20, 50].map(rate => amount(rate)); // in steps, because the eye finds an edge more easily than a gradual change
 const falling = (dark, middle, light) => new Ramp([
-  [amount(.1), dark, 0], [amount(.25), dark, .7], [amount(2), middle], [amount(12), light], [amount(80), light.map(x => Math.round(x + (255 - x) * .55))],
-]);
+  [amount(.1), dark, .8], [amount(.25), dark], [amount(2), middle], [amount(12), light], [amount(80), light.map(x => Math.round(x + (255 - x) * .55))],
+], STEPS);
 // In the order of KINDS there. The middle colours stay apart for people who are colour-blind.
 export const KINDS = [
   { name: 'Rain', ramp: falling([18, 54, 26], [74, 138, 58], [146, 204, 104]) },
@@ -133,6 +135,7 @@ export function draw({ material: { uniforms: u } }, { before, after, mixed }, gr
   for (const [name, { from, to, motion }] of [['before', before], ['after', after]]) u[name].value = [from, to, motion].map(field => field?.map ?? NOTHING);
   u.parts.value.set(before.part, after.part);
   u.mixed.value = mixed;
+  u.lifts?.value.set(before.lift, after.lift);
   u.ground.value = ground?.from.map ?? NOTHING;
   u.level.value = ground ? level : 0;
 }
@@ -169,14 +172,23 @@ export function scale({ material: { uniforms: u } }, ramp) {
   u.range.value.set(ramp.low, ramp.high);
 }
 
-/** Precipitation: f holds how much there is of each kind. */
+/**
+ * Precipitation: f holds how much there is of each kind, counted from NONE. The colours are those of the kind that there is most of. The edges, of
+ * the steps, of the kinds, and to where it is dry, are as sharp as the screen can show: a pixel on one gets a part of the colour on either side.
+ */
 export const mixture = () => colours(`
-  f *= 255.;
-  float sum = f.r + f.g + f.b + f.a, along = clamp((sum - range.x) / (range.y - range.x), 0., 1.);
-  if (sum < range.x) return vec4(0.);
-  return (texture2D(ramp, vec2(along, .125)) * f.r + texture2D(ramp, vec2(along, .375)) * f.g
-    + texture2D(ramp, vec2(along, .625)) * f.b + texture2D(ramp, vec2(along, .875)) * f.a) / sum;`,
-{ ramp: { value: kinds }, range: { value: new Vector2(KINDS[0].ramp.low, KINDS[0].ramp.high) } }, 'uniform sampler2D ramp; uniform vec2 range;');
+  f = f * 255. - ${NONE}.;
+  float sum = f.r + f.g + f.b + f.a, lead = range.x + (sum - range.x) * mix(lifts.x, lifts.y, mixed), across = fwidth(lead);
+  vec4 most = f - max(max(f.gbar, f.barg), f.argb), kind = clamp(most / max(fwidth(most), 1e-3) + .5, 0., 1.), c = vec4(0.);
+  for (float part = -.375; part < .5; part += .25) {
+    float along = (lead + part * across - range.x) / (range.y - range.x);
+    if (along < 0.) continue;
+    along = min(along, 1.);
+    c += texture2D(ramp, vec2(along, .125)) * kind.r + texture2D(ramp, vec2(along, .375)) * kind.g
+      + texture2D(ramp, vec2(along, .625)) * kind.b + texture2D(ramp, vec2(along, .875)) * kind.a;
+  }
+  return c / (4. * max(dot(kind, vec4(1.)), 1e-3));`,
+{ ramp: { value: kinds }, range: { value: new Vector2(KINDS[0].ramp.low, KINDS[0].ramp.high) }, lifts: { value: new Vector2(1, 1) } }, 'uniform sampler2D ramp; uniform vec2 range, lifts;');
 
 /** Dust and smoke: f holds how much there is of each, on the scale of depth(). Coloured by their sum, and mixed by their shares. */
 export const hazes = () => colours(`

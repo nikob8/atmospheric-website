@@ -5,7 +5,7 @@
     python3 tools/update_weather.py site/data/gfs
 
 Needs no keys. Does nothing when the folder already has the newest complete run,
-which takes a second to find out. A new run is about 870 MB to download and 112 MB
+which takes a second to find out. A new run is about 870 MB to download and 113 MB
 once shrunk. The folder changes only when the whole of a new run is ready, so if
 anything goes wrong the last forecast stays, with its own time on it.
 
@@ -34,7 +34,9 @@ index.json      {updated, folder, hours, fields, centres}: updated is when the r
                                 in 0.00001 a second, a little smoothed. More than 0
                                 is anticlockwise.
                 precipitation   how much falls at that moment, as amount() writes it,
-                                then what it is: a number from KINDS, or 0
+                                then what it is: a number from KINDS, or 0 where
+                                it is dry. Only next to a wet point does a dry one
+                                keep its amount, which is under 0.1 mm an hour
                 motion500       how far the storms at that level have moved since the
                                 hour before in the list, in degrees to the east and
                                 then to the north. With that, the page makes the maps
@@ -299,7 +301,8 @@ def write(folder, hour, first, celsius, pressure, ground, winds, heights, spins,
     moves() needs."""
     import numpy as np
     wet = rate >= .1  # less than that counts as dry
-    fields = {'temperature': [celsius], 'pressure': [calm(pressure, 1)], 'precipitation': [amount(np.where(wet, rate, 0)), kind * wet]}
+    beside = blur(wet.astype(float), 1) > 1e-6  # but next to a wet point it is kept, so that the page finds the edge in between
+    fields = {'temperature': [celsius], 'pressure': [calm(pressure, 1)], 'precipitation': [amount(np.where(beside, rate, 0)), kind * wet]}
     for level, wind in winds.items():
         fields[f'wind{level}'] = wind
     for level in LEVELS:
