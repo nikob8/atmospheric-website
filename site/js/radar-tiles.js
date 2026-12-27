@@ -5,7 +5,7 @@ export const SIZE = 512;     // pixels along a side of a tile
 export const DEEPEST = 7;    // the closest zoom level that RainViewer gives away
 export const STEPS = 3;      // the numbers here are the strength of the echo in dBZ times this, and 0 is no echo
 // Tiles to ask for in a minute, of which RainViewer allows 100: up to the first number for the newest picture, to the
-// second for the film of the ones before it, and to the third for what the window does not show yet.
+// second for the film of the ones before it, and to the third for what the window does not show yet, or what can wait.
 export const NEWEST = 95, BEFORE = 80, LATER = 50;
 const AT_ONCE = 6;
 const KEEP = 48;             // megabytes of tiles to keep ready

@@ -8,7 +8,7 @@ import { Feed, ago, clock } from './feed.js';
 import { Film } from './film.js';
 import { DAYLIGHT, shared } from './lines.js';
 import { LOOK } from './picture.js';
-import { BEFORE, DEEPEST, ECHOES, LATER, REACH, SIZE, STEPS, Tiles } from './radar-tiles.js';
+import { BEFORE, DEEPEST, ECHOES, LATER, NEWEST, REACH, SIZE, STEPS, Tiles } from './radar-tiles.js';
 import { Ramp, stack } from './ramp.js';
 import { surface } from './surface.js';
 import { wrap } from './view.js';
@@ -19,6 +19,7 @@ const TAU = 2 * Math.PI, MINUTE = 60000;
 const LAST = 90 * MINUTE;   // an older picture is not shown at all
 const WORLD = { z: 2, left: 0, top: 0, columns: 4, rows: 4 }; // for the newest picture
 const WIDE = { z: 0, left: 0, top: 0, columns: 1, rows: 1 };  // for the ones before it, while the window goes somewhere else
+const ROUND = { z: 2, left: 0, top: 0, columns: 4, rows: 3 }; // for them while the whole globe is in the window: all the way round, since it may be turning
 const COARSE = 2.2;         // how many of the window's pixels one of the picture's may fill before finer tiles are fetched
 const MOST = 20, ACROSS = 8; // tiles for the window, and in a row: some graphics cards take no larger picture
 const FEW = 12;             // the same for each picture of the film at first. On a large screen, finer ones follow
@@ -52,7 +53,7 @@ export function box(view, most) {
   for (;; z--) {
     const around = 2 ** z, left = Math.floor((middle + west) * around), first = Math.floor(top * around);
     const columns = Math.min(around, Math.floor((middle + east) * around) - left + 1), rows = Math.floor(bottom * around) - first + 1;
-    if (columns * rows <= most && Math.max(columns, rows) <= ACROSS) return { z, left: (left + around) % around, top: first, columns, rows };
+    if (columns * rows <= most && Math.max(columns, rows) <= ACROSS) return z === ROUND.z && view.zoom < 1.1 ? ROUND : { z, left: (left + around) % around, top: first, columns, rows };
   }
 }
 
@@ -244,7 +245,7 @@ export class Radar extends Film {
   async next() {
     const { latest, box } = this, wanted = () => this.awake;
     const sheet = async (kind, path, box) => {
-      const data = await this.tiles.block(kind, path, box, wanted);
+      const data = await this.tiles.block(kind, path, box, wanted, NEWEST, (z, x, y) => y > SOUTH * 2 ** z);
       return data && new Sheet(box, data, kind.parts);
     };
     if (this.picture?.path !== latest.path) { // a new one takes the place of the old one when all of it is here
@@ -285,9 +286,10 @@ export class Radar extends Film {
     const { wide, held } = this, near = due ? this.close : this.coming, start = near && !near.enough(past, held) && near.box !== strips[1];
     const reel = (start ? [near] : [wide, near]).find(reel => reel?.missing(past)); // first what makes the film start
     if (!reel) return false;
+    const later = reel.box === strips[1] && !due || strips[0] === ROUND && !start; // on the whole globe, leave some for whoever zooms in next
     const { path } = reel.missing(past, held), wanted = () => this.awake && this.filming && latest === this.latest && box === this.box && strips === this.strips;
     try {
-      const data = await this.tiles.block(ECHOES, path, reel.box, wanted, reel.box === strips[1] && !due ? LATER : BEFORE, this.bare);
+      const data = await this.tiles.block(ECHOES, path, reel.box, wanted, later ? LATER : BEFORE, this.bare);
       if (!data) return this.awake;
       reel.sheets.set(path, new Sheet(reel.box, data, ECHOES.parts));
     } catch (error) {
