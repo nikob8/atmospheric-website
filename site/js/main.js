@@ -177,6 +177,12 @@ function start() {
   const film = () => radar.ready ? radar : clouds; // the clouds follow the radar
   const ahead = () => weather.on && weather.forecast.usable;
 
+  /** Go to an hour of the forecast, with the past hours at rest, so that nothing moves on by itself. */
+  function visit(i) {
+    film().rest();
+    (used = weather.forecast).go(i);
+  }
+
   /** One picture on, or with -1 back. Returns whether there was anything to step through. */
   function step(by) {
     const { forecast } = weather, past = film();
@@ -184,10 +190,8 @@ function start() {
       if (forecast.playing) forecast.play(false);
       if (by < 0) forecast.asked = null; // back from now, and no longer at a time picked before
       (used = past).step(by);
-    } else if (ahead()) {
-      past.rest(); // so that nothing moves on by itself
-      (used = forecast).go(forecast.wanted + by);
-    } else return false;
+    } else if (ahead()) visit(forecast.wanted + by);
+    else return false;
     return true;
   }
 
@@ -200,8 +204,15 @@ function start() {
     return { on: true, what: past.ready && (!ahead() || used !== forecast) ? [past] : ahead() ? [forecast] : [] };
   }
   addEventListener('keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio' && e.key.toLowerCase() !== 'm') return; // the arrows pick a level or a model there
-    if (e.key.toLowerCase() === 'm' && !e.repeat && ahead() && weather.forecast.choices) weather.forecast.pick();
+    const foreign = /^(?!\p{Script=Latin})\p{L}$/u.test(e.key); // on a Cyrillic or Greek keyboard, take the Latin letter of the same key
+    const letter = (foreign ? e.code.replace('Key', '') : e.key).toLowerCase();
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio' && !/^[mbe]$/.test(letter)) return; // the arrows pick a level or a model there
+    if (!e.repeat && ahead()) {
+      const { forecast } = weather;
+      if (letter === 'm' && forecast.choices) forecast.pick();
+      if (letter === 'b') visit(forecast.first);
+      if (letter === 'e') visit(forecast.last);
+    }
     const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (way && radar.ready && $('past').contains(e.target)) (used = radar).step(way); // the player's keys are for the radar alone
     else if (way ? !step(way) : e.key !== ' ' || e.target.matches('button, input:not([type=range]), a')) return; // Space presses those
@@ -275,7 +286,7 @@ function start() {
     line.classList.toggle('playing', clouds.held === null);
     const { what } = spaced();
     for (const [button, one, plays] of [[line, clouds, clouds.held === null], [$('past-play'), radar, radar.running], [$('time-play'), weather.forecast, weather.forecast.playing]]) {
-      const does = `${plays ? 'Pause' : 'Play'}${what.includes(one) ? ' (Space)' : ''}. The arrow keys go one step back or on`;
+      const does = `${plays ? 'Pause' : 'Play'}${what.includes(one) ? ' (Space)' : ''}. The arrow keys go one step back or on${one === weather.forecast ? ', B to the beginning and E to the end' : ''}`;
       if (button.title !== does) button.title = does;
     }
     if (shifted) measure();
