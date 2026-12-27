@@ -1,8 +1,8 @@
 # Atmospheric website
 
 An interactive black Earth with the clouds of the past three hours as satellites see them, the rain and snow that
-radars see now, city lights at night, live cyclones, storm warnings and fires, and a five-day weather forecast. Plain HTML, CSS and
-JavaScript, with no build step. `site/` is the whole website.
+radars see now, city lights at night, live cyclones, storm watches and warnings, and fires, and a five-day weather
+forecast. Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
 
 To see it on your own computer, fetch the live files once and start a small web server, because
 browsers block modules opened from disk:
@@ -10,22 +10,24 @@ browsers block modules opened from disk:
     python3 tools/update_events.py site/data
     python3 -m http.server --directory site
 
-Then open http://localhost:8000. For the clouds and the weather layers, also fetch those. This needs Python 3.12 or
-newer, and on a Mac, macOS 15 or newer:
+Then open http://localhost:8000. For the clouds, the weather layers and all of the watches, also fetch
+those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
 
     python3 -m venv .venv
     .venv/bin/pip install -r tools/requirements.txt
     .venv/bin/python tools/update_clouds.py site/data
     .venv/bin/python tools/update_weather.py site/data/gfs
+    .venv/bin/python tools/update_watches.py site/data
 
 On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 
 ## How it stays live
 
-`.github/workflows/site.yml` runs on GitHub twice an hour. It fetches new clouds, fires and cyclones and
-publishes the site to GitHub Pages. If a source is down, the site keeps what it last said, and the
+`.github/workflows/site.yml` runs on GitHub twice an hour. It fetches new clouds, fires, cyclones and
+watches, and publishes the site to GitHub Pages. If a source is down, the site keeps what it last said, and the
 menu shows how old it is. US storm warnings last less than an hour, and there is a new radar picture every
-ten minutes, so the page looks for those itself, every three minutes.
+ten minutes, so the page looks for those itself, every three minutes, and for the list of tornado and severe
+thunderstorm watches too.
 
 If nothing is committed for 60 days, GitHub pauses the schedule of a public repository. To start it
 again, open Actions, choose Site, and press Enable workflow.
@@ -55,6 +57,7 @@ too, to know how warm the ground is, and disappear after a day without it.
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
 | Night lights | [NASA Black Marble for 2025](https://doi.org/10.5067/VIIRS/VJ146A4.002), from the VIIRS instrument on NOAA-20, a point every 5 km, or 10 km on phones | Not live: a map of a year of clear nights, so a blackout of a few weeks hardly shows. Gas flares count as lights. Beyond 50° north and south the faintest lights are left out, because aurora looks the same there. Shown only where the sun is down now, and like the clouds, not under the colours of the weather or with a forecast for another time. |
 | US storm warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Tornado and severe thunderstorm warnings only. |
+| US weather watches | The same | Dashed: tornado in red, severe thunderstorm in yellow, hurricane, tropical storm and storm surge in purple, winter storm, cold and freeze in blue, wind on land and at sea in orange, flood in green, and others, such as heat and fire weather, in grey. Neighbouring watches of one colour are drawn as one area, but each tornado or thunderstorm watch by itself. A new one of those is the box that the Storm Prediction Center announced, until the next run of the job brings its counties. A watch that becomes a warning disappears, and is seen again only if it is for tornadoes or severe thunderstorms. Counties from a file older than 12 hours are not shown. |
 
 None of these are for safety decisions.
 
@@ -77,7 +80,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/menu.js`: the menu, and the card that opens when something is tapped
 - `site/js/view.js`: where the camera is, and the maths between the screen and the Earth
 - `site/js/controls.js`: mouse, touch and keyboard
-- `site/js/fires.js`, `cyclones.js`, `warnings.js`: the live layers, each with a `feed.js`
+- `site/js/fires.js`, `cyclones.js`, `warnings.js`, `watches.js`: the live layers, each with a `feed.js`
 - `site/js/radar.js`: the radar layer. `radar-tiles.js` fetches its pictures and turns their colours back into numbers
 - `site/js/clouds.js`, `nightlights.js`: pictures of the whole Earth, drawn with `picture.js`
 - `site/js/weather.js`: the weather layers and their levels. `weather-draw.js` has their colours and lines,
@@ -87,6 +90,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
+- `tools/update_watches.py`: fetches the counties of the US weather watches, and joins them
 - `tools/update_clouds.py`: fetches the satellite pictures of the last hours, and finds the clouds in them and how they move
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it
 - `tools/build_night_lights.py`: rebuilds the night lights from the map of a year
@@ -106,7 +110,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 Call `changed()` whenever something should be drawn again. Nothing is drawn while nothing changes.
 
 Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 daylight, 1.5 clouds, 1.7 radar, 2 to 4 fields, 5 grid,
-10 to 13 outlines, 20 points, 21 storm lines. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
+10 to 13 outlines, 20 points, 21 storm lines, watches and warnings. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
 
 - **A field on a latitude and longitude grid**, such as a weather model, is a `surface()` with the
   data as a texture. Its shader gets the point on the Earth for every pixel, poles included.

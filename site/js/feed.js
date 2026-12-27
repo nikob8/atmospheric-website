@@ -20,10 +20,11 @@ export class Feed {
 
   /**
    * url: from this folder, or a full address. take(data) receives each new version. made(data) is when that was
-   * made: what it says in `updated` or `generated_at`, unless told otherwise. changed() is called after every try. It
-   * asks again every so many `minutes`, and after `good` minutes without news it stops saying what is and is not happening.
+   * made: what it says in `updated` or `generated_at`, or else just now, unless told otherwise. changed() is called
+   * after every try. It asks again every so many `minutes`, and after `good` minutes without news it stops saying
+   * what is and is not happening.
    */
-  constructor(url, take, changed, minutes = 10, good = 180, made = data => data.updated ?? data.generated_at) {
+  constructor(url, take, changed, minutes = 10, good = 180, made = data => data.updated ?? data.generated_at ?? new Date().toISOString()) {
     Object.assign(this, { url: new URL(url, import.meta.url), take, changed, made, every: minutes * 60000, good: good * 60000 });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) this.check(); });
   }

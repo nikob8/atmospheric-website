@@ -97,17 +97,20 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 /* Along the bottom, from the top down: the card, the levels, the key to the colours, the age of the clouds, the time bar and the readout. */
 #foot {
   --room: calc(100vw - 2 * var(--edge) - 52px); /* beside the zoom buttons */
-  position: absolute; left: var(--edge); bottom: var(--edge); width: var(--room);
+  position: absolute; left: var(--edge); bottom: var(--edge); width: var(--room); max-height: calc(100% - 2 * var(--edge) - 40px); /* below the menu button */
   display: flex; flex-direction: column; align-items: flex-start; gap: 14px; pointer-events: none;
 }
-#foot > * { pointer-events: auto; }
+#foot > * { pointer-events: auto; flex: none; }
 #levels, #key, #time, #readout { background: var(--shade); border-radius: 4px; box-shadow: 0 0 0 6px var(--shade); }
 #readout:empty { visibility: hidden; }
 
 #card {
   position: relative; width: min(300px, var(--room)); padding: 12px 48px 14px 16px;
+  display: flex; flex-direction: column; align-items: flex-start;
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
 }
+#foot > #card { flex: 0 1 auto; min-height: 96px; }
+#card-lines { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 #card h2 { margin: 0 0 4px; font: inherit; font-size: 20px; line-height: 1.2; }
 #card p { margin: 0; color: #b9c1c8; }
 #card a { display: inline-block; margin-top: 8px; }
@@ -163,5 +166,5 @@ main:has(#globe:focus-visible)::after {
 @media (min-width: 1240px) { #film { margin: -10px 0 -20px -2px; gap: 6px; } #time { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } }
 @media (max-width: 440px) { #film, #readout { font-size: 14px; } #readout { white-space: normal; margin-right: -16px; } }
 @media (max-width: 360px) { #time p, #film, #readout, #levels { font-size: 14px; } #levels label { min-width: 32px; padding: 0 4px; } }
-@media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { max-height: calc(100vh - 208px); overflow-y: auto; } }
+@media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { display: block; max-height: calc(100vh - 208px); overflow-y: auto; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

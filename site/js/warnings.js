@@ -92,7 +92,8 @@ export class Warnings {
   }
 }
 
-function inside(x, y, ring) {
+/** Whether a point is within a ring of points. */
+export function inside(x, y, ring) {
   let within = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [ax, ay] = ring[i], [bx, by] = ring[j];

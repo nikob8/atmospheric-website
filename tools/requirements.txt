@@ -1,4 +1,5 @@
-# For tools/update_weather.py and tools/update_clouds.py, which read weather model files and satellite pictures.
+# For tools/update_weather.py, tools/update_clouds.py and tools/update_watches.py, which read weather model files,
+# satellite pictures and the shapes of counties.
 # Python 3.12 or newer.
 eccodes==2.51.0
 # The library that eccodes uses. On Windows it is part of eccodes itself.
@@ -8,3 +9,4 @@ h5py==3.16.0
 numpy==2.5.5
 opencv-python-headless==5.1.0.95
 pillow==13.0.0
+shapely==2.2.0
