@@ -9,15 +9,15 @@ const $ = id => document.getElementById(id);
 export class Player {
   constructor(radar) {
     this.radar = radar;
-    const slider = $('past-slider'), stop = () => radar.go(radar.shown.time);
+    const slider = $('past-slider'), at = () => radar.held ?? radar.shown.time, stop = () => radar.go(at());
     let pointed = false;
     slider.addEventListener('pointerdown', () => { pointed = true; stop(); }); // also when it is not moved
     for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { pointed = false; });
     slider.addEventListener('keydown', e => { if (/^(Home|End|Page.*|Arrow.*)$/.test(e.key)) stop(); });
     slider.addEventListener('input', () => {
-      const { listed, shown } = radar, wanted = +slider.value, was = listed.indexOf(shown.time);
-      radar.go(listed[wanted]);
-      if (!pointed && radar.held === shown.time && wanted !== was) radar.step(Math.sign(wanted - was)); // over a picture that is not here
+      const { listed, times } = radar, was = at(), wanted = listed[slider.value];
+      radar.go(wanted);
+      if (!pointed && radar.held === was) radar.go(times[times.indexOf(was) + Math.sign(wanted - was)] ?? was); // over a picture that is not here
     });
     $('past-play').addEventListener('click', () => radar.play(!radar.running));
     $('past-back').addEventListener('click', () => radar.ready && radar.step(-1));

@@ -110,7 +110,7 @@ function start() {
   const forecast = (id, name, note, more) => ({ id, name, note, on: false, set: on => { weather.set(id, on); timebar.refresh(); card.refresh(); }, ...more });
   const aloft = id => { const where = weather.where(id); return `${where[0].toUpperCase()}${where.slice(1)}`; };
   menu = new Menu([
-    { name: 'Weather', note: () => weather.forecast.note('gfs'), layers: [
+    { name: 'Weather', note: () => weather.forecast.note(), layers: [
       forecast('temperature', 'Temperature', '2 m above the ground', { not: ['radar', 'precipitation', 'wind', 'upper'] }),
       forecast('precipitation', 'Precipitation', 'Rain, snow, freezing rain or ice pellets. Comes with pressure and thickness', { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
       forecast('wind', 'Wind', () => aloft('wind'), { not: ['radar', 'temperature', 'precipitation', 'upper'] }),
@@ -119,8 +119,8 @@ function start() {
       forecast('thickness', 'Thickness', '1000 to 500 mb, in dam. Blue up to 540, red above', { not: ['upper'], with: ['pressure'] }),
     ] },
     { name: 'Air', layers: [
-      forecast('haze', 'Dust and smoke', () => `From the ground up to space. ${weather.forecast.note('geos-fp')}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper'] }),
-      forecast('air', 'Air quality', () => `${weather.air}, near the ground. ${weather.forecast.note('geos-cf')}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze'] }),
+      forecast('haze', 'Dust and smoke', () => `From the ground up to space. ${weather.forecast.note('haze')}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper'] }),
+      forecast('air', 'Air quality', () => `${weather.air}, near the ground. ${weather.forecast.note(weather.layers.air.level)}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze'] }),
     ] },
     { name: 'Live', layers: [
       { id: 'radar', name: 'Radar', note: () => radar.note, on: false, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },
@@ -197,7 +197,8 @@ function start() {
     return { on: true, what: past.ready && (!ahead() || used !== forecast) ? [past] : ahead() ? [forecast] : [] };
   }
   addEventListener('keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio') return; // the arrows pick a level there
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio' && e.key.toLowerCase() !== 'm') return; // the arrows pick a level or a model there
+    if (e.key.toLowerCase() === 'm' && !e.repeat && ahead() && weather.forecast.choices) weather.forecast.pick();
     const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (way && radar.ready && $('past').contains(e.target)) (used = radar).step(way); // the player's keys are for the radar alone
     else if (way ? !step(way) : e.key !== ' ' || e.target.matches('button, input:not([type=range]), a')) return; // Space presses those

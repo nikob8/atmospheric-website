@@ -1,6 +1,6 @@
-// The bar that picks a time of the forecast and says which model it is from, the
-// key to the colours, and the picker for a level. They show only while a layer
-// needs them.
+// The bar that picks a time of the forecast and the model of the weather, and says
+// when each model started, the key to the colours, and the picker for a level. They
+// show only while a layer needs them.
 
 import { clock } from './feed.js';
 
@@ -12,25 +12,28 @@ const hour = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digi
 export class Timebar {
   /** moved() is called when one of them appears, goes away or changes size. The radar has a key too. */
   constructor(weather, radar, moved) {
-    Object.assign(this, { weather, radar, moved, layout: JSON.stringify([false, null, null, []]) });
+    Object.assign(this, { weather, radar, moved, layout: JSON.stringify([false, null, null, [], null]) });
     const { forecast } = weather, slider = $('time-slider');
     slider.addEventListener('input', () => forecast.go(+slider.value));
     $('time-play').addEventListener('click', () => forecast.play(!forecast.playing));
-    let pointed = false; // after a mouse or a finger has picked a level, the arrow keys are for the time again
-    $('levels').addEventListener('pointerdown', () => { pointed = true; });
-    $('levels').addEventListener('keydown', () => { pointed = false; });
-    $('levels').addEventListener('click', e => { if (pointed && e.target.type === 'radio') $('globe').focus({ preventScroll: true }); });
+    for (const picker of [$('levels'), $('models')]) {
+      let pointed = false; // after a mouse or a finger has picked something, the arrow keys are for the time again
+      picker.addEventListener('pointerdown', () => { pointed = true; });
+      picker.addEventListener('keydown', () => { pointed = false; });
+      picker.addEventListener('click', e => { if (pointed && e.target.type === 'radio') $('globe').focus({ preventScroll: true }); });
+    }
   }
 
   refresh() {
     const { forecast } = this.weather, show = this.weather.on && forecast.usable, slider = $('time-slider');
-    const key = (show ? this.weather.key : null) ?? this.radar.key, levels = show ? this.weather.levels : null, sources = show ? forecast.sources : [], was = this.layout;
-    this.layout = JSON.stringify([show, key, levels, sources]);
+    const key = (show ? this.weather.key : null) ?? this.radar.key, levels = show ? this.weather.levels : null, sources = show ? forecast.sources : [], models = show ? forecast.choices : null, was = this.layout;
+    this.layout = JSON.stringify([show, key, levels, sources, models]);
     if (this.layout !== was) {
       $('time').hidden = !show;
       this.explain(key);
       this.offer(levels);
-      $('time-sources').replaceChildren(...sources.map(({ name, start }) => make('span', `${name} · init ${clock(start)}`)));
+      this.compare(models);
+      $('time-sources').replaceChildren(...sources.sort((a, b) => b.weather - a.weather).map(({ name, start, weather }) => make('span', `${weather ? '' : `${name} · `}init ${clock(start)}`)));
       this.moved();
     }
     if (!show) return;
@@ -67,21 +70,32 @@ export class Timebar {
     if (key.credit) $('key').append(make('a', key.credit.text, { href: key.credit.url, target: '_blank', rel: 'noopener' }));
   }
 
-  /** The levels to pick from. The buttons stay the same ones while the choice does, to keep keyboard focus. */
+  /** The levels to pick from. */
   offer(levels) {
     $('levels').hidden = !levels;
     if (!levels) return;
-    const offered = JSON.stringify([levels.options, levels.title]);
-    if (offered !== this.offered) {
-      this.offered = offered;
-      $('levels-title').textContent = levels.title;
-      $('levels-row').replaceChildren(...levels.options.map(({ id, name }) => {
-        const label = make('label'), radio = make('input', '', { type: 'radio', name: 'level', value: id });
-        radio.addEventListener('change', () => this.weather.pick(id));
+    $('levels-title').textContent = levels.title;
+    this.choose($('levels-row'), levels.options, levels.level, id => this.weather.pick(id), levels.unit);
+  }
+
+  /** The models to take the weather from. */
+  compare(models) {
+    $('models').hidden = !models;
+    if (models) this.choose($('models-row'), models.options.map(({ able, ...option }) => ({ ...option, disabled: !able })), models.picked, id => this.weather.forecast.pick(id));
+  }
+
+  /** Fill a picker. Its buttons stay the same ones while the choice does, to keep keyboard focus. */
+  choose(row, options, picked, pick, unit) {
+    const offered = JSON.stringify([options, unit]);
+    if (offered !== row.offered) {
+      row.offered = offered;
+      row.replaceChildren(...options.map(({ id, name, disabled = false }) => {
+        const label = make('label'), radio = make('input', '', { type: 'radio', name: row.id, value: id, disabled });
+        radio.addEventListener('change', () => pick(id));
         label.append(radio, make('span', name));
         return label;
-      }), ...levels.unit ? [make('span', levels.unit)] : []);
+      }), ...unit ? [make('span', unit)] : []);
     }
-    for (const radio of $('levels-row').querySelectorAll('input')) radio.checked = radio.value === levels.level;
+    for (const radio of row.querySelectorAll('input')) radio.checked = radio.value === picked;
   }
 }

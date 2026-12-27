@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Fetch NASA's newest forecasts of dust, smoke and air pollution for the globe, and shrink them for the page.
+"""Fetch NASA's newest forecasts of dust, smoke, air pollution and weather for the globe, and shrink them for the page.
 
     pip install -r tools/requirements.txt
     python3 tools/update_geos.py site/data
 
 Needs no keys. The two models are GEOS-FP, which starts anew at 00 and 12 UTC and arrives 9 to 15 hours later, and
 GEOS-CF, which starts at 09 UTC and arrives 11 hours later. Each has its own folder, geos-fp and geos-cf, which stays
-as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is about 280 MB to
+as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is 1.1 or 1.3 GB to
 download for GEOS-FP and 230 MB for GEOS-CF, of files that are a hundred times as large: only the fields below are read.
 
 <model>/index.json
-                As the one that update_weather.py makes, but without centres. A field may also have `log`. Its numbers
-                are then on the scale of amount() there, and log is the amount that is 10 on it.
+                As the one that update_weather.py makes, but GEOS-CF has no centres. A field may also have `log`. Its
+                numbers are then on the scale of amount() there, and log is the amount that is 10 on it.
 <model>/<run>/<field>-<hour>.bin
                 One field, written by pack() in update_weather.py, with rows from the north pole to the south pole, and
                 columns east from 0°.
@@ -19,10 +19,13 @@ download for GEOS-FP and 230 MB for GEOS-CF, of files that are a hundred times a
                                 63% out of the light that comes straight down. Smoke is what NASA calls brown carbon,
                                 which is from fires, and not the soot of cities.
                 pm25            particles under 2.5 micrometres in the lowest 130 metres, in micrograms a cubic metre
+                temperature, wind and so on
+                                the weather by GEOS-FP, in the same files as the weather by GFS
                 ozone, no2, so2, co
                                 gases there, as parts in a billion of the air: ozone, nitrogen dioxide, sulfur dioxide
                                 and carbon monoxide
 """
+import contextlib
 import datetime as dt
 import functools
 import io
@@ -33,24 +36,25 @@ import sys
 import time
 import urllib.request
 
-from update_weather import UTC, amount, held, pack, renew
+import update_weather as weather
+from update_weather import KINDS, UTC, amount, held, pack, renew
 
 SOURCE = 'https://portal.nccs.nasa.gov/datashare/gmao/'
 HEIGHT = 721  # points from pole to pole, a quarter of a degree apart
 AT_ONCE = 8  # files to read side by side
-PATIENCE = 200  # seconds for one model, so that the other gets its turn when the server is slow
+PATIENCE = 200 if os.environ.get('GITHUB_ACTIONS') else 3600  # seconds for one model: there, the other must get its turn when the server is slow
 LATE = dt.timedelta(days=3)  # a forecast this old means more than a bad day at NASA
 # file: with when the run started and when the numbers are for. Runs of GEOS-FP at 06 and 18 are too short to use, and the
 # one at 00 is long enough to last until the next. hours: of a run, from the first that is not over when it arrives.
 MODELS = {
     'geos-fp': {
-        'file': 'geos-fp/forecast/Y{0:%Y}/M{0:%m}/D{0:%d}/H{0:%H}/GEOS.fp.fcst.inst1_2d_hwl_Nx.{0:%Y%m%d_%H}%2B{1:%Y%m%d_%H%M}.V01.nc4',
-        'hours': {0: range(6, 145, 3), 12: range(6, 121, 3)}, 'width': 1152,
+        'file': 'geos-fp/forecast/Y{0:%Y}/M{0:%m}/D{0:%d}/H{0:%H}/GEOS.fp.fcst.{2}.{0:%Y%m%d_%H}%2B{1:%Y%m%d_%H%M}.V01.nc4',
+        'collection': 'inst1_2d_hwl_Nx', 'weather': True, 'hours': {0: range(6, 145, 3), 12: range(6, 118, 3)}, 'width': 1152,
         'fields': {'haze': {'from': ['DUEXTTAU', 'BREXTTAU'], 'unit': '1', 'log': .05}},
     },
     'geos-cf': {
-        'file': 'geos-cf/v2/fcst/Y{0:%Y}/M{0:%m}/D{0:%d}/GEOS.cf.fcst.htf_inst_15mn_glo_L1440x721_slv.{0:%Y%m%d_%H}z%2B{1:%Y%m%d_%H%M}z.R0.nc4',
-        'hours': {9: range(9, 121, 3)}, 'width': 1440,
+        'file': 'geos-cf/v2/fcst/Y{0:%Y}/M{0:%m}/D{0:%d}/GEOS.cf.fcst.{2}.{0:%Y%m%d_%H}z%2B{1:%Y%m%d_%H%M}z.R0.nc4',
+        'collection': 'htf_inst_15mn_glo_L1440x721_slv', 'hours': {9: range(9, 121, 3)}, 'width': 1440,
         'fields': {
             'pm25': {'from': ['PM25_RH35'], 'unit': 'ug m-3', 'log': 2},
             'ozone': {'from': ['O3'], 'unit': 'mol mol-1', 'times': 1e9},
@@ -60,6 +64,10 @@ MODELS = {
         },
     },
 }
+# The weather of GEOS-FP, which is in other files: at the levels, near the ground, and what falls. The wind near the ground and
+# the height of 1000 hPa are only there as the means of an hour. The mean of the hours before and after is used for those.
+ALOFT, HEAT, RAIN, MEANS = 'inst3_3d_asm_Cp', 'inst3_2d_smp_Nx', 'inst3_2d_met_Nx', 'tavg1_2d_slv_Nx'
+WEATHER = {ALOFT: (0,), HEAT: (0,), RAIN: (0,), MEANS: (-.5, .5)}  # with how many hours from the moment they are for
 MOST = 250  # on either scale: a million times what is 10 on amount()'s, or 250 parts of ozone in a billion. More is a mistake
 
 
@@ -129,56 +137,130 @@ class Remote(io.RawIOBase):
         return len(found)
 
 
-def address(model, run, hour):
-    return SOURCE + model['file'].format(run, run + dt.timedelta(hours=hour))
+def address(model, run, hour, collection=None):
+    return SOURCE + model['file'].format(run, run + dt.timedelta(hours=hour), collection or model['collection'])
 
 
 def newest(model, now):
-    """The latest run that is all there. Its files arrive in order, so the last one is what to look for."""
+    """The latest run that is all there. Its files arrive in order, so the last ones are what to look for."""
     hour = now.replace(minute=0, second=0, microsecond=0)
+    collections = (model['collection'], *(WEATHER if model.get('weather') else ()))
     for run in (hour - dt.timedelta(hours=back) for back in range(LATE // dt.timedelta(hours=1))):
-        if run.hour in model['hours'] and part(address(model, run, model['hours'][run.hour][-1]), 0, 0)[0]:
+        if run.hour in model['hours'] and all(
+            part(address(model, run, model['hours'][run.hour][-1] + WEATHER.get(collection, (0,))[-1], collection), 0, 0)[0] for collection in collections
+        ):
             return run
     raise ValueError('no run from the last three days')
 
 
-def check(file, width, valid):
-    """That a file is for that time, and has the grid it should."""
+@contextlib.contextmanager
+def opened(model, run, hour, width, height=HEIGHT, collection=None):
+    """A file on the server, after checking that it is for that time, and has the grid it should."""
+    import h5py
     import numpy as np
-    when, unit = file['time'][0], file['time'].attrs['units'].decode()
-    if when != 0 or unit != f'minutes since {valid:%Y-%m-%d %H:%M:%S}':
-        raise ValueError(f'for {when} {unit} instead of {valid:%Y-%m-%d %H:%M:%S}')
-    for name, points in ('lat', np.linspace(-90, 90, HEIGHT)), ('lon', np.arange(width) * 360 / width - 180):
-        if not np.array_equal(file[name][:], points):
-            raise ValueError(f'not the expected {name}')
+    url, valid = address(model, run, hour, collection), run + dt.timedelta(hours=hour)
+    try:
+        with h5py.File(Remote(url)) as file:
+            when, unit = file['time'][0], file['time'].attrs['units'].decode()
+            if when != 0 or unit != f'minutes since {valid:%Y-%m-%d %H:%M:%S}':
+                raise ValueError(f'for {when} {unit} instead of {valid:%Y-%m-%d %H:%M:%S}')
+            for name, points in ('lat', np.linspace(-90, 90, height)), ('lon', np.arange(width) * 360 / width - 180):
+                if not np.array_equal(file[name][:], points):
+                    raise ValueError(f'not the expected {name}')
+            yield file
+    except Exception as error:  # with the address, and as one that can surely travel from one process to another
+        raise ValueError(f'{url}: {error!r}') from None
 
 
-def numbers(file, name, width, field):
-    """A field in the unit and on the scale of the page, from north to south and east from 0°."""
+def numbers(file, name, unit, level=None):
+    """A field, or one of its levels, as rows from north to south, which start at 180° W. What is missing is not a number."""
     import numpy as np
     data = file[name]
-    if data.attrs['units'].decode() != field['unit']:
-        raise ValueError(f"{name} is in {data.attrs['units'].decode()} instead of {field['unit']}")
-    values = np.roll(data[()].reshape(HEIGHT, width)[::-1], width // 2, 1).astype(float) * field.get('times', 1)
-    # Mind that amount() has a ceiling: what is missing is a huge number in these files, and must not pass for a real one.
-    if not (values.min() >= -1e-3 and values.max() < 1e9):
-        raise ValueError(f'{name} out of range: {values.min()} to {values.max()}')
-    return amount(values, field['log']) if 'log' in field else values
+    if data.attrs['units'].decode() != unit:
+        raise ValueError(f"{name} is in {data.attrs['units'].decode()} instead of {unit}")
+    values = data[()] if level is None else data[0, file['lev'][:].tolist().index(level)]
+    values = values.reshape(data.shape[-2:])[::-1].astype(float)  # GEOS-CF has a level of its own, the lowest
+    return np.where(values > 1e14, np.nan, values)
 
 
 def make(name, run, folder, hour):
-    """Write the files of one hour."""
-    import h5py
-    model, valid = MODELS[name], run + dt.timedelta(hours=hour)
-    url, width = address(model, run, hour), model['width']
-    try:
-        with h5py.File(Remote(url)) as file:
-            check(file, width, valid)
-            for kind, field in model['fields'].items():
-                parts = [numbers(file, part, width, field) for part in field['from']]
-                (folder / f'{kind}-{hour}.bin').write_bytes(pack(parts, 1, 1, 0, 0, MOST))
-    except Exception as error:  # with the address, and as one that can surely travel from one process to another
-        raise ValueError(f'{url}: {error!r}') from None
+    """Write the files of one hour, and return its highs and lows, if the model has weather."""
+    import numpy as np
+    model = MODELS[name]
+    with opened(model, run, hour, model['width']) as file:
+        for kind, field in model['fields'].items():
+            parts = [np.roll(numbers(file, part, field['unit']), model['width'] // 2, 1) * field.get('times', 1) for part in field['from']]
+            # Mind that amount() has a floor and a ceiling, which would hide a mistake.
+            if not all(values.min() >= -1e-3 and values.max() < 1e9 for values in parts):
+                raise ValueError(f'{kind} out of range: {[(values.min(), values.max()) for values in parts]}')
+            (folder / f'{kind}-{hour}.bin').write_bytes(pack([amount(values, field['log']) for values in parts] if 'log' in field else parts, 1, 1, 0, 0, MOST))
+    return sky(model, run, folder, hour) if model.get('weather') else None
+
+
+def sky(model, run, folder, hour):
+    """Write the weather of one hour on the grid of GFS, treated in the same way, so that the two can be compared. Returns
+    its highs and lows."""
+    import numpy as np
+    look = lambda collection, off=0, grid=(model['width'],): opened(model, run, hour + off, *grid, collection=collection)
+    winds, heights, spins = {}, {}, {}
+    with look(ALOFT, grid=(576, 361)) as file:
+        pressure, ground = regrid(numbers(file, 'SLP', 'Pa') / 100), regrid(numbers(file, 'PHIS', 'm+2 s-2') / 9.80665)
+        for level in (*weather.LEVELS, weather.JET):
+            wind = [numbers(file, part, 'm s-1', level) for part in 'UV']
+            winds[level] = [regrid(fill(part, weather.blur)) for part in wind]  # not around a pole, where east is another way for each point
+            if level != weather.JET:
+                heights[level], spins[level] = regrid(fill(numbers(file, 'H', 'm', level))), regrid(fill(spin(*wind)))
+    hours = []
+    for off in WEATHER[MEANS]:
+        with look(MEANS, off) as file:
+            hours.append([numbers(file, 'U10M', 'm s-1'), numbers(file, 'V10M', 'm s-1'), numbers(file, 'H1000', 'm')])
+    *winds[''], heights[1000] = (regrid((before + after) / 2) for before, after in zip(*hours))
+    with look(HEAT) as file:
+        celsius = regrid(numbers(file, 'T2M', 'K') - 273.15)
+    with look(RAIN) as file:
+        rate, snow = (regrid(numbers(file, name, 'kg m-2 s-1') * 3600) for name in ('PRECTOT', 'PRECSNO'))
+    # The model tells snow from rain. Rain on ground that is below freezing is freezing rain.
+    kind = np.where(snow > rate / 2, KINDS['CSNOW'], np.where(celsius < 0, KINDS['CFRZR'], KINDS['CRAIN']))
+    return weather.write(folder, hour, hour == model['hours'][run.hour][0], celsius, pressure, ground, winds, heights, spins, rate, kind)
+
+
+def regrid(values):
+    """The same on the grid of GFS, which starts at 0° and has a point every quarter of a degree, by straight lines between
+    the points around."""
+    import numpy as np
+    rows, columns = values.shape
+    y, x = np.arange(weather.HEIGHT) * (rows - 1) / (weather.HEIGHT - 1), (np.arange(weather.WIDTH) / weather.WIDTH + .5) % 1 * columns
+    top, left = np.minimum(y.astype(int), rows - 2), x.astype(int)
+    y, x = (y - top)[:, None], x - left
+    across = values[:, left] * (1 - x) + values[:, (left + 1) % columns] * x
+    return across[top] * (1 - y) + across[top + 1] * y
+
+
+def fill(values, mean=weather.broad):
+    """Without gaps, which are where a level is under the ground: there, the mean of the closest points that have a value."""
+    import numpy as np
+    gaps = np.isnan(values)
+    for reach in (1, 2, 4, 8, 16, 32, 64):
+        if not gaps.any():
+            break
+        there = mean((~gaps).astype(float), reach)
+        near = mean(np.where(gaps, 0, values), reach) / np.maximum(there, 1e-9)
+        values = np.where(gaps & (there > 1e-6), near, values)
+        gaps = np.isnan(values)
+    return values
+
+
+def spin(east, north):
+    """How fast the wind turns, relative to the Earth, in 0.00001 a second: more than 0 is anticlockwise. On this grid, with a
+    point every half degree, it is about as smooth as what spin() in update_weather.py makes for GFS."""
+    import numpy as np
+    rows, columns = east.shape
+    lat = np.linspace(np.pi / 2, -np.pi / 2, rows)[1:-1, None]
+    sideways = (np.roll(north, -1, 1) - np.roll(north, 1, 1))[1:-1] / (4 * np.pi / columns)
+    around = east * np.cos(np.linspace(np.pi / 2, -np.pi / 2, rows))[:, None]
+    down = (around[:-2] - around[2:]) / (2 * np.pi / (rows - 1))
+    turning = (sideways - down) / (6371000 * np.cos(lat)) * 1e5
+    return np.concatenate([np.full((1, columns), turning[0].mean()), turning, np.full((1, columns), turning[-1].mean())])
 
 
 def shapes(model):
@@ -186,11 +268,11 @@ def shapes(model):
     return {
         kind: {'width': model['width'], 'height': HEIGHT, 'step': 1, 'zero': 0, 'parts': len(field['from'])} | ({'log': field['log']} if 'log' in field else {})
         for kind, field in model['fields'].items()
-    }
+    } | (weather.shapes() if model.get('weather') else {})
 
 
 def files(model, hours):
-    return {f'{kind}-{hour}.bin' for kind in model['fields'] for hour in hours}
+    return {f'{kind}-{hour}.bin' for kind in model['fields'] for hour in hours} | (weather.files(hours) if model.get('weather') else set())
 
 
 def build(name, run, end, folder):
@@ -198,13 +280,14 @@ def build(name, run, end, folder):
     model = MODELS[name]
     hours = model['hours'][run.hour]
     with multiprocessing.Pool(AT_ONCE) as pool:  # which stops its helpers at once when one of them fails, or at the end
-        made = pool.imap_unordered(functools.partial(make, name, run, folder), hours)
-        for done in range(len(hours)):
+        made, centres = pool.imap(functools.partial(make, name, run, folder), hours), []
+        for _ in hours:
             try:
-                made.next(max(0, end - time.monotonic()))
+                centres.append(made.next(max(0, end - time.monotonic())))
             except multiprocessing.TimeoutError:
-                raise ValueError(f'only {done} of {len(hours)} files in {PATIENCE} seconds') from None
-    return {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(hours), 'fields': shapes(model)}
+                raise ValueError(f'only {len(centres)} of {len(hours)} times in {PATIENCE} seconds') from None
+    index = {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(hours), 'fields': shapes(model)}
+    return index | {'centres': centres} if model.get('weather') else index
 
 
 def update(name, path, now):
