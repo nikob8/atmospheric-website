@@ -5,6 +5,9 @@ radars saw in the past two hours, city lights at night, live cyclones, fires, an
 five-day weather forecast, and forecasts of dust, smoke and air quality. Cities and US counties appear as you zoom in.
 Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
 
+Every visit and every refresh opens the same way: the whole globe, turning slowly, with the clouds and the radar. Of what
+somebody picked before, the browser keeps only the weather model and the levels, for when a weather layer is switched on.
+
 To see it on your own computer, fetch the live files once and start a small web server, because
 browsers block modules opened from disk:
 
