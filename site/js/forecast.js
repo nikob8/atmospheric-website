@@ -1,6 +1,6 @@
-// The weather forecast: which times it has, which one is showing, and the
-// numbers for it. Each field is fetched when it is first needed. weather.js
-// draws them, and timebar.js is the slider.
+// The forecast: which times it has, which one is showing, and the numbers for
+// it, from one weather model or from several at once. Each field is fetched when
+// it is first needed. weather.js draws them, and timebar.js is the slider.
 
 import { ClampToEdgeWrapping, DataTexture, HalfFloatType, LinearFilter, RGBAFormat, RGFormat, RedFormat, RepeatWrapping, UnsignedByteType } from 'three';
 import { Feed, clock } from './feed.js';
@@ -12,6 +12,15 @@ const KEEP = 120;  // megabytes of fields to keep ready, more than one moment of
 const SETTLE = 120; // milliseconds that the slider rests before anything is fetched
 const PATIENCE = 400; // milliseconds before the page says that it is loading
 const AT_ONCE = 3; // times to fetch side by side, so that the wanted one does not wait behind those the slider has left
+const LINES = /^(pressure|height|thickness)/; // calmer without raising their peaks
+
+// The models. id: the folder of their files, which tools/update_weather.py and update_geos.py make and describe. kinds: the
+// fields to take from them, and all others are from the first. good: the hours after their start until a newer one is due.
+const MODELS = [
+  { id: 'gfs', name: 'GFS', good: 14 },
+  { id: 'geos-fp', name: 'GEOS-FP', kinds: ['haze'], good: 30 },
+  { id: 'geos-cf', name: 'GEOS-CF', kinds: ['pm25', 'ozone', 'no2', 'so2', 'co'], good: 38 },
+];
 
 /** Unpacks files away from the page, so that it stays smooth. */
 class Unpacker {
@@ -58,14 +67,15 @@ class Field {
     map.needsUpdate = true;
   }
 
-  /** The value at a place, in radians, from the four points around it. */
+  /** The value at a place, in radians, from the four points around it. A field with `log` is on the scale of amount() in tools/update_weather.py. */
   at(lon, lat, part = 0) {
     const { width, height, whole } = this;
     const x = (lon / (2 * Math.PI) + 1) * width, y = Math.min(height - 1.001, Math.max(0, (.5 - lat / Math.PI) * (height - 1)));
     const left = Math.floor(x), top = Math.floor(y), fx = x - left, fy = y - top;
     const a = left % width, b = (left + 1) % width, row = part * width * height + top * width;
     const upper = whole[row + a] * (1 - fx) + whole[row + b] * fx, lower = whole[row + width + a] * (1 - fx) + whole[row + width + b] * fx;
-    return this.zero + this.step * (upper * (1 - fy) + lower * fy);
+    const value = this.zero + this.step * (upper * (1 - fy) + lower * fy);
+    return this.log ? this.log * (2 ** (value / 10) - 1) : value;
   }
 
   /** What most of the amount at a place is, 1 to 4, or 0 when there is none. For a field with kinds. */
@@ -81,33 +91,63 @@ class Field {
   }
 }
 
-export class Forecast {
+/** The newest forecast of one model. */
+class Model {
   index = null;
+  hours = new Map(); // by time, in milliseconds: the hour of the forecast, which is in the names of its files
+
+  constructor(about, taken, changed) {
+    Object.assign(this, about);
+    this.feed = new Feed(`../data/${this.id}/index.json`, index => {
+      const start = Date.parse(index.updated), again = this.index !== null;
+      this.index = index;
+      this.hours = new Map(index.hours.map(hour => [start + hour * HOUR, hour]));
+      taken(this, again);
+    }, changed, 10, this.good * 60);
+  }
+
+  /** Whether some of it is still to come. */
+  get usable() { return this.index !== null && [...this.hours.keys()].at(-1) > Date.now() - 1.5 * HOUR; }
+}
+
+export class Forecast {
   kinds = new Set();   // the kinds of field now wanted
   cache = new Map();   // by file name: a Field, or its state while there is none
-  times = [];          // of the forecast, in milliseconds
+  times = [];          // that all the models in use have, in milliseconds
   first = 0;           // the time nearest now, and the last to offer
   last = 0;
   wanted = 0;          // the time that was asked for
-  shown = null;        // { name, time, fields } of the time that is showing
+  shown = null;        // { name, time, centres, fields } of the time that is showing
   before = null;       // the same of the one it is fading in over,
   mixed = 1;           // and how far that is
   playing = false;
+  made = 0;            // how often a newer forecast has taken over from one
 
   /** changed() asks for a new frame; turned() says that another time is showing. */
   constructor(changed, turned) {
     Object.assign(this, { changed, turned });
-    this.feed = new Feed('../data/gfs/index.json', data => this.take(data), changed, 10, 14 * 60);
+    this.models = MODELS.map(about => new Model(about, (model, again) => this.take(model, again), changed));
   }
 
-  /** The file is described in tools/update_weather.py. What is showing stays until the new forecast can take over. */
-  take(index) {
-    const time = this.times[this.wanted], now = this.wanted === this.first, start = Date.parse(index.updated);
-    this.index = index;
-    this.times = index.hours.map(hour => start + hour * HOUR);
-    this.forget(() => true);
+  /** The model that a kind of field is from. */
+  owner(kind) { return this.models.find(model => model.kinds?.includes(kind)) ?? this.models[0]; }
+
+  /** A model has its first forecast, or again a newer one. What is showing stays until that can take over. */
+  take(model, again) {
+    this.forget(name => name.startsWith(`${model.id}/`));
+    if (again) this.made++;
+    this.align();
+  }
+
+  /** Offer the times that all the models in use have. Whoever looks at now, or at some time, goes on looking at that. */
+  align() {
+    const used = this.models.filter(model => model.feed.wanted && model.usable), key = used.map(({ id, index }) => `${id} ${index.updated} ${index.hours}`).join();
+    if (!used.length || key === this.key) return;
+    const time = this.times[this.wanted], now = this.wanted === this.first;
+    this.key = key;
+    this.times = [...used[0].hours.keys()].filter(time => used.every(model => model.hours.has(time)));
     this.first = this.wanted = 0;
-    this.clock();
+    this.advance();
     if (!now) this.wanted = this.nearest(time);
   }
 
@@ -120,6 +160,11 @@ export class Forecast {
 
   /** Keep up with the time of day: what is on offer starts now, and goes five days ahead. */
   clock() {
+    this.align(); // one of the models may have come to its end
+    this.advance();
+  }
+
+  advance() {
     const { times, first } = this, now = Date.now();
     if (!times.length) return;
     this.first = Math.max(0, times.findLastIndex(t => t - now <= 1.5 * HOUR));
@@ -129,18 +174,22 @@ export class Forecast {
   }
 
   /** Whether there is anything left to show. */
-  get usable() { return this.index !== null && this.times.at(-1) > Date.now() - 1.5 * HOUR; }
+  get usable() { return this.models.some(model => model.feed.wanted && model.usable) && this.times.at(-1) > Date.now() - 1.5 * HOUR; }
 
   /** Switch a kind of field on or off. Nothing is fetched while there are none. */
   want(kind, on) {
+    const model = this.owner(kind);
     this.kinds[on ? 'add' : 'delete'](kind);
     if (!on) {
       for (const at of [this.shown, this.before]) delete at?.fields[kind];
-      this.forget(name => name.split('/')[1].split('-')[0] === kind);
+      this.forget(name => name.split('/')[2].split('-')[0] === kind);
     }
-    const any = this.kinds.size > 0;
-    if (!any) { this.playing = false; this.shown = this.before = null; }
-    if (!!this.feed.wanted !== any) this.feed.on = any;
+    if (!this.kinds.size) { this.playing = false; this.shown = this.before = null; }
+    const used = [...this.kinds].some(kind => this.owner(kind) === model);
+    if (!!model.feed.wanted !== used) {
+      model.feed.on = used;
+      this.align();
+    }
     if (on) this.expect();
   }
 
@@ -164,16 +213,32 @@ export class Forecast {
     this.changed();
   }
 
-  name(kind, i) { return `${this.index.folder}/${kind}${this.index.fields[kind]?.still ? '' : `-${this.index.hours[i]}`}`; }
+  /** The file with a kind at a time, or null while its model does not have that. */
+  name(kind, time) {
+    const model = this.owner(kind), { index, hours } = model, shape = index?.fields[kind]; // an index may be from before there was this kind
+    return shape && model.usable && hours.has(time) ? `${model.id}/${index.folder}/${kind}${shape.still ? '' : `-${hours.get(time)}`}` : null;
+  }
 
   /** The Field of a kind at a time, or undefined while it is not here. */
-  field(kind, i) {
-    const field = this.cache.get(this.name(kind, i));
+  field(kind, time) {
+    const field = this.cache.get(this.name(kind, time));
     return field instanceof Field ? field : undefined;
   }
 
+  /** Whether a kind cannot be had for now: the last try failed, or its model has no such thing. */
+  broken(kind, time) {
+    const { index, feed } = this.owner(kind), name = this.name(kind, time);
+    return name ? !!this.cache.get(name)?.failed : index !== null || feed.failed;
+  }
+
   /** Whether the last try to fetch the wanted time failed. */
-  get failed() { return this.usable && [...this.kinds].some(kind => this.cache.get(this.name(kind, this.wanted))?.failed); }
+  get failed() { return this.usable && [...this.kinds].some(kind => this.broken(kind, this.times[this.wanted])); }
+
+  /** Whether nothing shows yet, and something may still arrive. */
+  get coming() {
+    const used = this.models.filter(model => model.feed.wanted);
+    return !this.shown && !this.failed && used.some(({ index, feed, usable }) => index ? usable : !feed.failed);
+  }
 
   /** Whether what is showing is not yet what was asked for, and has not been for a moment. */
   get loading() {
@@ -181,28 +246,28 @@ export class Forecast {
       && (this.shown?.time !== this.times[this.wanted] || [...this.kinds].some(kind => !this.shown.fields[kind]));
   }
 
-  load(i) {
-    const others = new Set([...this.cache.values()].filter(field => field.busy !== undefined && field.busy !== i).map(field => field.busy));
+  load(time) {
+    const others = new Set([...this.cache.values()].filter(field => field.busy !== undefined && field.busy !== time).map(field => field.busy));
     if (!this.playing && others.size >= AT_ONCE) return; // the next one to arrive brings us back here
     for (const kind of this.kinds) {
-      const name = this.name(kind, i), had = this.cache.get(name), now = performance.now();
+      const name = this.name(kind, time), had = this.cache.get(name), now = performance.now(), model = this.owner(kind);
+      if (!name) continue;
       if (had instanceof Field) had.used = now;
       if (had && !(now > had.retry)) continue;
-      if (!this.index.fields[kind]) { this.cache.set(name, { failed: true, retry: Infinity }); continue; } // an index from before there was this kind
-      const shape = { ...this.index.fields[kind], sharp: /^(temperature|wind|vorticity)/.test(kind), kinds: kind === 'precipitation' }; // lines are calmer without
-      const loading = { failed: had?.failed, busy: i };
+      const shape = { ...model.index.fields[kind], sharp: !LINES.test(kind) && kind !== 'ground', kinds: kind === 'precipitation' };
+      const loading = { failed: had?.failed, busy: time };
       const here = () => this.cache.get(name) === loading; // still wanted
       this.cache.set(name, loading);
       this.unpacker ??= new Unpacker();
-      this.unpacker.unpack(new URL(`../data/gfs/${name}.bin`, import.meta.url).href, shape).then(data => {
+      this.unpacker.unpack(new URL(`../data/${name}.bin`, import.meta.url).href, shape).then(data => {
         if (here()) this.cache.set(name, Object.assign(new Field(kind, shape, data), { used: performance.now() }));
       }).catch(error => {
         console.warn(error);
         if (!here()) return;
         this.cache.set(name, { failed: true, retry: performance.now() + 15000 });
         setTimeout(this.changed, 15100);
-        this.feed.last = 0; // perhaps there is a newer forecast, and this one is gone
-        this.feed.check();
+        model.feed.last = 0; // perhaps there is a newer forecast, and this one is gone
+        model.feed.check();
       }).finally(this.changed);
     }
   }
@@ -222,9 +287,9 @@ export class Forecast {
     if (!this.usable) { this.shown = this.before = null; return false; }
     if (!this.kinds.size) return false;
     const settled = performance.now() - (this.moved ?? -1e9);
-    if (settled >= SETTLE || this.playing) this.load(this.wanted);
+    if (settled >= SETTLE || this.playing) this.load(this.times[this.wanted]);
     else setTimeout(this.changed, SETTLE - settled + 1); // do not fetch every time the slider passes
-    if (this.playing) for (let i = this.wanted + 1; i <= Math.min(this.last, this.wanted + 3); i++) this.load(i);
+    if (this.playing) for (let i = this.wanted + 1; i <= Math.min(this.last, this.wanted + 3); i++) this.load(this.times[i]);
     if (this.mixed < 1) this.mixed = Math.min(1, this.mixed + dt / (this.playing ? PACE : FADE));
     if (this.mixed === 1 || !this.playing) this.turn();
     this.tidy();
@@ -233,25 +298,32 @@ export class Forecast {
 
   /** Move on to the wanted time once it is here, and while playing, to the next. Whatever failed to load is left out for now. */
   turn() {
-    const name = i => `${this.index.folder} ${i}`, { shown } = this;
+    const name = i => `${this.made} ${this.times[i]}`, { shown } = this;
     if (this.playing && shown?.name === name(this.wanted)) {
       if (this.wanted === this.last) { this.playing = false; return; }
       this.wanted++;
       this.expect();
     }
-    const kinds = [...this.kinds], fields = Object.fromEntries(kinds.map(kind => [kind, this.field(kind, this.wanted)]));
+    const time = this.times[this.wanted], kinds = [...this.kinds], fields = Object.fromEntries(kinds.map(kind => [kind, this.field(kind, time)]));
     if (shown?.name === name(this.wanted)) { // a layer that was just switched on joins in
       const more = kinds.filter(kind => !shown.fields[kind] && fields[kind]);
       for (const kind of more) shown.fields[kind] = fields[kind];
+      shown.centres ??= this.centres(time);
       if (more.length) this.turned();
       return;
     }
-    if (!kinds.some(kind => fields[kind] && !fields[kind].still) || !kinds.every(kind => fields[kind] || this.cache.get(this.name(kind, this.wanted))?.failed)) return;
+    if (!kinds.some(kind => fields[kind] && !fields[kind].still) || !kinds.every(kind => fields[kind] || this.broken(kind, time))) return;
     const from = this.mixed < .5 ? this.before : shown;
     this.before = from;
-    this.shown = { name: name(this.wanted), time: this.times[this.wanted], centres: this.index.centres[this.wanted], fields };
+    this.shown = { name: name(this.wanted), time, centres: this.centres(time), fields };
     this.mixed = from ? 0 : 1;
     this.turned();
+  }
+
+  /** The highs and lows at a time, from the model that has them. */
+  centres(time) {
+    const { index } = this.models[0], start = Date.parse(index?.updated);
+    return index?.centres[index.hours.findIndex(hour => start + hour * HOUR === time)];
   }
 
   /** Keep only the files that were used last. */
@@ -268,7 +340,7 @@ export class Forecast {
   }
 
   /** Whether a kind is showing, or cannot be for now. */
-  settled(kind) { return !this.shown || !!this.shown.fields[kind] || !!this.cache.get(this.name(kind, this.wanted))?.failed; }
+  settled(kind) { return !this.shown || !!this.shown.fields[kind] || this.broken(kind, this.times[this.wanted]); }
 
   /** The two fields to draw for a kind, and how far the first has turned into the second. Or null. */
   pair(kind) {
@@ -282,11 +354,12 @@ export class Forecast {
     return field ? Array.from({ length: field.parts }, (_, part) => field.at(lon, lat, part)) : null;
   }
 
-  /** For the menu. */
-  get note() {
-    if (!this.kinds.size) return '';
-    if (!this.index) return this.feed.failed ? 'Not available right now' : 'Loading';
-    const made = clock(this.feed.updated);
-    return this.usable ? `${this.feed.fresh ? 'GFS forecast' : 'Older GFS forecast'} from ${made}` : `No current forecast. The last is from ${made}`;
+  /** For the menu: how old the forecast of a model is, while something of it is on. */
+  note(id) {
+    const { name, index, feed, usable } = this.models.find(model => model.id === id);
+    if (!feed.wanted) return '';
+    if (!index) return feed.failed ? 'Not available right now' : 'Loading';
+    const made = clock(feed.updated);
+    return usable ? `${feed.fresh ? '' : 'Older '}${name} forecast from ${made}` : `No current forecast. The last is from ${made}`;
   }
 }

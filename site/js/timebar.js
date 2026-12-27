@@ -67,15 +67,16 @@ export class Timebar {
   offer(levels) {
     $('levels').hidden = !levels;
     if (!levels) return;
-    const offered = JSON.stringify(levels.options);
+    const offered = JSON.stringify([levels.options, levels.title]);
     if (offered !== this.offered) {
       this.offered = offered;
+      $('levels-title').textContent = levels.title;
       $('levels-row').replaceChildren(...levels.options.map(({ id, name }) => {
         const label = make('label'), radio = make('input', '', { type: 'radio', name: 'level', value: id });
         radio.addEventListener('change', () => this.weather.pick(id));
         label.append(radio, make('span', name));
         return label;
-      }), make('span', 'mb'));
+      }), ...levels.unit ? [make('span', levels.unit)] : []);
     }
     for (const radio of $('levels-row').querySelectorAll('input')) radio.checked = radio.value === levels.level;
   }

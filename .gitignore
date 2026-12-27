@@ -6,5 +6,7 @@ site/data/us-watches.json
 site/data/clouds.json
 site/data/clouds-past.json
 site/data/gfs/
+site/data/geos-fp/
+site/data/geos-cf/
 __pycache__/
 .venv/
