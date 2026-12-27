@@ -26,15 +26,30 @@ On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 
 ## How it stays live
 
-`.github/workflows/site.yml` runs on GitHub twice an hour, though GitHub often starts it later or skips a turn. It
-fetches new clouds, fires, cyclones, and US warnings and watches, and publishes the site to GitHub Pages. If a
+`.github/workflows/site.yml` runs on GitHub. An outside timer starts it every 30 minutes, because GitHub's own schedule
+comes only every few hours. It fetches new clouds, fires, cyclones, and US warnings and watches, and publishes the site to GitHub Pages. If a
 source is down, the site keeps what it last said, and the menu shows how old it is. US warnings for tornadoes,
 thunderstorms, floods and snow squalls change by the minute, and there is a new radar picture every ten minutes, so
 the page looks for those itself, every three minutes, and for the list of tornado and severe thunderstorm watches
 too.
 
-If nothing is committed for 60 days, GitHub pauses the schedule of a public repository. To start it
-again, open Actions, choose Site, and press Enable workflow.
+The timer is `tools/timer.gs`, which runs in [Google Apps Script](https://script.google.com) under the owner's Google
+account, at no cost. It holds a GitHub token that may do one thing, Actions, in this repository only. To set it up:
+
+1. [Make the token](https://github.com/settings/personal-access-tokens/new?name=website-timer&expires_in=366&actions=write):
+   under Repository access, choose Only select repositories and this one, and leave the rest as it is.
+2. Make a [new script](https://script.google.com/create), and put `tools/timer.gs` in place of what is there.
+3. In Project Settings, under Script Properties, add `GITHUB_TOKEN` with the token as its value. It belongs nowhere else.
+4. Back in the editor, run `setUp`, and allow what Google asks. Google warns that it does not know the script, because it is
+   your own.
+
+A token lasts a year at most, unless it is made without an end. When GitHub no longer takes it, Google writes the owner an email
+that the script fails. Then make a new one and put it in the place of the old one. If the timer stops for another reason,
+run `setUp` again.
+
+Until there is a timer, or if it stops, `.github/workflows/backup.yml` starts the same job when GitHub comes by. If nothing is
+committed for 60 days, GitHub switches that backup off, but not the job itself, so the timer goes on. To switch it
+on again, open Actions, choose Backup timer, and press Enable workflow.
 
 The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
 00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
@@ -125,6 +140,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `tools/update_aigfs.py`: does the same for the weather of AIGFS. `tools/precipitation_type.py` works out for it whether rain, snow, freezing rain or
   ice pellets fall
 - `tools/update_geos.py`: does the same for the forecasts of dust, smoke and air quality, and for the weather of GEOS-FP
+- `tools/timer.gs`: the outside timer that starts all of these every 30 minutes, described above
 - `tools/build_night_lights.py`: rebuilds the night lights from the map of a year
 - `tools/build_outlines.py`: rebuilds the outlines and names from Natural Earth
 
