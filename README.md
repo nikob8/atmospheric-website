@@ -210,6 +210,7 @@ GFS has real maps for every hour, so this can be checked. For four such hours, t
 | --- | --- | --- |
 | Pressure | 0.30 mb | 0.30 mb |
 | Temperature | 0.4 °C | the same |
+| Wind to the east 10 m above the ground | 0.4 m/s | 0.5 m/s |
 | Wind to the east at 500 mb | 0.8 m/s | 1.1 m/s |
 | Height of 500 mb | 2.1 m | 2.2 m |
 | Vorticity at 500 mb | 1.1 × 10⁻⁵/s | 2.0 × 10⁻⁵/s |
