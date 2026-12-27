@@ -13,6 +13,10 @@ export class Timebar {
     const { forecast } = weather, slider = $('time-slider');
     slider.addEventListener('input', () => forecast.go(+slider.value));
     $('time-play').addEventListener('click', () => forecast.play(!forecast.playing));
+    let pointed = false; // after a mouse or a finger has picked a level, the arrow keys are for the time again
+    $('levels').addEventListener('pointerdown', () => { pointed = true; });
+    $('levels').addEventListener('keydown', () => { pointed = false; });
+    $('levels').addEventListener('click', e => { if (pointed && e.target.type === 'radio') $('globe').focus({ preventScroll: true }); });
   }
 
   refresh() {
