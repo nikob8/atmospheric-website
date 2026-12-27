@@ -10,7 +10,8 @@ export class Menu {
    * groups: { name, note, layers }, where note is a function and may be left out. A layer has an id, a name,
    * whether it starts on, and set(on). It may have a note, or a function that returns one; not, the ids of
    * layers it cannot be on together with, which one of the two may say for both; with, the ids of layers that come on when it does; key, a list of [name, colour]; and list(), which returns
-   * { name, detail, at, go } rows to pick from, `at` being the age of what go() uses. Nothing is remembered: every visit starts the same way.
+   * { name, detail, at, go } rows to pick from, `at` being the age of what go() uses. Nothing is remembered: every visit starts the same way, and
+   * autocomplete="off" in index.html keeps browsers from setting the switches back by themselves when somebody returns to the page.
    */
   constructor(groups, changed) {
     this.groups = groups;

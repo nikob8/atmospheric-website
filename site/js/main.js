@@ -47,8 +47,8 @@ function start() {
   const again = () => { frame ||= requestAnimationFrame(draw); };
   const changed = () => { stale = true; again(); };
   const arrived = () => { menu?.refresh(); card.refresh(); forget(); changed(); };
-  /** A place where there was nothing must not open a card by itself later. Weather may still have to arrive. */
-  const forget = () => { if (!weather.on && !radar.wanted && $('card').hidden) card.show(null); };
+  /** A place where there was nothing must not open a card by itself later. Weather or the radar may still have to arrive. */
+  const forget = () => { if (!weather.on && !radar.awaited && $('card').hidden) card.show(null); };
 
   const overlay = new Overlay($('names'));
   const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);

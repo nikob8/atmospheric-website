@@ -365,6 +365,9 @@ export class Radar extends Film {
   get time() { return this.current ? this.picture.time : Date.now(); }
   get current() { return !!this.picture && Date.now() - this.picture.time < LAST; }
 
+  /** Whether the first picture is on its way. */
+  get awaited() { return this.wanted && !this.picture && !this.feed.failed && !this.tried; }
+
   /** Whether it is on the globe, or about to be. */
   get visible() { return this.wanted && !this.hidden && this.current; }
 
@@ -390,7 +393,7 @@ export class Radar extends Film {
   get note() {
     if (!this.wanted) return 'Rain and snow right now, where there are radars';
     if (this.hidden) return 'Hidden while the forecast is for another time';
-    if (!this.picture) return this.feed.failed || this.tried ? 'Not available right now' : 'Loading';
+    if (!this.picture) return this.awaited ? 'Loading' : 'Not available right now';
     if (!this.current) return `No current picture. The last is from ${ago(this.picture.time)}`;
     return `Rain and snow ${ago(this.picture.time)}. Not every place has radars: tap one to see`;
   }
