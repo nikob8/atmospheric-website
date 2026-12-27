@@ -1,4 +1,5 @@
 import { Color, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import { NAMES, describe, ink } from './alerts.js';
 import { Clouds } from './clouds.js';
 import { Controls } from './controls.js';
 import { Cyclones } from './cyclones.js';
@@ -58,11 +59,17 @@ function start() {
   scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, radar.mesh, weather.group, grid.group, outlines.group, fires.group, watches.group, warnings.group, cyclones.group);
 
   const card = new Card(() => { measure(); changed(); }), timebar = new Timebar(weather, radar, () => { measure(); changed(); });
-  /** The fires at a place, or else the watches there, with what the radars see and the weather. Or else only those. */
-  const about = (place, near) => {
+  /**
+   * The warnings and watches at a place, and the small warning that was tapped, with what the radars see and the weather.
+   * Fires go before those that are not urgent. Or else only the radars and the weather.
+   */
+  const about = (place, near, tapped) => {
     const name = where(place);
     return () => {
-      const event = fires.about(place, near) ?? watches.about(place), more = weather.lines(place), seen = radar.about(place, name, more);
+      const alert = describe([...warnings.at(place, tapped), ...watches.at(place)]);
+      const event = (alert?.urgent ? alert : fires.about(place, near)) ?? alert;
+      if (event?.beside) return event; // the weather would be that of another place
+      const more = weather.lines(place), seen = radar.about(place, name, more);
       if (!event) return seen ?? weather.about(place, name);
       const echo = seen ? [seen.title.includes('radar') ? seen.title : `${seen.title} on radar`] : [];
       return { ...event, lines: [...event.lines, ...echo, ...more] };
@@ -84,7 +91,7 @@ function start() {
     tapped(p) {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
       const near = reach / view.scale;
-      card.show(cyclones.about(p, view, reach) ?? warnings.about(p, view, reach) ?? (place && about(place, near)));
+      card.show(cyclones.about(p, view, reach) ?? (place && about(place, near, warnings.tapped(p, view, reach))));
       forget();
       if (!place || $('card').hidden) return;
       const box = $('card').getBoundingClientRect();
@@ -104,9 +111,9 @@ function start() {
   menu = new Menu([
     { name: 'Weather', note: () => weather.forecast.note, layers: [
       forecast('temperature', 'Temperature', '2 m above the ground', { not: ['radar', 'precipitation', 'wind', 'upper'] }),
-      forecast('precipitation', 'Precipitation', 'Rain, snow, freezing rain or ice pellets', { not: ['radar', 'temperature', 'wind', 'upper'] }),
+      forecast('precipitation', 'Precipitation', 'Rain, snow, freezing rain or ice pellets. Comes with pressure and thickness', { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
       forecast('wind', 'Wind', () => aloft('wind'), { not: ['radar', 'temperature', 'precipitation', 'upper'] }),
-      forecast('upper', 'Height, vorticity and wind', () => aloft('upper'), { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
+      forecast('upper', 'Height, vorticity and wind', () => `${aloft('upper')}. Height lines blue up to ${weather.cold / 10} dam, red above`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
       forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
       forecast('thickness', 'Thickness', '1000 to 500 mb, in dam. Blue up to 540, red above', { not: ['upper'], with: ['pressure'] }),
     ] },
@@ -130,10 +137,11 @@ function start() {
         })),
       },
       {
-        id: 'warnings', name: 'US storm warnings', on: true, set: on => { warnings.on = on; card.refresh(); },
-        note: () => `Tornado and severe thunderstorm only. ${warnings.feed.fresh ? `${warnings.list.length || 'None'} in force. ` : ''}${warnings.feed.note}`,
+        id: 'warnings', name: 'US weather warnings', on: true, set: on => { warnings.on = on; card.refresh(); },
+        note: () => `Solid lines: dangerous weather is there or on its way. ${warnings.note}`,
+        key: Object.entries(NAMES).map(([kind, name]) => [name, ink(kind)]),
       },
-      { id: 'watches', name: 'US weather watches', note: () => `Dashed: dangerous weather is possible. ${watches.note}`, on: true, set: on => { watches.on = on; card.refresh(); } },
+      { id: 'watches', name: 'US weather watches', note: () => `Dashed lines in the same colours: dangerous weather is possible. ${watches.note}`, on: true, set: on => { watches.on = on; card.refresh(); } },
     ] },
     { name: 'Map', layers: [
       { id: 'borders', name: 'Country borders', on: true, set: show(['border', 'disputed']) },

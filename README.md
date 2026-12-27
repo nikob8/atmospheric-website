@@ -1,7 +1,7 @@
 # Atmospheric website
 
 An interactive black Earth with the clouds of the past five hours as satellites see them, the rain and snow that
-radars saw in the past two hours, city lights at night, live cyclones, storm watches and warnings, and fires, and a five-day weather
+radars saw in the past two hours, city lights at night, live cyclones, fires, and US weather warnings and watches, and a five-day weather
 forecast. Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
 
 To see it on your own computer, fetch the live files once and start a small web server, because
@@ -10,24 +10,25 @@ browsers block modules opened from disk:
     python3 tools/update_events.py site/data
     python3 -m http.server --directory site
 
-Then open http://localhost:8000. For the clouds, the weather layers and all of the watches, also fetch
-those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
+Then open http://localhost:8000. For the clouds, the weather layers and all of the warnings and watches, also
+fetch those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
 
     python3 -m venv .venv
     .venv/bin/pip install -r tools/requirements.txt
     .venv/bin/python tools/update_clouds.py site/data
     .venv/bin/python tools/update_weather.py site/data/gfs
-    .venv/bin/python tools/update_watches.py site/data
+    .venv/bin/python tools/update_alerts.py site/data
 
 On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 
 ## How it stays live
 
-`.github/workflows/site.yml` runs on GitHub twice an hour. It fetches new clouds, fires, cyclones and
-watches, and publishes the site to GitHub Pages. If a source is down, the site keeps what it last said, and the
-menu shows how old it is. US storm warnings last less than an hour, and there is a new radar picture every
-ten minutes, so the page looks for those itself, every three minutes, and for the list of tornado and severe
-thunderstorm watches too.
+`.github/workflows/site.yml` runs on GitHub twice an hour, though GitHub often starts it later or skips a turn. It
+fetches new clouds, fires, cyclones, and US warnings and watches, and publishes the site to GitHub Pages. If a
+source is down, the site keeps what it last said, and the menu shows how old it is. US warnings for tornadoes,
+thunderstorms, floods and snow squalls change by the minute, and there is a new radar picture every ten minutes, so
+the page looks for those itself, every three minutes, and for the list of tornado and severe thunderstorm watches
+too.
 
 If nothing is committed for 60 days, GitHub pauses the schedule of a public repository. To start it
 again, open Actions, choose Site, and press Enable workflow.
@@ -49,7 +50,7 @@ too, to know how warm the ground is, and disappear after a day without it.
 | Weather | [NOAA GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/), a point every 28 km | Every 3 hours, from now to 5 days ahead. A forecast, not a measurement, also for now. All but temperature and precipitation are kept at every second point. |
 | Precipitation | The same | How much falls at that moment, from 0.1 mm an hour, and as what. Snow is counted as water. For some showers, mostly in the tropics, the model does not say what falls: those are shown as rain, or as snow below 1.5 °C. |
 | Wind, height, vorticity at a level | The same | 850, 700, 500 and 300 mb, and 200 mb for wind. Where the ground is higher than a level in the standard atmosphere, nothing is shown. Vorticity is relative to the Earth, a little smoothed, and coloured so that turning the way storms do is orange in both hemispheres. That fades out within 3° of the equator, where neither way is a storm's. |
-| Pressure, height lines | The same | Ripples of under 1 mb, or 8 m, are smoothed out. Every second height line is stronger and says its height in tens of metres. |
+| Pressure, height lines | The same | Ripples of under 1 mb, or 8 m, are smoothed out. Every second height line is stronger and says its height in tens of metres (dam). The last blue height line is 144 dam at 850 mb, 294 at 700, 552 at 500 and 912 at 300: the numbered line closest to where that level is when the thickness is 540 and the pressure at sea level is normal. |
 | Thickness | The same, the height of 500 mb less that of 1000 mb | A dashed line every 60 m, numbered in tens of metres (dam). The colder the air, the thinner the layer: near sea level, rain often turns into snow around 540, the last blue line. Over high land, 1000 mb is far under the ground and the model makes up the air down there, so the lines are smoothed more. |
 | Clouds | [NOAA GMGSI](https://registry.opendata.aws/noaa-gmgsi/), all the weather satellites over the equator in one infrared picture, a point every 8 km | One an hour, about 40 minutes after the hour. Works by day and night. Clouds are what looks colder than the ground should be by GFS, so low cloud and fog, which are nearly as warm, show faintly or not at all. Nothing is seen near the poles. A picture older than a day is not shown. |
 | Moving clouds | The same, the last five hours in a loop | The pictures are an hour apart. In between, the page moves the clouds the way they went from one picture to the next, so those moments are filled in, not seen. A cloud that grows or fades on the spot does so gradually. About 4 MB to fetch, once an hour. |
@@ -58,8 +59,8 @@ too, to know how warm the ground is, and disappear after a day without it.
 | Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/), VIIRS on NOAA-20 and NOAA-21 | Heat of any kind, so also volcanoes and gas flares. A few hours behind. Low-confidence detections are left out. A dot is a square of about a kilometre, and its card counts the detections in it. |
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
 | Night lights | [NASA Black Marble for 2025](https://doi.org/10.5067/VIIRS/VJ146A4.002), from the VIIRS instrument on NOAA-20, a point every 5 km, or 10 km on phones | Not live: a map of a year of clear nights, so a blackout of a few weeks hardly shows. Gas flares count as lights. Beyond 50° north and south the faintest lights are left out, because aurora looks the same there. Shown only where the sun is down now, and like the clouds, not under the colours of the weather or with a forecast for another time. |
-| US storm warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Tornado and severe thunderstorm warnings only. |
-| US weather watches | The same | Dashed: tornado in red, severe thunderstorm in yellow, hurricane, tropical storm and storm surge in purple, winter storm, cold and freeze in blue, wind on land and at sea in orange, flood in green, and others, such as heat and fire weather, in grey. Neighbouring watches of one colour are drawn as one area, but each tornado or thunderstorm watch by itself. A new one of those is the box that the Storm Prediction Center announced, until the next run of the job brings its counties. A watch that becomes a warning disappears, and is seen again only if it is for tornadoes or severe thunderstorms. Counties from a file older than 12 hours are not shown. |
+| US weather warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Solid lines: dangerous weather is there or on its way. Tornado in red, severe thunderstorm in yellow, hurricane, tropical storm and storm surge in purple, winter storm, cold and freeze in blue, wind on land and at sea in orange, flood in green, and heat and fire weather in pink. Where lines run together, the one shown is the more urgent, in that order. Tornado, thunderstorm, flash flood, flood and snow squall warnings, and those for the extreme wind of a hurricane, are for a small area each, and the page asks for them every three minutes. Without an answer they disappear after an hour. Those for a river say how high the flood is expected to be. The others go by county, and neighbouring ones of one colour are drawn as one area. Rivers and counties are as old as the last run of the job, and not shown from a file older than 12 hours. High surf, dust and short warnings at sea are left out. |
+| US weather watches | The same | Dashed lines in the same colours: dangerous weather is possible, hours or days from now. Drawn as the warnings by county are, but each tornado or thunderstorm watch by itself. A new one of those is the box that the Storm Prediction Center announced, until the next run of the job brings its counties. A watch that becomes a warning turns into a solid line. |
 
 None of these are for safety decisions.
 
@@ -82,7 +83,8 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/menu.js`: the menu, and the card that opens when something is tapped
 - `site/js/view.js`: where the camera is, and the maths between the screen and the Earth
 - `site/js/controls.js`: mouse, touch and keyboard
-- `site/js/fires.js`, `cyclones.js`, `warnings.js`, `watches.js`: the live layers, each with a `feed.js`
+- `site/js/fires.js`, `cyclones.js`, `warnings.js`, `watches.js`: the live layers, each with a `feed.js`. `alerts.js` has what
+  warnings and watches share: their colours, their outlines and what the card says
 - `site/js/radar.js`: the radar layer. `radar-tiles.js` fetches its pictures and turns their colours back into numbers
 - `site/js/clouds.js`, `nightlights.js`: pictures of the whole Earth, drawn with `picture.js`
 - `site/js/film.js`: the clock of a loop of the past hours, which the clouds and the radar have, and how to stop it
@@ -93,7 +95,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
-- `tools/update_watches.py`: fetches the counties of the US weather watches, and joins them
+- `tools/update_alerts.py`: fetches the counties and rivers of the US weather warnings and watches, and joins them
 - `tools/update_clouds.py`: fetches the satellite pictures of the last hours, and finds the clouds in them and how they move
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it
 - `tools/build_night_lights.py`: rebuilds the night lights from the map of a year
@@ -113,7 +115,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 Call `changed()` whenever something should be drawn again. Nothing is drawn while nothing changes.
 
 Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 daylight, 1.5 clouds, 1.7 radar, 2 to 4 fields, 5 grid,
-10 to 13 outlines, 20 points, 21 storm lines, watches and warnings. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
+10 to 13 outlines, 20 points, just above 20 watches and then warnings, 21 storm tracks. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
 
 - **A field on a latitude and longitude grid**, such as a weather model, is a `surface()` with the
   data as a texture. Its shader gets the point on the Earth for every pixel, poles included.
@@ -122,7 +124,7 @@ Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 day
   disappear over a bright field.
 - **A picture that goes once around the Earth** is a `surface()` too, with `look()` from `picture.js`, which
   keeps it calm from far away and smooth from close by.
-- **Outlines and tracks** are `lineMesh()`.
+- **Outlines and tracks** are `lineMesh()`. Lines mix their colours where they cross, unless they are `over`, as the warnings are.
 - **Many small points**, such as fires, are `dotMesh()`. It hides the ones behind the Earth, which
   ordinary three.js points do not.
 - **Words and symbols** are drawn flat, by an object with `visible(view)` and `paint(pen, view, taken)`

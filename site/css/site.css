@@ -74,6 +74,8 @@ li button:hover span { color: var(--ink); }
 label { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 46px; padding: 7px 0; cursor: pointer; }
 label + label { border-top: 1px solid var(--line); }
 label small { display: block; font-size: 14px; color: var(--quiet); }
+label .colors { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.colors span::before { content: ""; display: inline-block; width: 12px; margin-right: 5px; border-top: 2px solid var(--color); vertical-align: 4px; }
 
 input[type=checkbox] {
   appearance: none; flex: none; position: relative; margin: 0; width: 36px; height: 20px;
@@ -164,7 +166,8 @@ main:has(#globe:focus-visible)::after {
 
 @media (min-width: 700px) and (min-height: 421px) { #menu { max-height: calc(100% - 2 * var(--edge) - 132px); } }
 @media (min-width: 1240px) { #film { margin: -10px 0 -20px -2px; gap: 6px; } #time { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } #readout { max-width: calc(50vw - var(--edge) - 240px); white-space: normal; } }
-@media (max-width: 440px) { #film, #readout { font-size: 14px; } #readout { white-space: normal; margin-right: -16px; } }
+@media (max-width: 440px) { #film, #readout { font-size: 14px; } #readout { white-space: normal; margin-right: -16px; } #time:not([hidden]) ~ #readout { min-height: 2.8em; } }
 @media (max-width: 360px) { #time p, #film, #readout, #levels { font-size: 14px; } #levels label { min-width: 32px; padding: 0 4px; } }
-@media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { display: block; max-height: calc(100vh - 208px); overflow-y: auto; } #foot > #card { min-height: 64px; } }
+@media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { max-height: calc(100vh - 208px); overflow-y: auto; }
+  #foot > #card { min-height: 64px; } #card > * { flex: none; } #card-lines { overflow: visible; } #card-close { position: sticky; top: -10px; right: auto; order: -1; align-self: flex-end; margin: -10px -46px -34px 0; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

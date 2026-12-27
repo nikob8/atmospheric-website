@@ -444,7 +444,7 @@ export class Radar extends Film {
     const when = `Radar picture of ${clock(picture.time)}`;
     if (!seen) return { title: 'No radar here', lines: ['Rain or snow here would not show.', name, ...more], link };
     const { dbz, kind, unsure, absent } = seen;
-    if (absent) return { title: 'Radar is loading', lines: [name, when, ...more], link };
+    if (absent) return { title: 'The radar picture is loading', lines: [name, when, ...more], link };
     if (unsure) return { title: 'Nothing on radar', lines: ['There may be no radar here.', name, when, ...more], link };
     if (dbz <= RAIN.low) return { title: 'No rain or snow on radar', lines: [name, when, ...more], link };
     const how = ['Very light', 'Light', 'Moderate', 'Heavy', 'Very heavy'][[20, 30, 40, 50].filter(from => dbz >= from).length];
