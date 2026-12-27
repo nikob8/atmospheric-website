@@ -7,7 +7,7 @@ import { surface } from './surface.js';
 
 export class NightLights {
   state = '';
-  hidden = false; // by the weather, for the menu
+  hidden = false; // by the weather or the radar, for the menu
   mesh = surface({
     order: .5, uniforms: { map: { value: null }, shown: { value: 0 }, sun: shared.sun, scale: shared.scale },
     paint: `
@@ -58,11 +58,11 @@ export class NightLights {
   }
 
   get note() {
-    if (this.wanted && this.hidden) return 'Hidden while the weather forecast is showing';
+    if (this.wanted && this.hidden) return 'Hidden under the forecast and the radar, whose colours they look like';
     return this.failed ? 'Not available right now' : this.state || 'Cities where it is night now';
   }
 
-  /** hidden: whether the weather is over them, whose colours they would mix with. Returns true while they are fading. */
+  /** hidden: whether the weather or the radar is over them, whose colours they would mix with. Returns true while they are fading. */
   update(dt, hidden) {
     this.hidden = hidden;
     const { shown, map } = this.mesh.material.uniforms, now = shown.value, goal = this.wanted && !hidden && map.value ? 1 : 0;

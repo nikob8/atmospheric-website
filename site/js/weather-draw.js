@@ -1,9 +1,9 @@
 // How the weather is drawn: the colours of each field, and lines through equal
 // values. weather.js decides what shows, and forecast.js has the numbers.
 
-import { ClampToEdgeWrapping, DataTexture, LinearFilter, Vector2 } from 'three';
+import { Vector2 } from 'three';
 import { DAYLIGHT, shared } from './lines.js';
-import { Ramp } from './ramp.js';
+import { Ramp, stack } from './ramp.js';
 import { surface } from './surface.js';
 
 // Near black at freezing: blues below it and reds above it.
@@ -38,16 +38,7 @@ export const KINDS = [
   { name: 'Freezing rain', ramp: falling([74, 14, 36], [184, 34, 88], [246, 104, 150]) },
   { name: 'Ice pellets', ramp: falling([48, 28, 92], [126, 86, 208], [186, 156, 248]) },
 ];
-/** Their colours in one picture, a row for each. */
-const kinds = (() => {
-  const rows = KINDS.map(kind => kind.ramp.map.image), texels = new Uint8Array(rows[0].data.length * rows.length);
-  rows.forEach((row, i) => texels.set(row.data, i * row.data.length));
-  const map = new DataTexture(texels, rows[0].width, rows.length);
-  map.minFilter = map.magFilter = LinearFilter;
-  map.wrapS = map.wrapT = ClampToEdgeWrapping;
-  map.needsUpdate = true;
-  return map;
-})();
+const kinds = stack(KINDS.map(kind => kind.ramp));
 
 const QUICK = `
   vec4 smoothed(sampler2D map, vec2 at) { // in four looks, each a blend of four points by the graphics card

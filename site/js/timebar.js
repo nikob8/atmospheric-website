@@ -1,5 +1,5 @@
 // The bar that picks a time of the forecast, the key to the colours, and the
-// picker for a level. They show only while a weather layer needs them.
+// picker for a level. They show only while a layer needs them.
 
 const $ = id => document.getElementById(id);
 const make = (tag, text = '', props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
@@ -7,9 +7,9 @@ const day = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric',
 const hour = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
 
 export class Timebar {
-  /** moved() is called when one of them appears, goes away or changes size. */
-  constructor(weather, moved) {
-    Object.assign(this, { weather, moved, layout: JSON.stringify([false, null, null]) });
+  /** moved() is called when one of them appears, goes away or changes size. The radar has a key too. */
+  constructor(weather, radar, moved) {
+    Object.assign(this, { weather, radar, moved, layout: JSON.stringify([false, null, null]) });
     const { forecast } = weather, slider = $('time-slider');
     slider.addEventListener('input', () => forecast.go(+slider.value));
     $('time-play').addEventListener('click', () => forecast.play(!forecast.playing));
@@ -21,7 +21,7 @@ export class Timebar {
 
   refresh() {
     const { forecast } = this.weather, show = this.weather.on && forecast.usable, slider = $('time-slider');
-    const key = show ? this.weather.key : null, levels = show ? this.weather.levels : null, was = this.layout;
+    const key = (show ? this.weather.key : null) ?? this.radar.key, levels = show ? this.weather.levels : null, was = this.layout;
     this.layout = JSON.stringify([show, key, levels]);
     if (this.layout !== was) {
       $('time').hidden = !show;
