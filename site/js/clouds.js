@@ -18,6 +18,7 @@ const image = (words, format) => picture(new Blob([Uint8Array.from(atob(words), 
 
 export class Clouds {
   hidden = false; // by the weather, for the menu
+  paused = false; // by the radar, which shows how it is now: only the newest picture, and no film
   waits = true;   // with the film, while nobody would see it
   time = null;    // of the newest picture
   later = null;   // a newer one, which waits for the hours before it while a film is on the globe
@@ -119,7 +120,7 @@ export class Clouds {
   }
 
   /** Whether there is a film on the globe, running or stopped. */
-  get ready() { return this.mesh.visible && this.filming && this.steps.length > 0; }
+  get ready() { return this.mesh.visible && this.filming && !this.paused && this.steps.length > 0; }
 
   /** Whether it moves, so that frames are needed even when nothing else changes. */
   get playing() { return this.ready && (this.held === null || this.film !== this.place(this.held)); }
@@ -184,7 +185,7 @@ export class Clouds {
   update(dt, hidden, coming) {
     const waited = this.waits;
     this.hidden = hidden;
-    this.waits = hidden || coming;
+    this.waits = hidden || coming || this.paused;
     if (waited && !this.waits) this.check();
     const shown = this.mesh.material.uniforms.shown, now = shown.value;
     const goal = this.wanted && !hidden && this.time && Date.now() - this.time < LAST ? 1 : 0;
@@ -204,7 +205,7 @@ export class Clouds {
 
   /** How old the clouds on the globe are, for the line under it while the film runs. */
   get words() {
-    if (!this.ready) return '';
+    if (!this.ready || this.hidden) return '';
     const minutes = Math.round((Date.now() - this.moment) / 600000) * 10;
     return `Clouds ${minutes < 60 ? '' : `${Math.floor(minutes / 60)} h `}${`${minutes % 60}`.padStart(2, '0')} min ago`;
   }
@@ -213,6 +214,7 @@ export class Clouds {
   get filmNote() {
     if (!this.filming) return 'The past 3 hours in a loop';
     if (!this.wanted) return 'Switch on Clouds to see them';
+    if (this.paused) return 'Waits while Radar is on, which shows only how it is now';
     if (!this.time || this.hidden || Date.now() - this.time > LAST) return ''; // the note of the clouds says why
     if (!this.steps.length) return this.busy || !this.tried ? 'Loading' : 'Not available right now';
     const hours = Math.round((this.time - this.steps[0].time) / HOUR), span = hours > 1 ? `${hours} hours` : 'hour';

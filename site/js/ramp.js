@@ -35,3 +35,14 @@ export class Ramp {
     return `linear-gradient(to right, ${shades.join(', ')})`;
   }
 }
+
+/** Several scales as one picture for a shader, a row for each, from the top down. */
+export function stack(ramps) {
+  const rows = ramps.map(ramp => ramp.map.image), texels = new Uint8Array(rows[0].data.length * rows.length);
+  rows.forEach((row, i) => texels.set(row.data, i * row.data.length));
+  const map = new DataTexture(texels, SIZE, rows.length);
+  map.minFilter = map.magFilter = LinearFilter;
+  map.wrapS = map.wrapT = ClampToEdgeWrapping;
+  map.needsUpdate = true;
+  return map;
+}

@@ -12,6 +12,7 @@ import { Names } from './names.js';
 import { NightLights } from './nightlights.js';
 import { Outlines } from './outlines.js';
 import { Overlay } from './overlay.js';
+import { Radar } from './radar.js';
 import { body } from './surface.js';
 import { Timebar } from './timebar.js';
 import { View } from './view.js';
@@ -46,22 +47,25 @@ function start() {
   const changed = () => { stale = true; again(); };
   const arrived = () => { menu?.refresh(); card.refresh(); forget(); changed(); };
   /** A place where there was nothing must not open a card by itself later. Weather may still have to arrive. */
-  const forget = () => { if (!weather.on && $('card').hidden) card.show(null); };
+  const forget = () => { if (!weather.on && !radar.wanted && $('card').hidden) card.show(null); };
 
   const overlay = new Overlay($('names'));
   const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);
   const fires = new Fires(arrived), cyclones = new Cyclones(arrived), warnings = new Warnings(arrived), watches = new Watches(arrived);
   const weather = new Weather(arrived, () => card.refresh());
+  const radar = new Radar(arrived);
   const clouds = new Clouds(arrived), lights = new NightLights(COARSE || renderer.capabilities.maxTextureSize < 8192, arrived);
-  scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, weather.group, grid.group, outlines.group, fires.group, watches.group, warnings.group, cyclones.group);
+  scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, radar.mesh, weather.group, grid.group, outlines.group, fires.group, watches.group, warnings.group, cyclones.group);
 
-  const card = new Card(() => { measure(); changed(); }), timebar = new Timebar(weather, () => { measure(); changed(); });
-  /** The fires at a place, or else the watches there, and its weather. */
+  const card = new Card(() => { measure(); changed(); }), timebar = new Timebar(weather, radar, () => { measure(); changed(); });
+  /** The fires at a place, or else the watches there, with what the radars see and the weather. Or else only those. */
   const about = (place, near) => {
     const name = where(place);
     return () => {
-      const event = fires.about(place, near) ?? watches.about(place);
-      return event ? { ...event, lines: [...event.lines, ...weather.lines(place)] } : weather.about(place, name);
+      const event = fires.about(place, near) ?? watches.about(place), more = weather.lines(place), seen = radar.about(place, name, more);
+      if (!event) return seen ?? weather.about(place, name);
+      const echo = seen ? [seen.title.includes('radar') ? seen.title : `${seen.title} on radar`] : [];
+      return { ...event, lines: [...event.lines, ...echo, ...more] };
     };
   };
   let moving = 0;
@@ -99,13 +103,14 @@ function start() {
   const aloft = id => { const where = weather.where(id); return `${where[0].toUpperCase()}${where.slice(1)}`; };
   menu = new Menu([
     { name: 'Weather', note: () => weather.forecast.note, layers: [
-      forecast('temperature', 'Temperature', '2 m above the ground', { not: ['precipitation', 'wind', 'upper'] }),
-      forecast('precipitation', 'Precipitation', 'Rain, snow, freezing rain or ice pellets', { not: ['temperature', 'wind', 'upper'] }),
-      forecast('wind', 'Wind', () => aloft('wind'), { not: ['temperature', 'precipitation', 'upper'] }),
-      forecast('upper', 'Height, vorticity and wind', () => aloft('upper'), { not: ['temperature', 'precipitation', 'wind', 'pressure'] }),
+      forecast('temperature', 'Temperature', '2 m above the ground', { not: ['radar', 'precipitation', 'wind', 'upper'] }),
+      forecast('precipitation', 'Precipitation', 'Rain, snow, freezing rain or ice pellets', { not: ['radar', 'temperature', 'wind', 'upper'] }),
+      forecast('wind', 'Wind', () => aloft('wind'), { not: ['radar', 'temperature', 'precipitation', 'upper'] }),
+      forecast('upper', 'Height, vorticity and wind', () => aloft('upper'), { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
       forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
     ] },
     { name: 'Live', layers: [
+      { id: 'radar', name: 'Radar', note: () => radar.note, on: false, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },
       { id: 'clouds', name: 'Clouds', note: () => clouds.note, on: true, set: on => { clouds.on = on; } },
       { id: 'cloudfilm', name: 'Moving clouds', note: () => clouds.filmNote, on: !matchMedia('(prefers-reduced-motion: reduce)').matches, set: on => { clouds.moving = on; } },
       { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: false, set: on => { fires.on = on; card.refresh(); } },
@@ -192,7 +197,7 @@ function start() {
   }
   function read() {
     const place = pointer && view.unproject(...pointer);
-    return place ? [where(place), weather.read(place)].filter(Boolean).join(' · ') : hint;
+    return place ? [where(place), radar.read(place), weather.read(place)].filter(Boolean).join(' · ') : hint;
   }
 
   /** Whether weather colours, which have drawing order 2, are over what the Earth looks like at some time, or weather of another time is. */
@@ -225,10 +230,12 @@ function start() {
     grid.update(view);
     fires.update(view);
     moving = weather.update(view, dt, now, moving) || moving;
-    for (const [layer, time] of [[clouds, clouds.time], [lights, Date.now()]]) { // after the weather, which decides
+    radar.look(view);
+    for (const [layer, time] of [[radar, radar.time], [clouds, clouds.time], [lights, Date.now()]]) { // after the weather, which decides
       const before = layer.hidden;
-      moving = layer.update(dt, covered(time), weather.coming) || moving;
-      if (layer.hidden !== before) menu.refresh();
+      moving = layer.update(dt, covered(time) || layer === lights && radar.visible, weather.coming) || moving;
+      clouds.paused = radar.visible;
+      if (layer.hidden !== before) { menu.refresh(); card.refresh(); }
     }
     if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, names]); }
     renderer.render(scene, camera);
@@ -285,9 +292,10 @@ function start() {
   canvas.addEventListener('webglcontextrestored', changed);
   setInterval(() => { // the sun moves, warnings run out, and storms end
     const over = [warnings, watches, cyclones].map(layer => layer.expire()).includes(true);
-    if (over || daylight.on || lights.on || clouds.wanted) changed();
+    if (over || daylight.on || lights.on || clouds.wanted || radar.wanted) changed();
     lights.check();
     clouds.check();
+    radar.work();
     weather.forecast.clock();
     menu.refresh();
     card.refresh();
