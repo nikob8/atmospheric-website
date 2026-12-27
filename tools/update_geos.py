@@ -6,7 +6,7 @@
 
 Needs no keys. The two models are GEOS-FP, which starts anew at 00 and 12 UTC and arrives 9 to 15 hours later, and
 GEOS-CF, which starts at 09 UTC and arrives 11 hours later. Each has its own folder, geos-fp and geos-cf, which stays
-as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is about 800 MB to
+as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is 1.1 or 1.3 GB to
 download for GEOS-FP and 230 MB for GEOS-CF, of files that are a hundred times as large: only the fields below are read.
 
 <model>/index.json
@@ -42,7 +42,7 @@ from update_weather import KINDS, UTC, amount, held, pack, renew
 SOURCE = 'https://portal.nccs.nasa.gov/datashare/gmao/'
 HEIGHT = 721  # points from pole to pole, a quarter of a degree apart
 AT_ONCE = 8  # files to read side by side
-PATIENCE = 200  # seconds for one model, so that the other gets its turn when the server is slow
+PATIENCE = 200 if os.environ.get('GITHUB_ACTIONS') else 3600  # seconds for one model: there, the other must get its turn when the server is slow
 LATE = dt.timedelta(days=3)  # a forecast this old means more than a bad day at NASA
 # file: with when the run started and when the numbers are for. Runs of GEOS-FP at 06 and 18 are too short to use, and the
 # one at 00 is long enough to last until the next. hours: of a run, from the first that is not over when it arrives.
@@ -207,7 +207,7 @@ def sky(model, run, folder, hour):
         pressure, ground = regrid(numbers(file, 'SLP', 'Pa') / 100), regrid(numbers(file, 'PHIS', 'm+2 s-2') / 9.80665)
         for level in (*weather.LEVELS, weather.JET):
             wind = [numbers(file, part, 'm s-1', level) for part in 'UV']
-            winds[level] = [regrid(fill(part)) for part in wind]
+            winds[level] = [regrid(fill(part, weather.blur)) for part in wind]  # not around a pole, where east is another way for each point
             if level != weather.JET:
                 heights[level], spins[level] = regrid(fill(numbers(file, 'H', 'm', level))), regrid(fill(spin(*wind)))
     hours = []
@@ -236,15 +236,15 @@ def regrid(values):
     return across[top] * (1 - y) + across[top + 1] * y
 
 
-def fill(values):
+def fill(values, mean=weather.broad):
     """Without gaps, which are where a level is under the ground: there, the mean of the closest points that have a value."""
     import numpy as np
     gaps = np.isnan(values)
     for reach in (1, 2, 4, 8, 16, 32, 64):
         if not gaps.any():
             break
-        there = weather.blur((~gaps).astype(float), reach)
-        near = weather.blur(np.where(gaps, 0, values), reach) / np.maximum(there, 1e-9)
+        there = mean((~gaps).astype(float), reach)
+        near = mean(np.where(gaps, 0, values), reach) / np.maximum(there, 1e-9)
         values = np.where(gaps & (there > 1e-6), near, values)
         gaps = np.isnan(values)
     return values

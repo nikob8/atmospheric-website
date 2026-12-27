@@ -191,8 +191,8 @@ function start() {
     return { on: true, what: past.ready && (!ahead() || used !== forecast) ? [past] : ahead() ? [forecast] : [] };
   }
   addEventListener('keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio' && e.key !== 'm') return; // the arrows pick a level or a model there
-    if (e.key === 'm' && !e.repeat && ahead() && weather.forecast.choices) weather.forecast.pick();
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio' && e.key.toLowerCase() !== 'm') return; // the arrows pick a level or a model there
+    if (e.key.toLowerCase() === 'm' && !e.repeat && ahead() && weather.forecast.choices) weather.forecast.pick();
     const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (way ? !step(way) : e.key !== ' ' || e.target.matches('button, input:not([type=range]), a')) return; // Space presses those
     if (!way && !e.repeat) {

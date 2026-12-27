@@ -45,7 +45,7 @@ time at a time, 90 to 450 kB for each layer. No server is needed for this. GitHu
 Dust, smoke and air quality come from two models of NASA. GEOS-FP makes a new forecast at 00 and 12 UTC, which is there
 9 to 15 hours later, and GEOS-CF one at 09 UTC, which is there about 11 hours later. GEOS-FP also has the weather, to compare
 with GFS. NASA's files for one forecast add up to hundreds of gigabytes, but its server also gives out parts of a file, so the
-job downloads about 800 and 230 MB and shrinks them to about 110 and 32 MB. The two models do not wait for each other or for GFS. NASA calls these forecasts experimental, and
+job downloads 1.1 to 1.3 GB and 230 MB, and shrinks them to about 110 and 32 MB. The two models do not wait for each other or for GFS. NASA calls these forecasts experimental, and
 [made for research](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/): they can come late or
 stay away for a day. The site then keeps the last one and says how old it is, and the job fails only when one is three days old.
 `MODELS` in `tools/update_geos.py` has the addresses.
@@ -83,7 +83,7 @@ None of these are for safety decisions.
 | --- | --- |
 | Left, right | One picture back or on, and stop there. The radar goes in steps of ten minutes, the clouds from one satellite picture to the next, an hour apart, and the forecast in steps of three hours. While Radar is on, the clouds follow it. With pressure lines and clouds or radar together, it is one line of time: right from the newest picture goes into the forecast, and left from now goes into the past hours. |
 | Space | Pause whatever is playing, or play again what was last used |
-| M | Take the weather from the other model, GFS or GEOS-FP, at the same time and place |
+| M | Take the weather from the other model, GFS or GEOS-FP, at the same time and place. If that model ends before then, its last time shows |
 | Up, down, and Shift with left or right | Turn the globe. When nothing can play, left and right do so without Shift |
 | +, −, 0 | Zoom in, zoom out, and the whole globe |
 | Enter | What is in the middle of the globe |

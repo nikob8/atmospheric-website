@@ -121,7 +121,8 @@ export class Forecast {
   times = [];          // that all the models in use have, in milliseconds
   first = 0;           // the time nearest now, and the last to offer
   last = 0;
-  wanted = 0;          // the time that was asked for
+  wanted = 0;          // the one to show
+  asked = null;        // the time that the reader went to, in milliseconds, which one of the models may not have
   shown = null;        // { name, time, centres, fields } of the time that is showing
   before = null;       // the same of the one it is fading in over,
   mixed = 1;           // and how far that is
@@ -177,7 +178,7 @@ export class Forecast {
     this.source = weather;
     const used = this.models.filter(model => this.used(model) && model.usable), key = used.map(({ id, index }) => `${id} ${index.updated} ${index.hours}`).join();
     if (!used.length || key === this.key) return;
-    const time = this.times[this.wanted], now = this.wanted === this.first;
+    const time = this.asked ?? this.times[this.wanted], now = this.wanted === this.first;
     this.key = key;
     this.times = [...used[0].hours.keys()].filter(time => used.every(model => model.hours.has(time)));
     this.first = this.wanted = 0;
@@ -229,6 +230,7 @@ export class Forecast {
   go(i) {
     this.playing = false;
     this.wanted = Math.min(this.last, Math.max(this.first, i));
+    this.asked = this.times[this.wanted];
     this.moved = performance.now();
     this.expect();
     this.changed();
@@ -293,7 +295,7 @@ export class Forecast {
       this.cache.set(name, loading);
       this.unpacker ??= new Unpacker();
       this.unpacker.unpack(new URL(`../data/${name}.bin`, import.meta.url).href, shape).then(data => {
-        if (here()) this.cache.set(name, Object.assign(new Field(kind, shape, data), { used: performance.now() }));
+        if (here()) this.cache.set(name, Object.assign(new Field(kind, shape, data), { model, used: performance.now() }));
       }).catch(error => {
         console.warn(error);
         if (!here()) return;
@@ -336,6 +338,7 @@ export class Forecast {
     if (this.playing && shown?.name === name(this.wanted)) {
       if (this.wanted === this.last) { this.playing = false; return; }
       this.wanted++;
+      this.asked = this.times[this.wanted];
       this.expect();
     }
     const time = this.times[this.wanted], kinds = [...this.kinds], fields = Object.fromEntries(kinds.map(kind => [kind, this.field(kind, time)]));
@@ -373,8 +376,11 @@ export class Forecast {
     this.forget(name => names.has(name));
   }
 
-  /** Whether a kind is showing, or cannot be for now. */
-  settled(kind) { return !this.shown || !!this.shown.fields[kind] || this.broken(kind, this.times[this.wanted]); }
+  /** Whether a kind is showing, from the right model, or cannot be for now. */
+  settled(kind) { return !this.shown || this.shown.fields[kind]?.model === this.owner(kind) || this.broken(kind, this.times[this.wanted]); }
+
+  /** The names of the models that what is showing is from. After another one was picked, that takes a moment to change. */
+  get names() { return this.models.filter(model => Object.values(this.shown?.fields ?? {}).some(field => field?.model === model)).map(({ name }) => name); }
 
   /** The two fields to draw for a kind, and how far the first has turned into the second. Or null. */
   pair(kind) {
