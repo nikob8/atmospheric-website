@@ -20,8 +20,9 @@ export class Feed {
 
   /**
    * url: from this folder, or a full address. take(data) receives each new version, which says when it was
-   * made in `updated` or `generated_at`. changed() is called after every try. It asks again every so many
-   * `minutes`, and after `good` minutes without news it stops saying what is and is not happening.
+   * made in `updated` or `generated_at`, or else counts as made just now. changed() is called after every try.
+   * It asks again every so many `minutes`, and after `good` minutes without news it stops saying what is and
+   * is not happening.
    */
   constructor(url, take, changed, minutes = 10, good = 180) {
     Object.assign(this, { url: new URL(url, import.meta.url), take, changed, every: minutes * 60000, good: good * 60000 });
@@ -45,7 +46,7 @@ export class Feed {
       const data = await answer.json();
       this.last = Date.now();
       this.failed = false;
-      const updated = data.updated ?? data.generated_at, stamp = `${updated} ${Object.keys(data.fields ?? {})}`; // a forecast may be made again with more in it
+      const updated = data.updated ?? data.generated_at ?? new Date().toISOString(), stamp = `${updated} ${Object.keys(data.fields ?? {})}`; // a forecast may be made again with more in it
       if (stamp !== this.stamp) {
         await this.take(data);
         this.stamp = stamp;

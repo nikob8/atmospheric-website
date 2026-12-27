@@ -16,6 +16,7 @@ import { body } from './surface.js';
 import { Timebar } from './timebar.js';
 import { View } from './view.js';
 import { Warnings } from './warnings.js';
+import { about as watched, otherWatches, stormWatches } from './watches.js';
 import { Weather } from './weather.js';
 
 const $ = id => document.getElementById(id);
@@ -48,17 +49,18 @@ function start() {
   const overlay = new Overlay($('names'));
   const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);
   const fires = new Fires(arrived), cyclones = new Cyclones(arrived), warnings = new Warnings(arrived);
+  const boxes = stormWatches(arrived), watches = otherWatches(arrived);
   const weather = new Weather(arrived, () => card.refresh());
   const clouds = new Clouds(arrived), lights = new NightLights(COARSE || renderer.capabilities.maxTextureSize < 8192, arrived);
-  scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, weather.group, grid.group, outlines.group, fires.group, warnings.group, cyclones.group);
+  scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, weather.group, grid.group, outlines.group, fires.group, watches.group, boxes.group, warnings.group, cyclones.group);
 
   const card = new Card(() => { measure(); changed(); }), timebar = new Timebar(weather, () => { measure(); changed(); });
-  /** The fires at a place, or else its weather. */
+  /** The fires at a place, or else the watches there, and its weather. */
   const about = (place, near) => {
     const name = where(place);
     return () => {
-      const fire = fires.about(place, near);
-      return fire ? { ...fire, lines: [...fire.lines, ...weather.lines(place)] } : weather.about(place, name);
+      const event = fires.about(place, near) ?? watched(place, boxes, watches);
+      return event ? { ...event, lines: [...event.lines, ...weather.lines(place)] } : weather.about(place, name);
     };
   };
   let moving = 0;
@@ -92,6 +94,7 @@ function start() {
 
   const show = kinds => on => { for (const kind of kinds) outlines.hidden[on ? 'delete' : 'add'](kind); };
   const forecast = (id, name, note, more) => ({ id, name, note, on: false, set: on => { weather.set(id, on); timebar.refresh(); card.refresh(); }, ...more });
+  const watch = (id, name, what, from) => ({ id, name, on: true, set: on => { from.on = on; card.refresh(); }, note: () => `${what} ${from.feed.fresh ? `${from.count || 'None'} in force. ` : ''}${from.feed.note}` });
   const aloft = id => { const where = weather.where(id); return `${where[0].toUpperCase()}${where.slice(1)}`; };
   menu = new Menu([
     { name: 'Weather', note: () => weather.forecast.note, layers: [
@@ -122,6 +125,8 @@ function start() {
         id: 'warnings', name: 'US storm warnings', on: true, set: on => { warnings.on = on; card.refresh(); },
         note: () => `Tornado and severe thunderstorm. ${warnings.feed.fresh ? `${warnings.list.length || 'None'} in force. ` : ''}${warnings.feed.note}`,
       },
+      watch('stormwatches', 'US storm watches', 'Dashed: tornadoes or severe thunderstorms are possible.', boxes),
+      watch('watches', 'Other US watches', 'Flood, winter storm, wind and others, but not the warnings for those.', watches),
     ] },
     { name: 'Map', layers: [
       { id: 'borders', name: 'Country borders', on: true, set: show(['border', 'disputed']) },
@@ -279,7 +284,7 @@ function start() {
   new ResizeObserver(resize).observe(canvas);
   canvas.addEventListener('webglcontextrestored', changed);
   setInterval(() => { // the sun moves, warnings run out, and storms end
-    const over = [warnings.expire(), cyclones.expire()].includes(true);
+    const over = [warnings, boxes, watches, cyclones].map(layer => layer.expire()).includes(true);
     if (over || daylight.on || lights.on || clouds.wanted) changed();
     lights.check();
     clouds.check();
