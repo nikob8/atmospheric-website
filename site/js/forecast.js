@@ -4,6 +4,7 @@
 
 import { ClampToEdgeWrapping, DataTexture, HalfFloatType, LinearFilter, RGBAFormat, RGFormat, RedFormat, RepeatWrapping, UnsignedByteType } from 'three';
 import { Feed, clock } from './feed.js';
+import { memory } from './memory.js';
 
 const HOUR = 3600000, AHEAD = 120 * HOUR;
 const FADE = .25;  // seconds from one time to the next
@@ -15,10 +16,11 @@ const AT_ONCE = 3; // times to fetch side by side, so that the wanted one does n
 const LINES = /^(pressure|height|thickness)/; // calmer without raising their peaks
 
 // The models. id: the folder of their files, which tools/update_weather.py and update_geos.py make and describe. kinds: the
-// fields to take from them, and all others are from the first. good: the hours after their start until a newer one is due.
+// fields that only they have. weather: whether they have all the others too, so that the reader can pick one of these models.
+// good: the hours after their start until a newer one is due.
 const MODELS = [
-  { id: 'gfs', name: 'GFS', good: 14 },
-  { id: 'geos-fp', name: 'GEOS-FP', kinds: ['haze'], good: 30 },
+  { id: 'gfs', name: 'GFS', kinds: [], weather: true, good: 14 },
+  { id: 'geos-fp', name: 'GEOS-FP', kinds: ['haze'], weather: true, good: 30 },
   { id: 'geos-cf', name: 'GEOS-CF', kinds: ['pm25', 'ozone', 'no2', 'so2', 'co'], good: 38 },
 ];
 
@@ -108,6 +110,9 @@ class Model {
 
   /** Whether some of it is still to come. */
   get usable() { return this.index !== null && [...this.hours.keys()].at(-1) > Date.now() - 1.5 * HOUR; }
+
+  /** Whether it has weather to show. Its index may be from before it had any. */
+  get able() { return this.usable && !!this.index.centres; }
 }
 
 export class Forecast {
@@ -116,21 +121,48 @@ export class Forecast {
   times = [];          // that all the models in use have, in milliseconds
   first = 0;           // the time nearest now, and the last to offer
   last = 0;
-  wanted = 0;          // the time that was asked for
+  wanted = 0;          // the one to show
+  asked = null;        // the time that the reader went to, in milliseconds, which one of the models may not have
   shown = null;        // { name, time, centres, fields } of the time that is showing
   before = null;       // the same of the one it is fading in over,
   mixed = 1;           // and how far that is
   playing = false;
-  made = 0;            // how often a newer forecast has taken over from one
+  made = 0;            // how often another forecast, a newer one or that of another model, has taken over from one
 
   /** changed() asks for a new frame; turned() says that another time is showing. */
   constructor(changed, turned) {
     Object.assign(this, { changed, turned });
-    this.models = MODELS.map(about => new Model(about, (model, again) => this.take(model, again), changed));
+    this.models = MODELS.map(about => new Model(about, (model, again) => this.take(model, again), () => { this.align(); changed(); }));
+    this.choice = this.models.filter(model => model.weather);
+    this.picked = this.choice.find(model => model.id === memory.get('localStorage', 'globe.model')) ?? this.choice[0];
+    this.source = this.weather;
+  }
+
+  /** The model to take the weather from: the one that was picked, or another one when that has none. */
+  get weather() {
+    const { picked } = this;
+    return picked.able || !picked.index && !picked.feed.failed ? picked : this.choice.find(model => model.able) ?? picked;
   }
 
   /** The model that a kind of field is from. */
-  owner(kind) { return this.models.find(model => model.kinds?.includes(kind)) ?? this.models[0]; }
+  owner(kind) { return this.models.find(model => model.kinds.includes(kind)) ?? this.weather; }
+
+  /** Whether a model has something that is wanted. */
+  used(model) { return [...this.kinds].some(kind => this.owner(kind) === model); }
+
+  /** Whether some weather is wanted, and not only what one of the models has. */
+  get weathered() { return [...this.kinds].some(kind => !this.models.some(model => model.kinds.includes(kind))); }
+
+  /** Take the weather from another model. What is showing stays until that is here. Without an id, from the next one. */
+  pick(id) {
+    const next = id ? this.choice.find(model => model.id === id) : this.choice[(this.choice.indexOf(this.weather) + 1) % this.choice.length];
+    if (!next.able) return;
+    this.picked = next;
+    memory.set('localStorage', 'globe.model', next.id);
+    this.align();
+    this.expect();
+    this.changed();
+  }
 
   /** A model has its first forecast, or again a newer one. What is showing stays until that can take over. */
   take(model, again) {
@@ -141,9 +173,12 @@ export class Forecast {
 
   /** Offer the times that all the models in use have. Whoever looks at now, or at some time, goes on looking at that. */
   align() {
-    const used = this.models.filter(model => model.feed.wanted && model.usable), key = used.map(({ id, index }) => `${id} ${index.updated} ${index.hours}`).join();
+    const { weather } = this;
+    if (this.weathered && this.source !== weather) this.made++;
+    this.source = weather;
+    const used = this.models.filter(model => this.used(model) && model.usable), key = used.map(({ id, index }) => `${id} ${index.updated} ${index.hours}`).join();
     if (!used.length || key === this.key) return;
-    const time = this.times[this.wanted], now = this.wanted === this.first;
+    const time = this.asked ?? this.times[this.wanted], now = this.wanted === this.first;
     this.key = key;
     this.times = [...used[0].hours.keys()].filter(time => used.every(model => model.hours.has(time)));
     this.first = this.wanted = 0;
@@ -174,28 +209,28 @@ export class Forecast {
   }
 
   /** Whether there is anything left to show. */
-  get usable() { return this.models.some(model => model.feed.wanted && model.usable) && this.times.at(-1) > Date.now() - 1.5 * HOUR; }
+  get usable() { return this.models.some(model => this.used(model) && model.usable) && this.times.at(-1) > Date.now() - 1.5 * HOUR; }
 
   /** Switch a kind of field on or off. Nothing is fetched while there are none. */
   want(kind, on) {
-    const model = this.owner(kind);
     this.kinds[on ? 'add' : 'delete'](kind);
     if (!on) {
       for (const at of [this.shown, this.before]) delete at?.fields[kind];
       this.forget(name => name.split('/')[2].split('-')[0] === kind);
     }
     if (!this.kinds.size) { this.playing = false; this.shown = this.before = null; }
-    const used = [...this.kinds].some(kind => this.owner(kind) === model);
-    if (!!model.feed.wanted !== used) {
-      model.feed.on = used;
-      this.align();
+    for (const model of this.models) { // the weather of each model to pick from, so that it is known whether there is any
+      const wanted = this.used(model) || !!model.weather && this.weathered;
+      if (!!model.feed.wanted !== wanted) model.feed.on = wanted;
     }
+    this.align();
     if (on) this.expect();
   }
 
   go(i) {
     this.playing = false;
     this.wanted = Math.min(this.last, Math.max(this.first, i));
+    this.asked = this.times[this.wanted];
     this.moved = performance.now();
     this.expect();
     this.changed();
@@ -236,7 +271,7 @@ export class Forecast {
 
   /** Whether nothing shows yet, and something may still arrive. */
   get coming() {
-    const used = this.models.filter(model => model.feed.wanted);
+    const used = this.models.filter(model => this.used(model));
     return !this.shown && !this.failed && used.some(({ index, feed, usable }) => index ? usable : !feed.failed);
   }
 
@@ -260,7 +295,7 @@ export class Forecast {
       this.cache.set(name, loading);
       this.unpacker ??= new Unpacker();
       this.unpacker.unpack(new URL(`../data/${name}.bin`, import.meta.url).href, shape).then(data => {
-        if (here()) this.cache.set(name, Object.assign(new Field(kind, shape, data), { used: performance.now() }));
+        if (here()) this.cache.set(name, Object.assign(new Field(kind, shape, data), { model, used: performance.now() }));
       }).catch(error => {
         console.warn(error);
         if (!here()) return;
@@ -303,6 +338,7 @@ export class Forecast {
     if (this.playing && shown?.name === name(this.wanted)) {
       if (this.wanted === this.last) { this.playing = false; return; }
       this.wanted++;
+      this.asked = this.times[this.wanted];
       this.expect();
     }
     const time = this.times[this.wanted], kinds = [...this.kinds], fields = Object.fromEntries(kinds.map(kind => [kind, this.field(kind, time)]));
@@ -321,10 +357,10 @@ export class Forecast {
     this.turned();
   }
 
-  /** The highs and lows at a time, from the model that has them. */
+  /** The highs and lows at a time. */
   centres(time) {
-    const { index } = this.models[0], start = Date.parse(index?.updated);
-    return index?.centres[index.hours.findIndex(hour => start + hour * HOUR === time)];
+    const { index, hours } = this.weather;
+    return index?.centres?.[index.hours.indexOf(hours.get(time))];
   }
 
   /** Keep only the files that were used last. */
@@ -340,8 +376,11 @@ export class Forecast {
     this.forget(name => names.has(name));
   }
 
-  /** Whether a kind is showing, or cannot be for now. */
-  settled(kind) { return !this.shown || !!this.shown.fields[kind] || this.broken(kind, this.times[this.wanted]); }
+  /** Whether a kind is showing, from the right model, or cannot be for now. */
+  settled(kind) { return !this.shown || this.shown.fields[kind]?.model === this.owner(kind) || this.broken(kind, this.times[this.wanted]); }
+
+  /** The names of the models that what is showing is from. After another one was picked, that takes a moment to change. */
+  get names() { return this.models.filter(model => Object.values(this.shown?.fields ?? {}).some(field => field?.model === model)).map(({ name }) => name); }
 
   /** The two fields to draw for a kind, and how far the first has turned into the second. Or null. */
   pair(kind) {
@@ -349,8 +388,17 @@ export class Forecast {
     return after ? { before: before ?? after, after, mixed: before ? this.mixed : 1 } : null;
   }
 
-  /** For the time bar: the models that what is on comes from, each as { name, start }, with when its run started in milliseconds. */
-  get sources() { return this.usable ? this.models.filter(model => model.feed.wanted && model.usable).map(({ name, index }) => ({ name, start: Date.parse(index.updated) })) : []; }
+  /**
+   * For the time bar: the models that what is on comes from, each as { name, start, weather }, with when its run started in
+   * milliseconds, and whether the weather is from it.
+   */
+  get sources() {
+    return !this.usable ? [] : this.models.filter(model => this.used(model) && model.usable)
+      .map(model => ({ name: model.name, start: Date.parse(model.index.updated), weather: this.weathered && model === this.weather }));
+  }
+
+  /** For the picker: the models to take the weather from, each as { id, name, able }, and which one it is. Or null without weather. */
+  get choices() { return this.weathered ? { options: this.choice.map(({ id, name, able }) => ({ id, name, able })), picked: this.weather.id } : null; }
 
   /** The values of a kind at a place, at the time showing. Or null. */
   at(kind, { lon, lat }) {
@@ -358,10 +406,11 @@ export class Forecast {
     return field ? Array.from({ length: field.parts }, (_, part) => field.at(lon, lat, part)) : null;
   }
 
-  /** For the menu: how old the forecast of a model is, while something of it is on. */
-  note(id) {
-    const { name, index, feed, usable } = this.models.find(model => model.id === id);
-    if (!feed.wanted) return '';
+  /** For the menu: how old the forecast with a kind of field is, while that is on. Without a kind, the one of the weather. */
+  note(kind) {
+    if (kind ? !this.kinds.has(kind) : !this.weathered) return '';
+    const { name, index, feed, usable } = kind ? this.owner(kind) : this.weather;
+    if (!kind && this.weather !== this.picked) return `${this.picked.name} is not available right now. ${name} forecast from ${clock(feed.updated)}`;
     if (!index) return feed.failed ? 'Not available right now' : 'Loading';
     const made = clock(feed.updated);
     return usable ? `${feed.fresh ? '' : 'Older '}${name} forecast from ${made}` : `No current forecast. The last is from ${made}`;

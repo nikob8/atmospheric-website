@@ -198,14 +198,15 @@ def broad(field, reach):
     """The mean of the points up to so many rows away, and as far to the east and west. Near the poles that is many
     more points than rows, and at a pole the whole circle, so that it has one value there."""
     import numpy as np
-    size, half = 2 * reach + 1, WIDTH // 2
+    (rows, columns), size = field.shape, 2 * reach + 1
+    half = columns // 2
     down = np.pad(field, ((reach + 1, reach), (0, 0)), 'edge').cumsum(0)
     down = (down[size:] - down[:-size]) / size  # first, or the pole would not come out even
-    circle = np.sin(np.radians(np.arange(HEIGHT) / 4))  # how long each row is, next to the equator
+    circle = np.sin(np.linspace(0, np.pi, rows))  # how long each row is, next to the equator
     across = np.minimum(np.rint(reach / np.maximum(circle, 1e-9)), half - 1).astype(int)[:, None]
     total = np.pad(down, ((0, 0), (half, half)), 'wrap').cumsum(1)
-    rows, columns = np.arange(HEIGHT)[:, None], np.arange(WIDTH) + half
-    return (total[rows, columns + across] - total[rows, columns - across - 1]) / (2 * across + 1)
+    down, right = np.arange(rows)[:, None], np.arange(columns) + half
+    return (total[down, right + across] - total[down, right - across - 1]) / (2 * across + 1)
 
 
 def layer(bottom, top, ground):
@@ -275,31 +276,39 @@ def spin(absolute):
     return blur(blur((absolute - earth[:, None]) * 1e5, 1), 1)
 
 
-def make(source, run, hour, folder):
-    """Write the files of one hour, and return its highs and lows."""
+def write(folder, hour, first, celsius, pressure, ground, winds, heights, spins, rate, kind):
+    """Write the files of one hour, from fields on the grid and in the units above, and return its highs and lows. winds,
+    heights and spins, the vorticity, are by level. winds has '' too, near the ground, and heights 1000."""
     import numpy as np
+    wet = rate >= .1  # less than that counts as dry
+    fields = {'temperature': [celsius], 'pressure': [calm(pressure, 1)], 'precipitation': [amount(np.where(wet, rate, 0)), kind * wet]}
+    for level, wind in winds.items():
+        fields[f'wind{level}'] = wind
+    for level in LEVELS:
+        fields[f'height{level}'] = [calm(heights[level], 8)]  # 8 m are about 1 hPa
+        fields[f'vorticity{level}'] = [spins[level]]
+    fields['thickness'] = [layer(heights[1000], heights[500], ground)]
+    for name, parts in fields.items():
+        (folder / f'{name}-{hour}.bin').write_bytes(pack(parts, **FIELDS[name]))
+    if first:
+        (folder / 'ground.bin').write_bytes(pack([ground], **FIELDS['ground']))
+    return centres(pressure, ground)
+
+
+def make(source, run, hour, folder):
+    """Read one hour, write its files, and return its highs and lows."""
     url, valid = source + FILE.format(run, hour), run + dt.timedelta(hours=hour)
     try:
         values = {name: read(message, valid) for name, message in messages(url, MESSAGES).items()}
     except urllib.error.HTTPError as error:  # which cannot travel from one process to another
         raise ValueError(f'{url}: {error}') from None
-    celsius, pressure, ground = values['TMP:2 m above ground'] - 273.15, values['PRMSL:mean sea level'] / 100, values['HGT:surface']
-    wind = lambda where: [values[f'{part}:{where}'] for part in WIND]
-    rate = values['PRATE:surface'] * 3600
-    rate = amount(np.where(rate < .1, 0, rate))  # less than that counts as dry
-    kind = kinds({name: values[f'{name}:surface'] for name in KINDS}, celsius)
-    fields = {'temperature': [celsius], 'wind': wind('10 m above ground'), 'pressure': [calm(pressure, 1)], f'wind{JET}': wind(f'{JET} mb')}
-    fields['precipitation'] = [rate, kind * (rate > 0)]
-    for level in LEVELS:
-        fields[f'wind{level}'] = wind(f'{level} mb')
-        fields[f'height{level}'] = [calm(values[f'HGT:{level} mb'], 8)]  # 8 m are about 1 hPa
-        fields[f'vorticity{level}'] = [spin(values[f'ABSV:{level} mb'])]
-    fields['thickness'] = [layer(values['HGT:1000 mb'], values['HGT:500 mb'], ground)]
-    for name, parts in fields.items():
-        (folder / f'{name}-{hour}.bin').write_bytes(pack(parts, **FIELDS[name]))
-    if hour == HOURS[0]:
-        (folder / 'ground.bin').write_bytes(pack([ground], **FIELDS['ground']))
-    return centres(pressure, ground)
+    celsius = values['TMP:2 m above ground'] - 273.15
+    return write(
+        folder, hour, hour == HOURS[0], celsius, values['PRMSL:mean sea level'] / 100, values['HGT:surface'],
+        winds={level: [values[f'{part}:{where}'] for part in WIND] for level, where in {'': '10 m above ground', **{level: f'{level} mb' for level in (*LEVELS, JET)}}.items()},
+        heights={level: values[f'HGT:{level} mb'] for level in (1000, *LEVELS)}, spins={level: spin(values[f'ABSV:{level} mb']) for level in LEVELS},
+        rate=values['PRATE:surface'] * 3600, kind=kinds({name: values[f'{name}:surface'] for name in KINDS}, celsius),
+    )
 
 
 def shapes():
@@ -311,9 +320,9 @@ def shapes():
     }
 
 
-def files():
+def files(hours=HOURS):
     """The names of all files of a run."""
-    return {'ground.bin'} | {f'{name}-{hour}.bin' for name in FIELDS if name != 'ground' for hour in HOURS}
+    return {'ground.bin'} | {f'{name}-{hour}.bin' for name in FIELDS if name != 'ground' for hour in hours}
 
 
 def build(source, run, folder):
