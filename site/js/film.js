@@ -58,6 +58,14 @@ export class Film {
     this.changed();
   }
 
+  /** Stop at the picture nearest to a time, and at once. */
+  go(time) {
+    if (this.ready) this.run = this.place(this.held = this.nearest(time));
+    this.changed();
+  }
+
+  nearest(time) { return this.times.reduce((best, one) => Math.abs(one - time) < Math.abs(best - time) ? one : best); }
+
   /** Stop at the newest picture. */
   rest() {
     if (!this.ready) return;
