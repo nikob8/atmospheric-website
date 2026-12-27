@@ -16,7 +16,7 @@ import { body } from './surface.js';
 import { Timebar } from './timebar.js';
 import { View } from './view.js';
 import { Warnings } from './warnings.js';
-import { about as watched, otherWatches, stormWatches } from './watches.js';
+import { Watches } from './watches.js';
 import { Weather } from './weather.js';
 
 const $ = id => document.getElementById(id);
@@ -44,22 +44,23 @@ function start() {
   let frame = 0, last = 0, drawn = 0, stale = true, menu = null;
   const again = () => { frame ||= requestAnimationFrame(draw); };
   const changed = () => { stale = true; again(); };
-  const arrived = () => { menu?.refresh(); card.refresh(); changed(); };
+  const arrived = () => { menu?.refresh(); card.refresh(); forget(); changed(); };
+  /** A place where there was nothing must not open a card by itself later. Weather may still have to arrive. */
+  const forget = () => { if (!weather.on && $('card').hidden) card.show(null); };
 
   const overlay = new Overlay($('names'));
   const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);
-  const fires = new Fires(arrived), cyclones = new Cyclones(arrived), warnings = new Warnings(arrived);
-  const boxes = stormWatches(arrived), watches = otherWatches(arrived);
+  const fires = new Fires(arrived), cyclones = new Cyclones(arrived), warnings = new Warnings(arrived), watches = new Watches(arrived);
   const weather = new Weather(arrived, () => card.refresh());
   const clouds = new Clouds(arrived), lights = new NightLights(COARSE || renderer.capabilities.maxTextureSize < 8192, arrived);
-  scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, weather.group, grid.group, outlines.group, fires.group, watches.group, boxes.group, warnings.group, cyclones.group);
+  scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, weather.group, grid.group, outlines.group, fires.group, watches.group, warnings.group, cyclones.group);
 
   const card = new Card(() => { measure(); changed(); }), timebar = new Timebar(weather, () => { measure(); changed(); });
   /** The fires at a place, or else the watches there, and its weather. */
   const about = (place, near) => {
     const name = where(place);
     return () => {
-      const event = fires.about(place, near) ?? watched(place, boxes, watches);
+      const event = fires.about(place, near) ?? watches.about(place);
       return event ? { ...event, lines: [...event.lines, ...weather.lines(place)] } : weather.about(place, name);
     };
   };
@@ -80,6 +81,7 @@ function start() {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
       const near = reach / view.scale;
       card.show(cyclones.about(p, view, reach) ?? warnings.about(p, view, reach) ?? (place && about(place, near)));
+      forget();
       if (!place || $('card').hidden) return;
       const box = $('card').getBoundingClientRect();
       const under = p[0] > box.left - 20 && p[0] < box.right + 20 && p[1] > box.top - 20 && p[1] < box.bottom + 20;
@@ -94,7 +96,6 @@ function start() {
 
   const show = kinds => on => { for (const kind of kinds) outlines.hidden[on ? 'delete' : 'add'](kind); };
   const forecast = (id, name, note, more) => ({ id, name, note, on: false, set: on => { weather.set(id, on); timebar.refresh(); card.refresh(); }, ...more });
-  const watch = (id, name, what, from) => ({ id, name, on: true, set: on => { from.on = on; card.refresh(); }, note: () => `${what} ${from.feed.fresh ? `${from.count || 'None'} in force. ` : ''}${from.feed.note}` });
   const aloft = id => { const where = weather.where(id); return `${where[0].toUpperCase()}${where.slice(1)}`; };
   menu = new Menu([
     { name: 'Weather', note: () => weather.forecast.note, layers: [
@@ -123,10 +124,9 @@ function start() {
       },
       {
         id: 'warnings', name: 'US storm warnings', on: true, set: on => { warnings.on = on; card.refresh(); },
-        note: () => `Tornado and severe thunderstorm. ${warnings.feed.fresh ? `${warnings.list.length || 'None'} in force. ` : ''}${warnings.feed.note}`,
+        note: () => `Tornado and severe thunderstorm only. ${warnings.feed.fresh ? `${warnings.list.length || 'None'} in force. ` : ''}${warnings.feed.note}`,
       },
-      watch('stormwatches', 'US storm watches', 'Dashed: tornadoes or severe thunderstorms are possible.', boxes),
-      watch('watches', 'Other US watches', 'Flood, winter storm, wind and others, but not the warnings for those.', watches),
+      { id: 'watches', name: 'US weather watches', note: () => `Dashed: dangerous weather is possible. ${watches.note}`, on: true, set: on => { watches.on = on; card.refresh(); } },
     ] },
     { name: 'Map', layers: [
       { id: 'borders', name: 'Country borders', on: true, set: show(['border', 'disputed']) },
@@ -137,7 +137,7 @@ function start() {
       { id: 'daylight', name: 'Day and night', note: 'Sunlight and twilight right now', on: false, set: on => { daylight.on = on; } },
       { id: 'spin', name: 'Slow spin', on: false, set: on => { if (on) controls.take(); controls.spinning = on; }, forget: true },
     ] },
-  ], () => { if (!weather.on && $('card').hidden) card.show(null); changed(); }); // or a card about the weather would return with it
+  ], () => { forget(); changed(); });
 
   canvas.addEventListener('pointerdown', () => menu.show(false));
   $('zoom-in').addEventListener('click', () => controls.zoomBy(1.9));
@@ -284,13 +284,14 @@ function start() {
   new ResizeObserver(resize).observe(canvas);
   canvas.addEventListener('webglcontextrestored', changed);
   setInterval(() => { // the sun moves, warnings run out, and storms end
-    const over = [warnings, boxes, watches, cyclones].map(layer => layer.expire()).includes(true);
+    const over = [warnings, watches, cyclones].map(layer => layer.expire()).includes(true);
     if (over || daylight.on || lights.on || clouds.wanted) changed();
     lights.check();
     clouds.check();
     weather.forecast.clock();
     menu.refresh();
     card.refresh();
+    forget();
   }, 30000);
 
   outlines.load(outlines.levels[0]).catch(error => {

@@ -26,7 +26,7 @@ On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 `.github/workflows/site.yml` runs on GitHub twice an hour. It fetches new clouds, fires, cyclones and
 watches, and publishes the site to GitHub Pages. If a source is down, the site keeps what it last said, and the
 menu shows how old it is. US storm warnings last less than an hour, so the page fetches those itself,
-every three minutes, and the storm watches too.
+every three minutes, and the list of tornado and severe thunderstorm watches too.
 
 If nothing is committed for 60 days, GitHub pauses the schedule of a public repository. To start it
 again, open Actions, choose Site, and press Enable workflow.
@@ -55,8 +55,7 @@ too, to know how warm the ground is, and disappear after a day without it.
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
 | Night lights | [NASA Black Marble for 2025](https://doi.org/10.5067/VIIRS/VJ146A4.002), from the VIIRS instrument on NOAA-20, a point every 5 km, or 10 km on phones | Not live: a map of a year of clear nights, so a blackout of a few weeks hardly shows. Gas flares count as lights. Beyond 50° north and south the faintest lights are left out, because aurora looks the same there. Shown only where the sun is down now, and like the clouds, not under the colours of the weather or with a forecast for another time. |
 | US storm warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Tornado and severe thunderstorm warnings only. |
-| US storm watches | The same | Tornado watches in red and severe thunderstorm watches in yellow, dashed. The box is the one the Storm Prediction Center announces. The watch itself goes by county, so near the edges it can differ a little. |
-| Other US watches | The same | Dashed: flood in green, winter storm, cold and freeze in blue, wind on land and at sea in orange, hurricane, tropical storm and storm surge in purple, and others, such as heat and fire weather, in grey. Neighbouring watches of one colour are drawn as one area. When a watch becomes a warning it disappears, because the warnings for these are not on the globe. Not shown from a file older than 12 hours. |
+| US weather watches | The same | Dashed: tornado in red, severe thunderstorm in yellow, hurricane, tropical storm and storm surge in purple, winter storm, cold and freeze in blue, wind on land and at sea in orange, flood in green, and others, such as heat and fire weather, in grey. Neighbouring watches of one colour are drawn as one area, but each tornado or thunderstorm watch by itself. A new one of those is the box that the Storm Prediction Center announced, until the next run of the job brings its counties. A watch that becomes a warning disappears, and is seen again only if it is for tornadoes or severe thunderstorms. Counties from a file older than 12 hours are not shown. |
 
 None of these are for safety decisions.
 
@@ -88,7 +87,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
-- `tools/update_watches.py`: fetches the US watches other than for tornadoes and thunderstorms, and joins their counties
+- `tools/update_watches.py`: fetches the counties of the US weather watches, and joins them
 - `tools/update_clouds.py`: fetches the satellite pictures of the last hours, and finds the clouds in them and how they move
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it
 - `tools/build_night_lights.py`: rebuilds the night lights from the map of a year
