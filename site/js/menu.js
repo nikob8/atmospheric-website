@@ -12,8 +12,8 @@ export class Menu {
   /**
    * groups: { name, note, layers }, where note is a function and may be left out. A layer has an id, a name,
    * whether it starts on, and set(on). It may have a note, or a function that returns one; not, the ids of
-   * layers it cannot be on together with; list(), which returns { name, detail, at, go } rows to pick from, `at` being the age of what go() uses;
-   * and forget, for a switch that starts the same way on every visit.
+   * layers it cannot be on together with, which one of the two may say for both; with, the ids of layers that come on when it does; list(), which returns
+   * { name, detail, at, go } rows to pick from, `at` being the age of what go() uses; and forget, for a switch that starts the same way on every visit.
    */
   constructor(groups, changed) {
     this.groups = groups;
@@ -40,7 +40,10 @@ export class Menu {
         box.addEventListener('change', () => {
           const on = box.checked;
           turn(layer, on); // first, so that a forecast that is playing goes on
-          for (const other of this.layers) if (on && other.box.checked && layer.not?.includes(other.id)) turn(other, false);
+          for (const other of this.layers) {
+            if (on && other.box.checked && (layer.not?.includes(other.id) || other.not?.includes(layer.id))) turn(other, false);
+            if (on && !other.box.checked && layer.with?.includes(other.id)) turn(other, true);
+          }
           memory.set('localStorage', SAVED, saved);
           this.refresh();
           changed();

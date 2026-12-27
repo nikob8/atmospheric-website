@@ -5,7 +5,7 @@
     python3 tools/update_weather.py site/data/gfs
 
 Needs no keys. Does nothing when the folder already has the newest complete run,
-which takes a second to find out. A new run is about 850 MB to download and 107 MB
+which takes a second to find out. A new run is about 870 MB to download and 111 MB
 once shrunk. The folder changes only when the whole of a new run is ready, so if
 anything goes wrong the last forecast stays, with its own time on it.
 
@@ -27,6 +27,9 @@ index.json      {updated, folder, hours, fields, centres}: updated is when the r
                 pressure        hPa at sea level, a little smoothed
                 height500       metres above the sea where the pressure is 500 hPa,
                                 a little smoothed, and so on
+                thickness       metres from where the pressure is 1000 hPa up to where it is
+                                500 hPa, a little smoothed, and more so over high
+                                land. The warmer the air in between, the more.
                 vorticity500    how fast the wind there turns, relative to the Earth,
                                 in 0.00001 a second, a little smoothed. More than 0
                                 is anticlockwise.
@@ -66,7 +69,7 @@ WIND = 'UGRD', 'VGRD'
 MESSAGES = [
     'TMP:2 m above ground', 'PRMSL:mean sea level', 'HGT:surface', *(f'{part}:10 m above ground' for part in WIND),
     'PRATE:surface', *(f'{kind}:surface' for kind in KINDS),
-    *(f'{part}:{level} mb' for level in LEVELS for part in (*WIND, 'HGT', 'ABSV')), *(f'{part}:{JET} mb' for part in WIND),
+    *(f'{part}:{level} mb' for level in LEVELS for part in (*WIND, 'HGT', 'ABSV')), *(f'{part}:{JET} mb' for part in WIND), 'HGT:1000 mb',
 ]
 # every: keep one point in so many. step and zero: how values become whole numbers. low, high: anything beyond is a
 # mistake, so well clear of real values. Sea-level pressure under Tibet passes 1110 hPa in some winters.
@@ -77,6 +80,7 @@ FIELDS = {
     'precipitation': {'every': 1, 'step': 1, 'zero': 0, 'low': 0, 'high': 255},
     **{f'wind{level}': {'every': 2, 'step': .5 if level > 500 else 1, 'zero': 0, 'low': -180, 'high': 180} for level in (*LEVELS, JET)},
     **{f'height{level}': {'every': 2, 'step': .25, 'zero': zero, 'low': zero - 2500, 'high': zero + 2500} for level, zero in LEVELS.items()},
+    'thickness': {'every': 2, 'step': .5, 'zero': 5760, 'low': 3800, 'high': 6800},  # the zero is in the tropics here too
     **{f'vorticity{level}': {'every': 2, 'step': .5, 'zero': 0, 'low': -1000, 'high': 1000} for level in LEVELS},
     'ground': {'every': 2, 'step': 20, 'zero': 0, 'low': -500, 'high': 9000},
 }
@@ -190,6 +194,31 @@ def calm(field, ripple):
     return smooth + off * t * t * (3 - 2 * t)
 
 
+def broad(field, reach):
+    """The mean of the points up to so many rows away, and as far to the east and west. Near the poles that is many
+    more points than rows, and at a pole the whole circle, so that it has one value there."""
+    import numpy as np
+    size, half = 2 * reach + 1, WIDTH // 2
+    down = np.pad(field, ((reach + 1, reach), (0, 0)), 'edge').cumsum(0)
+    down = (down[size:] - down[:-size]) / size  # first, or the pole would not come out even
+    circle = np.sin(np.radians(np.arange(HEIGHT) / 4))  # how long each row is, next to the equator
+    across = np.minimum(np.rint(reach / np.maximum(circle, 1e-9)), half - 1).astype(int)[:, None]
+    total = np.pad(down, ((0, 0), (half, half)), 'wrap').cumsum(1)
+    rows, columns = np.arange(HEIGHT)[:, None], np.arange(WIDTH) + half
+    return (total[rows, columns + across] - total[rows, columns - across - 1]) / (2 * across + 1)
+
+
+def layer(bottom, top, ground):
+    """How thick the air between two pressure levels is, in metres. Where the land is high, the lower level is far
+    under the ground. The model then makes up the air down there, differently for each mountain and valley. Only what
+    is about the same for a few hundred kilometres is kept there."""
+    import numpy as np
+    thickness = top - bottom
+    smooth = broad(broad(broad(thickness, 6), 6), 6)
+    high = np.clip((blur(blur(ground, 3), 3) - 700) / 1000, 0, 1)
+    return calm(thickness, 8) * (1 - high) + smooth * high
+
+
 def centres(pressure, ground):
     """Highs and lows: places with the highest or lowest pressure for 8 degrees around, that stand out
     from what surrounds them. Not where the ground is high, because sea-level pressure means little there."""
@@ -262,6 +291,7 @@ def make(source, run, hour, folder):
         fields[f'wind{level}'] = wind(f'{level} mb')
         fields[f'height{level}'] = [calm(values[f'HGT:{level} mb'], 8)]  # 8 m are about 1 hPa
         fields[f'vorticity{level}'] = [spin(values[f'ABSV:{level} mb'])]
+    fields['thickness'] = [layer(values['HGT:1000 mb'], values['HGT:500 mb'], ground)]
     for name, parts in fields.items():
         (folder / f'{name}-{hour}.bin').write_bytes(pack(parts, **FIELDS[name]))
     if hour == HOURS[0]:

@@ -1,6 +1,6 @@
 // The weather layers, which all show the same moment of the forecast: temperature,
 // precipitation, wind and vorticity as colours over the globe, the wind also as moving
-// streaks, and pressure and height as lines. Wind, vorticity and height are for a level
+// streaks, and pressure, thickness and height as lines. Wind, vorticity and height are for a level
 // that the reader picks. forecast.js has the numbers, and weather-draw.js draws them.
 
 import { Group } from 'three';
@@ -15,6 +15,8 @@ import { JET, KINDS, NUDGE, TEMPERATURE, VORTICITY, WIND, amount, contours, mixt
 const RAD = Math.PI / 180;
 const KMH = 3.6, KNOTS = 1.94384, MPH = 2.23694, INCH = 25.4;
 const DRY = amount(.1); // under this, nothing falls
+const LINES = '#d9c8ff', COLD = '#8fc0ff', WARM = '#ff9d8a'; // the numbers on the lines
+const FREEZING = 5400; // metres of thickness: about where rain turns into snow, near sea level
 const EQUATOR = .06; // the sine of the latitude up to which turning one way or the other is not called cyclonic
 
 // The levels to pick from. '' is the wind near the ground. The others are pressures in mb, with how high that is in the
@@ -54,6 +56,7 @@ export class Weather {
       // Turning like a storm does is anticlockwise in the north and clockwise in the south, and has no meaning on the equator.
       upper: layer({ vorticity: shade(VORTICITY, `f.r * clamp(p.y / ${EQUATOR}, -1., 1.)`), height: contours(60, 2), wind: null }, ['850', '700', '500', '300'], '500'),
       pressure: layer({ pressure: contours(4, 5) }),
+      thickness: layer({ thickness: contours(60, 2, 'mix(vec3(.45, .68, 1.), vec3(1., .5, .42), step(-5.5, n))', true) }), // from 5760 m, so -6 is 5400 m
     };
     this.saved = Object(memory.get('localStorage', 'globe.levels'));
     for (const [id, layer] of Object.entries(this.layers)) {
@@ -190,6 +193,7 @@ export class Weather {
     if (!found.buried) [found.vorticity] = read('upper', `vorticity${level}`) || [];
     [found.temperature] = read('temperature', 'temperature') || [];
     [found.pressure] = read('pressure', 'pressure') || [];
+    [found.thickness] = read('thickness', 'thickness') || [];
     const falls = read('precipitation', 'precipitation');
     if (falls) found.falls = { rate: falls[0] < DRY ? 0 : rate(falls[0]), kind: KINDS[forecast.shown.fields.precipitation.mostly(place.lon, place.lat) - 1]?.name };
     return found;
@@ -197,7 +201,7 @@ export class Weather {
 
   /** For the line under the pointer. */
   read(place) {
-    const { temperature, falls, wind, height, vorticity, pressure, buried } = this.values(place), words = [];
+    const { temperature, falls, wind, height, vorticity, pressure, thickness, buried } = this.values(place), words = [];
     if (temperature !== undefined) words.push(minus(`${round(temperature)} °C`));
     if (falls) words.push(falls.rate && falls.kind ? `${falls.kind} ${digits(falls.rate)} mm/h` : 'Dry');
     if (buried) words.push('Under the ground');
@@ -205,6 +209,7 @@ export class Weather {
     if (vorticity !== undefined) words.push(minus(`vorticity ${round(this.cyclonic(vorticity, place))}`));
     if (wind) words.push(`${round(Math.hypot(...wind) * KMH)} km/h`);
     if (pressure !== undefined) words.push(`${round(pressure)} mb`);
+    if (thickness !== undefined) words.push(`${round(thickness / 10)} dam`);
     return words.join(', ');
   }
 
@@ -213,7 +218,7 @@ export class Weather {
 
   /** The same with more to say, for the card: pairs of the main words and the rest. */
   words(place) {
-    const { temperature, falls, wind, height, vorticity, pressure, buried } = this.values(place), words = [], level = this.levelled?.showing;
+    const { temperature, falls, wind, height, vorticity, pressure, thickness, buried } = this.values(place), words = [], level = this.levelled?.showing;
     if (temperature !== undefined) words.push([minus(`${round(temperature)} °C (${round(temperature * 1.8 + 32)} °F)`), '']);
     if (falls) {
       const snow = falls.kind === 'Snow' ? 'of water, as snow ' : '', inches = falls.rate / INCH;
@@ -230,6 +235,7 @@ export class Weather {
       words.push(speed < .5 ? [`No wind${where}`, ''] : [`Wind ${round(speed * KMH)} km/h${where}`, `from the ${from} (${round(speed * KNOTS)} kt, ${round(speed * MPH)} mph)`]);
     }
     if (pressure !== undefined) words.push([`${round(pressure)} mb at sea level`, '']);
+    if (thickness !== undefined) words.push([`Thickness ${round(thickness / 10)} dam`, `from 1000 to 500 mb (${round(thickness).toLocaleString('en')} m)`]);
     return words;
   }
 
@@ -249,9 +255,18 @@ export class Weather {
 
   get when() { return `Forecast for ${clock(this.forecast.shown.time)}`; }
 
-  // Highs and lows, and the numbers on the height lines, on the flat canvas
+  // Highs and lows, and the numbers on the height and thickness lines, on the flat canvas
 
-  visible() { return !!(this.layers.pressure.on && this.forecast.pair('pressure') || this.layers.upper.on && this.forecast.pair(`height${this.layers.upper.showing}`)); }
+  /** The fields that are here with something to write on the globe. Height is never together with the other two. */
+  get written() {
+    const { pressure, thickness, upper } = this.layers, { forecast } = this;
+    return {
+      pressure: pressure.on && forecast.pair('pressure'), thickness: thickness.on && forecast.pair('thickness'),
+      height: upper.on && forecast.pair(`height${upper.showing}`),
+    };
+  }
+
+  visible() { return Object.values(this.written).some(Boolean); }
 
   /** While one time turns into another, a high or low moves to where it goes next. Those that come or go fade. */
   centres() {
@@ -269,13 +284,13 @@ export class Weather {
   }
 
   /**
-   * Where the stronger height lines cross some meridians, which are closer together the closer the view is. A number
-   * stays on its meridian and moves along it with its line.
+   * Where lines of a field cross some meridians, which are closer together the closer the view is. A number stays on
+   * its meridian and moves along it with its line. every: how far from one line with a number to the next. level: how
+   * high the ground may be there, if that matters.
    */
-  numbers(view) {
-    const { upper } = this.layers, { before, after, mixed } = this.forecast.pair(`height${upper.showing}`), { apart, height } = LEVELS[upper.showing];
+  numbers(view, { before, after, mixed }, every, level) {
     const step = 30 / 2 ** Math.max(-1, Math.min(6, Math.round(Math.log2(30 * RAD * view.scale / 200)))), along = Math.min(1, step / 8);
-    const ground = this.forecast.pair('ground')?.after, every = 2 * apart, found = [];
+    const ground = level && this.forecast.pair('ground')?.after, found = [];
     // Only what the window shows: how far that is from its middle, and how far east and west.
     const reach = Math.acos(view.hit(0, 0)?.[2] ?? 1 / view.dist), wide = Math.abs(view.lat) + reach < Math.PI / 2 ? Math.asin(Math.sin(reach) / Math.cos(view.lat)) : Math.PI;
     const south = -86 + along * Math.max(0, Math.floor(((view.lat - reach) / RAD + 86) / along)), end = Math.min(86, (view.lat + reach) / RAD + along);
@@ -288,7 +303,7 @@ export class Weather {
         const line = Math.max(Math.floor(now / every), Math.floor(last / every));
         if (last !== null && Math.floor(now / every) !== Math.floor(last / every)) {
           const back = (line * every - now) / (last - now), at = { lon, lat: (north - along * back) * RAD };
-          if (!(ground?.at(at.lon, at.lat) > height)) found.push({ ...at, text: `${(line * every + after.zero) / 10}` });
+          if (!(ground && ground.at(at.lon, at.lat) > level)) found.push({ ...at, value: line * every + after.zero });
         }
         last = now;
       }
@@ -297,20 +312,32 @@ export class Weather {
   }
 
   paint(pen, view, taken) {
+    const { pressure, thickness, height } = this.written;
     pen.textAlign = 'center';
-    if (this.layers.upper.on) {
-      pen.font = FONT(13);
-      for (const { lon, lat, text } of this.numbers(view)) {
-        const at = view.project(lon, lat);
-        if (at.facing < .25 || at.x < 0 || at.x > view.width || at.y < 0 || at.y > view.height) continue;
-        const box = [at.x - 15, at.y - 8, at.x + 15, at.y + 8];
-        if (overlaps(box, taken)) continue;
-        taken.push(box);
-        pen.globalAlpha = Math.min(1, (at.facing - .25) / .2);
-        write(pen, text, at.x, at.y, '#d9c8ff');
-      }
-      return; // never together with pressure
+    if (pressure) this.mark(pen, view, taken); // first, because these matter most
+    pen.font = FONT(13);
+    if (thickness) this.number(pen, view, taken, this.numbers(view, thickness, 120), metres => metres > FREEZING ? WARM : COLD);
+    if (height) {
+      const { apart, height: level } = LEVELS[this.layers.upper.showing];
+      this.number(pen, view, taken, this.numbers(view, height, 2 * apart, level), () => LINES);
     }
+  }
+
+  /** Write numbers on their lines, in tens of metres. */
+  number(pen, view, taken, numbers, colour) {
+    for (const { lon, lat, value } of numbers) {
+      const at = view.project(lon, lat);
+      if (at.facing < .25 || at.x < 0 || at.x > view.width || at.y < 0 || at.y > view.height) continue;
+      const box = [at.x - 15, at.y - 8, at.x + 15, at.y + 8];
+      if (overlaps(box, taken)) continue;
+      taken.push(box);
+      pen.globalAlpha = Math.min(1, (at.facing - .25) / .2);
+      write(pen, `${value / 10}`, at.x, at.y, colour(value));
+    }
+  }
+
+  /** Write the highs and lows. */
+  mark(pen, view, taken) {
     for (const { lon, lat, pressure, high, fade } of this.centres()) {
       const at = view.project(lon * RAD, lat * RAD);
       if (at.facing < .15) continue;
@@ -319,7 +346,7 @@ export class Weather {
       taken.push(box);
       pen.globalAlpha = Math.min(1, (at.facing - .15) / .25) * fade;
       pen.font = FONT(20);
-      write(pen, high ? 'H' : 'L', at.x, at.y - 4, '#d9c8ff');
+      write(pen, high ? 'H' : 'L', at.x, at.y - 4, LINES);
       pen.font = FONT(13);
       write(pen, `${pressure}`, at.x, at.y + 13, '#a99bc9');
     }

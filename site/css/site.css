@@ -163,7 +163,7 @@ main:has(#globe:focus-visible)::after {
 #zoom { position: absolute; right: calc(var(--edge) - 10px); bottom: calc(var(--edge) - 10px); display: grid; }
 
 @media (min-width: 700px) and (min-height: 421px) { #menu { max-height: calc(100% - 2 * var(--edge) - 132px); } }
-@media (min-width: 1240px) { #film { margin: -10px 0 -20px -2px; gap: 6px; } #time { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } }
+@media (min-width: 1240px) { #film { margin: -10px 0 -20px -2px; gap: 6px; } #time { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } #readout { max-width: calc(50vw - var(--edge) - 240px); white-space: normal; } }
 @media (max-width: 440px) { #film, #readout { font-size: 14px; } #readout { white-space: normal; margin-right: -16px; } }
 @media (max-width: 360px) { #time p, #film, #readout, #levels { font-size: 14px; } #levels label { min-width: 32px; padding: 0 4px; } }
 @media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { display: block; max-height: calc(100vh - 208px); overflow-y: auto; } }

@@ -108,6 +108,7 @@ function start() {
       forecast('wind', 'Wind', () => aloft('wind'), { not: ['radar', 'temperature', 'precipitation', 'upper'] }),
       forecast('upper', 'Height, vorticity and wind', () => aloft('upper'), { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
       forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
+      forecast('thickness', 'Thickness', '1000 to 500 mb, in dam. Blue up to 540, red above', { not: ['upper'], with: ['pressure'] }),
     ] },
     { name: 'Live', layers: [
       { id: 'radar', name: 'Radar', note: () => radar.note, on: false, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },
