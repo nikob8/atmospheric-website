@@ -112,7 +112,7 @@ function start() {
   menu = new Menu([
     { name: 'Weather', note: () => weather.forecast.note(), layers: [
       forecast('temperature', 'Temperature', '2 m above the ground', { not: ['radar', 'precipitation', 'wind', 'upper'] }),
-      forecast('precipitation', 'Precipitation', 'Rain, snow, freezing rain or ice pellets. Comes with pressure and thickness', { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
+      forecast('precipitation', 'Precipitation', () => `Rain, snow, freezing rain or ice pellets. ${weather.estimate}Comes with pressure and thickness`, { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
       forecast('wind', 'Wind', () => aloft('wind'), { not: ['radar', 'temperature', 'precipitation', 'upper'] }),
       forecast('upper', 'Height, vorticity and wind', () => `${aloft('upper')}. Height lines blue up to ${weather.cold / 10} dam, red above`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
       forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
@@ -180,6 +180,7 @@ function start() {
     const { forecast } = weather, past = film();
     if (past.ready && (!ahead() || forecast.wanted === forecast.first && (by < 0 || past.behind))) {
       if (forecast.playing) forecast.play(false);
+      if (by < 0) forecast.asked = null; // back from now, and no longer at a time picked before
       (used = past).step(by);
     } else if (ahead()) {
       past.rest(); // so that nothing moves on by itself
@@ -226,7 +227,7 @@ function start() {
   /** Whether weather colours, which have drawing order 2, are over what the Earth looks like at some time, or weather of another time is. */
   function covered(time) {
     const drawn = weather.group.children.filter(mesh => mesh.visible); // and not only switched on: it may not have arrived
-    return drawn.some(mesh => mesh.renderOrder === 2) || drawn.length > 0 && Math.abs(weather.forecast.shown.time - time) > 3 * 3600000;
+    return drawn.some(mesh => mesh.renderOrder === 2) || drawn.length > 0 && Math.abs(weather.forecast.shown.time - time) > weather.forecast.shown.half + 1.5 * 3600000;
   }
 
   let ratio = 1, controlBoxes = [];
