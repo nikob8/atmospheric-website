@@ -19,10 +19,17 @@ export class Menu {
     this.groups = groups;
     this.layers = groups.flatMap(g => g.layers);
     const saved = Object(memory.get('localStorage', SAVED));
-    const turn = (layer, on) => {
+    const first = !saved.brought, brought = saved.brought = Object(saved.brought); // which layers came on with another. They go off with it too
+    if (first) for (const { id, with: along = [] } of this.layers) if (saved[id]) for (const other of along) if (!saved[other]) saved[other] = brought[other] = true; // saved before layers did
+    const turn = (layer, on, along = false) => {
       layer.set(on);
       layer.box.checked = on;
       if (!layer.forget) saved[layer.id] = on;
+      brought[layer.id] = along;
+      if (on) return;
+      for (const other of this.layers) {
+        if (other.box.checked && brought[other.id] && !this.layers.some(l => l.box.checked && l.with?.includes(other.id))) turn(other, false);
+      }
     };
     for (const group of groups) {
       const set = make('fieldset');
@@ -42,7 +49,7 @@ export class Menu {
           turn(layer, on); // first, so that a forecast that is playing goes on
           for (const other of this.layers) {
             if (on && other.box.checked && (layer.not?.includes(other.id) || other.not?.includes(layer.id))) turn(other, false);
-            if (on && !other.box.checked && layer.with?.includes(other.id)) turn(other, true);
+            if (on && !other.box.checked && layer.with?.includes(other.id)) turn(other, true, true);
           }
           memory.set('localStorage', SAVED, saved);
           this.refresh();
