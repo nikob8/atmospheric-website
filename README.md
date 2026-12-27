@@ -218,9 +218,9 @@ GFS has real maps for every hour, so this can be checked. For four such hours, t
 | Precipitation, how well the pattern matches, 1 being best | 0.85 | 0.80 |
 
 Precipitation is the weakest: a shower that lasts an hour and falls between two maps does not show at all. Where two maps do not agree on a shower, mixing them also makes it wide and weak, and
-only 60% as much of the globe would have over 2 mm an hour as in the real maps. So the page raises what is in between by a tenth, on a scale where ten steps are twice as much, which brings that to 95%.
-Then the places with over 2 mm an hour are right a little more often, and those with over 10 clearly more: of all places where the page or the real map has that much, both do in 29% instead of 21%.
-That was tried on eight hours of one forecast. AIGFS has the mean of six hours and no single showers, and needs none of it.
+only 60% as much of the globe would have over 2 mm an hour as in the real maps. So the page raises what is in between, by up to a fifth on a scale where ten steps are twice as much: the more, the
+further apart the two maps are, so steady rain stays as it is. That brings the 60% to 83%. Then the places with over 2 mm an hour are right a little more often, and those with over 10 clearly more:
+of all places where the page or the real map has that much, both do in 28% instead of 21%. That was tried on eight hours of one forecast. AIGFS has the mean of six hours and no single showers, and needs none of it.
 
 AIGFS has only every sixth hour. `tools/update_aigfs.py` makes the maps halfway in a similar way, with more care, because six hours is long. Pressure, heights and temperature follow a curve
 through four maps and not a straight line. The sun and the tides of the air also change them between two maps, everywhere at its own hour. How much is taken from GFS, but only what is the same

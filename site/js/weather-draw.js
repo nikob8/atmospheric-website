@@ -2,7 +2,7 @@
 // values. weather.js decides what shows, and forecast.js has the numbers.
 
 import { DataTexture, Vector2 } from 'three';
-import { NONE } from './field-build.js';
+import { APART, NONE } from './forecast.js';
 import { DAYLIGHT, shared } from './lines.js';
 import { Ramp, stack } from './ramp.js';
 import { surface } from './surface.js';
@@ -99,8 +99,9 @@ const EXACT = `
  */
 const blend = smoothed => `
   uniform sampler2D before[3], after[3], ground; // the maps from and to, and how things move from the one to the other
-  uniform vec2 parts; // of the way, before and after
+  uniform vec2 parts, lifts; // of the way, before and after, and how much stronger that makes precipitation
   uniform float mixed, shown, level;
+  float raised; // how much stronger it is at the place that field() looked at
   ${smoothed}
   vec2 place(vec3 p) { return vec2(atan(p.x, p.z), atan(p.y, length(p.xz))); }
   vec2 point(vec2 at, vec2 size) { return vec2(at.x / 6.283185307 * size.x + .5, (.5 - at.y / 3.141592654) * (size.y - 1.) + .5); }
@@ -108,14 +109,21 @@ const blend = smoothed => `
     vec2 size = vec2(textureSize(map, 0));
     return smoothed(map, point(at, size), size);
   }
-  vec4 moment(sampler2D from, sampler2D to, sampler2D motion, float part, vec2 at) {
+  vec4 moment(sampler2D from, sampler2D to, sampler2D motion, float part, float lift, vec2 at) {
+    raised = 0.;
     if (part == 0.) return look(from, at);
     vec2 way = radians(look(motion, at).rg);
-    return mix(look(from, at - part * way), look(to, at + (1. - part) * way), part);
+    vec4 one = look(from, at - part * way), two = look(to, at + (1. - part) * way);
+    raised = lift * min(1., abs(dot(two - one, vec4(255. / ${APART}.))));
+    return mix(one, two, part);
   }
   vec4 field(vec2 at) {
-    vec4 now = moment(after[0], after[1], after[2], parts.y, at);
-    return mixed < 1. ? mix(moment(before[0], before[1], before[2], parts.x, at), now, mixed) : now;
+    vec4 now = moment(after[0], after[1], after[2], parts.y, lifts.y, at);
+    if (mixed == 1.) return now;
+    float raisedNow = raised;
+    now = mix(moment(before[0], before[1], before[2], parts.x, lifts.x, at), now, mixed);
+    raised = mix(raised, raisedNow, mixed);
+    return now;
   }
   float open(vec2 at) {
     if (level <= 0.) return 1.;
@@ -126,7 +134,7 @@ const blend = smoothed => `
 const NOTHING = new DataTexture(new Uint8Array(4), 1, 1); // for maps that are not needed, and where nothing moves
 NOTHING.needsUpdate = true;
 const uniforms = more => ({
-  before: { value: [NOTHING, NOTHING, NOTHING] }, after: { value: [NOTHING, NOTHING, NOTHING] }, parts: { value: new Vector2() }, mixed: { value: 1 }, shown: { value: 0 },
+  before: { value: [NOTHING, NOTHING, NOTHING] }, after: { value: [NOTHING, NOTHING, NOTHING] }, parts: { value: new Vector2() }, lifts: { value: new Vector2() }, mixed: { value: 1 }, shown: { value: 0 },
   ground: { value: NOTHING }, level: { value: 0 }, ...more,
 });
 
@@ -135,7 +143,7 @@ export function draw({ material: { uniforms: u } }, { before, after, mixed }, gr
   for (const [name, { from, to, motion }] of [['before', before], ['after', after]]) u[name].value = [from, to, motion].map(field => field?.map ?? NOTHING);
   u.parts.value.set(before.part, after.part);
   u.mixed.value = mixed;
-  u.lifts?.value.set(before.lift, after.lift);
+  u.lifts.value.set(before.lift, after.lift);
   u.ground.value = ground?.from.map ?? NOTHING;
   u.level.value = ground ? level : 0;
 }
@@ -178,8 +186,8 @@ export function scale({ material: { uniforms: u } }, ramp) {
  */
 export const mixture = () => colours(`
   f = f * 255. - ${NONE}.;
-  float sum = f.r + f.g + f.b + f.a, lead = range.x + (sum - range.x) * mix(lifts.x, lifts.y, mixed), across = fwidth(lead);
-  vec4 most = f - max(max(f.gbar, f.barg), f.argb), kind = clamp(most / max(fwidth(most), 1e-3) + .5, 0., 1.), c = vec4(0.);
+  float sum = f.r + f.g + f.b + f.a, lead = range.x + (sum - range.x) * (1. + raised), across = fwidth(lead);
+  vec4 most = f - max(max(f.gbar, f.barg), f.argb), kind = clamp(most / max(fwidth(most), 1e-3) + .5, 0., 1.) * step(.5, f), c = vec4(0.);
   for (float part = -.375; part < .5; part += .25) {
     float along = (lead + part * across - range.x) / (range.y - range.x);
     if (along < 0.) continue;
@@ -188,7 +196,7 @@ export const mixture = () => colours(`
       + texture2D(ramp, vec2(along, .625)) * kind.b + texture2D(ramp, vec2(along, .875)) * kind.a;
   }
   return c / (4. * max(dot(kind, vec4(1.)), 1e-3));`,
-{ ramp: { value: kinds }, range: { value: new Vector2(KINDS[0].ramp.low, KINDS[0].ramp.high) }, lifts: { value: new Vector2(1, 1) } }, 'uniform sampler2D ramp; uniform vec2 range, lifts;');
+{ ramp: { value: kinds }, range: { value: new Vector2(KINDS[0].ramp.low, KINDS[0].ramp.high) } }, 'uniform sampler2D ramp; uniform vec2 range;');
 
 /** Dust and smoke: f holds how much there is of each, on the scale of depth(). Coloured by their sum, and mixed by their shares. */
 export const hazes = () => colours(`

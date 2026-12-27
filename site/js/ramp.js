@@ -1,6 +1,6 @@
 // Colour scales: the same colours for the globe and for the key beside it.
 
-import { ClampToEdgeWrapping, DataTexture, LinearFilter } from 'three';
+import { ClampToEdgeWrapping, DataTexture, LinearFilter, NearestFilter } from 'three';
 
 const SIZE = 512;
 
@@ -51,7 +51,7 @@ export function stack(ramps) {
   const rows = ramps.map(ramp => ramp.map.image), texels = new Uint8Array(rows[0].data.length * rows.length);
   rows.forEach((row, i) => texels.set(row.data, i * row.data.length));
   const map = new DataTexture(texels, SIZE, rows.length);
-  map.minFilter = map.magFilter = LinearFilter;
+  map.minFilter = map.magFilter = ramps[0].steps ? NearestFilter : LinearFilter; // steps keep their edges
   map.wrapS = map.wrapT = ClampToEdgeWrapping;
   map.needsUpdate = true;
   return map;

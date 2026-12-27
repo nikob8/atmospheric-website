@@ -2,7 +2,6 @@
 // from the page and no three.js.
 
 const WIDEST = 14; // points on either side that matter when sharpening
-export const NONE = 100; // the byte for no precipitation. There must be room below, because sharpening makes a dry point next to a cloudburst less than that
 
 /** Numbers as the 16-bit floats that graphics cards can blend, every so many places. Under 0.0001 counts as 0. */
 function halves(numbers, out, start, every) {
@@ -16,33 +15,31 @@ function halves(numbers, out, start, every) {
 /**
  * Drawing smooths a field between its points with a cubic B-spline, which also flattens its peaks. This raises
  * them by as much beforehand, so that the drawn field passes through its points again. It is the usual filter
- * for that, run forwards and back along a line of n numbers, which goes round the Earth or ends at the poles.
+ * for that, run forwards and back along each row, which goes round the Earth, and then along all columns at once,
+ * which end at the poles. Column by column would be slower, because it jumps through the memory.
  */
-function sharpen(line, n, round) {
-  const pole = Math.sqrt(3) - 2, back = i => round ? (n - i) % n : i;
-  let first = 0, last = 0;
-  for (let i = WIDEST; i >= 0; i--) first = first * pole + line[back(i)];
-  line[0] = first;
-  for (let i = 1; i < n; i++) line[i] += pole * line[i - 1];
-  if (round) for (let i = WIDEST; i >= 0; i--) last = last * pole + line[(n - 1 + i) % n];
-  line[n - 1] = round ? -pole * last : pole / (pole * pole - 1) * (line[n - 1] + pole * line[n - 2]);
-  for (let i = n - 2; i >= 0; i--) line[i] = pole * (line[i + 1] - line[i]);
-  for (let i = 0; i < n; i++) line[i] *= 6;
-}
-
-/** The same for a whole field, along its rows and then its columns, but for those with nothing in them. */
-function sharpenAll(numbers, width, height) {
-  const column = new Float32Array(height), empty = line => { for (let i = 0; i < line.length; i++) if (line[i]) return false; return true; };
+function sharpen(numbers, width, height) {
+  const pole = Math.sqrt(3) - 2, size = width * height, end = size - width;
   for (let y = 0; y < height; y++) {
     const row = numbers.subarray(y * width, (y + 1) * width);
-    if (!empty(row)) sharpen(row, width, true);
+    if (!row.some(Boolean)) continue;
+    let first = 0, last = 0;
+    for (let i = WIDEST; i >= 0; i--) first = first * pole + row[(width - i) % width];
+    row[0] = first;
+    for (let x = 1; x < width; x++) row[x] += pole * row[x - 1];
+    for (let i = WIDEST; i >= 0; i--) last = last * pole + row[(width - 1 + i) % width];
+    row[width - 1] = -pole * last;
+    for (let x = width - 2; x >= 0; x--) row[x] = pole * (row[x + 1] - row[x]);
   }
   for (let x = 0; x < width; x++) {
-    for (let y = 0; y < height; y++) column[y] = numbers[y * width + x];
-    if (empty(column)) continue;
-    sharpen(column, height, false);
-    for (let y = 0; y < height; y++) numbers[y * width + x] = column[y];
+    let first = 0;
+    for (let y = WIDEST; y >= 0; y--) first = first * pole + numbers[y * width + x];
+    numbers[x] = first;
   }
+  for (let k = width; k < size; k++) numbers[k] += pole * numbers[k - width];
+  for (let k = end; k < size; k++) numbers[k] = pole / (pole * pole - 1) * (numbers[k] + pole * numbers[k - width]);
+  for (let k = end - 1; k >= 0; k--) numbers[k] = pole * (numbers[k + width] - numbers[k]);
+  for (let k = 0; k < size; k++) numbers[k] *= 36;
 }
 
 /** Towards the poles the points of a row come ever closer together, and edges would look frayed. There this takes the mean over about as far as it is to the next row. */
@@ -61,11 +58,11 @@ function comb(numbers, width, height) {
 }
 
 /**
- * Precipitation for drawing: four bytes for each point, one for the amount of each kind, counted from NONE. A dry point
+ * Precipitation for drawing: four bytes for each point, one for the amount of each kind, counted from none. A dry point
  * next to a wet one may have an amount too small to have a kind. It goes with the wettest point around it, so that the edge between the two is in the right place.
  */
-function apart(whole, width, height) {
-  const size = width * height, texels = new Uint8Array(4 * size).fill(NONE), numbers = new Float32Array(size), kinds = whole.slice(size);
+function apart(whole, width, height, none) {
+  const size = width * height, texels = new Uint8ClampedArray(4 * size).fill(none), numbers = new Float32Array(size), kinds = whole.slice(size);
   for (let k = 0; k < size; k++) {
     if (!whole[k] || kinds[k]) continue;
     const x = k % width, y = (k - x) / width;
@@ -85,17 +82,18 @@ function apart(whole, width, height) {
     }
     if (!some) continue;
     comb(numbers, width, height);
-    sharpenAll(numbers, width, height);
-    for (let k = 0; k < size; k++) texels[4 * k + kind - 1] = Math.max(0, Math.min(255, Math.round(numbers[k] + NONE)));
+    sharpen(numbers, width, height);
+    for (let k = 0; k < size; k++) texels[4 * k + kind - 1] = numbers[k] + none;
   }
-  return texels;
+  return new Uint8Array(texels.buffer);
 }
 
 /**
  * Undoes pack() in tools/update_weather.py. Returns whole, the numbers as whole steps from the field's zero,
  * one part after the other, and texels, the same for drawing: 16-bit floats in the field's own unit, still
  * counted from its zero, with the parts of each point side by side. sharp: whether peaks keep their height.
- * kinds: the first part is an amount up to 255 and the second says what of, 1 to 4 or 0. texels then is from apart().
+ * kinds: the first part is an amount up to 255 and the second says what of, 1 to 4 or 0. texels then is from apart(), and kinds is the byte for none.
+ * It is true from a page that was open before there was such a byte, and that one counts from 0.
  */
 export async function build(url, { width, height, step, parts, sharp, kinds }) {
   const answer = await fetch(url, { signal: AbortSignal.timeout(60000) });
@@ -115,11 +113,11 @@ export async function build(url, { width, height, step, parts, sharp, kinds }) {
       }
     }
   }
-  if (kinds) return { whole: Uint8Array.from(whole), texels: apart(whole, width, height) };
+  if (kinds) return { whole: Uint8Array.from(whole), texels: apart(whole, width, height, kinds === true ? 0 : kinds) };
   const texels = new Uint16Array(n), numbers = new Float32Array(size);
   for (let part = 0; part < parts; part++) {
     for (let k = 0; k < size; k++) numbers[k] = whole[part * size + k] * step;
-    if (sharp) sharpenAll(numbers, width, height);
+    if (sharp) sharpen(numbers, width, height);
     halves(numbers, texels, part, parts);
   }
   return { whole, texels };
