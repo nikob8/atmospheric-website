@@ -105,7 +105,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 Call `changed()` whenever something should be drawn again. Nothing is drawn while nothing changes.
 
 Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 daylight, 1.5 clouds, 2 to 4 fields, 5 grid,
-10 to 13 outlines, 20 points, 21 storm lines. Of the weather, 2 is colours, 3 pressure, thickness and height lines, and 4 wind.
+10 to 13 outlines, 20 points, 21 storm lines. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
 
 - **A field on a latitude and longitude grid**, such as a weather model, is a `surface()` with the
   data as a texture. Its shader gets the point on the Earth for every pixel, poles included.
