@@ -90,7 +90,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/film.js`: the clock of a loop of the past hours, which the clouds and the radar have, and how to stop it
 - `site/js/weather.js`: the weather layers and their levels. `weather-draw.js` has their colours and lines,
   `forecast.js` their data and the time that is showing, `field-build.js` unpacks a file, `ramp.js` holds a
-  colour scale, `streaks.js` draws the moving wind, and `timebar.js` is the time slider, the key to the
+  colour scale, `streaks.js` draws the moving wind, and `timebar.js` is the time slider with the model and the start of its run, the key to the
   colours and the picker for a level
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below

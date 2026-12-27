@@ -276,6 +276,9 @@ export class Forecast {
     return after ? { before: before ?? after, after, mixed: before ? this.mixed : 1 } : null;
   }
 
+  /** For the time bar: the models that what is on comes from, each as { name, start }, with when its run started in milliseconds. */
+  get sources() { return this.kinds.size && this.usable ? [{ name: 'GFS', start: Date.parse(this.index.updated) }] : []; }
+
   /** The values of a kind at a place, at the time showing. Or null. */
   at(kind, { lon, lat }) {
     const field = this.shown?.fields[kind];
