@@ -7,15 +7,22 @@ shrink it for the page.
 
 Needs no keys. AIGFS starts anew at 00, 06, 12 and 18 UTC and arrives just under four hours later. Does nothing when the
 folder already has the newest complete run. A new one is about 1 GB to download from NOAA's server, in some 200
-requests, and 0.2 GB of GFS from its public copy, and 46 MB once shrunk.
+requests, and 0.5 GB of GFS from its public copy, and 90 MB once shrunk.
 
-The folder is like the one that update_weather.py makes, with every sixth hour, which is all that AIGFS has. Its
-precipitation is not that of a moment but the mean of the six hours before: `over` in index.json says so. AIGFS does not
-say what falls. precipitation_type.py works that out, with a little help from the run of GFS that started at the same time.
+The folder is like the one that update_weather.py makes, with the same hours, but AIGFS has only every sixth. The maps in
+between are made here, from those before and after: `own` in index.json lists the hours that are its own. motion.py says
+how storms are moved along. What has a daily rhythm, such as temperature, needs more than that, and gets it from the run of
+GFS that started at the same time: see rhythm().
+
+Its precipitation is not that of a moment but the mean of six hours: `over` in index.json says so. On the map it is in
+the middle of them. So here it is the other way round: the hours in between have its own numbers, and those for the others
+are made from two of them. AIGFS does not say what falls. precipitation_type.py works that out, with a little help from GFS.
 The height of the ground is from GFS too.
 """
 import concurrent.futures
 import datetime as dt
+import functools
+import itertools
 import os
 import pathlib
 import sys
@@ -23,17 +30,18 @@ import threading
 import time
 import urllib.error
 
+import motion
 import update_weather as weather
 from precipitation_type import kind
 from update_geos import spin
-from update_weather import JET, KINDS, LEVELS, UTC, WIND, get, held, read, renew
+from update_weather import HOURS, JET, KINDS, LEVELS, UTC, WIND, get, held, read, renew
 
 # The only place with the version that forecasters use: what is called aigfs on Amazon's servers is one still in development.
 SOURCE = 'https://nomads.ncep.noaa.gov/pub/data/nccf/com/aigfs/prod/'
 FILE = 'aigfs.{0:%Y%m%d}/{0:%H}/model/atmos/grib2/aigfs.t{0:%H}z.{2}.f{1:03d}.grib2'
 EVERY = 6
-HOURS = range(EVERY, 133, EVERY)  # to 5 days after the next run is due, as for GFS
-SIGN = HOURS[-1] + 36  # the hour to look for. Files arrive nearly in order, so by then all of the others are there
+OWN = range(0, HOURS[-1] + EVERY + 1, EVERY)  # the hours to download: one more than there are maps for, to come from both sides
+SIGN = OWN[-1] + 30  # the hour to look for. Files arrive nearly in order, so by then all of the others are there
 PAUSE = .75  # seconds from one request to the next. The server blocks whoever asks more than 120 times a minute
 UNTIL = 300 if os.environ.get('GITHUB_ACTIONS') else 7200  # seconds after the start to ask for the last thing. On GitHub the job has a limit
 GAP = 4 << 20  # bytes that nobody needs to download between two messages, rather than ask twice
@@ -45,6 +53,11 @@ PROFILE = [f'{part}:{level} mb' for part in ('TMP', 'SPFH', 'HGT') for level in 
 HEAT, PRESSURE, GROUND = 'TMP:2 m above ground', 'PRMSL:mean sea level', 'HGT:surface'
 NEAR = [HEAT, PRESSURE, *(f'{part}:10 m above ground' for part in WIND)]
 ALOFT = [f'{part}:{level} mb' for part in WIND for level in (*LEVELS, JET)] + [f'HGT:{level} mb' for level in LEVELS if level not in LOW]
+RAIN = 'APCP:surface'
+MASS = [f'HGT:{level} mb' for level in (1000, *LEVELS)]
+RHYTHM = {HEAT: 12, PRESSURE: 36, **{name: 36 for name in MASS}}  # what has one, and over how many points of the grid it is about the same
+STEER = [f'{part}:850 mb' for part in WIND]  # for the motion of rain
+WETNESS = 0, 6  # of amount() / 10, black and white in the pictures of rain
 
 turn, asked, began = threading.Lock(), [0.], time.monotonic()
 
@@ -64,8 +77,8 @@ def fetch(url, wanted, hour, get=get, gap=0):
     one request."""
     wanted = set(wanted)
     rows = [line.split(':') for line in get(url + '.idx').decode().splitlines()]
-    starts, times, places = [int(row[1]) for row in rows], ('anl', f'{hour} hour fcst', f'{hour - EVERY}-{hour} hour acc fcst'), []
-    for i, row in enumerate(rows[:-1]):  # how long the last one is is not known, and it is never needed
+    starts, times, places = [*(int(row[1]) for row in rows), None], ('anl', f'{hour} hour fcst', f'{hour - EVERY}-{hour} hour acc fcst'), []
+    for i, row in enumerate(rows):
         name = ':'.join(row[3:5])
         if name in wanted and row[5] in times and name not in [place[0] for place in places]:
             places.append((name, starts[i], starts[i + 1]))
@@ -79,20 +92,20 @@ def fetch(url, wanted, hour, get=get, gap=0):
             groups.append([place])
     found = {}
     for group in groups:
-        first, data = group[0][1], get(url, group[0][1], group[-1][2] - 1)
-        found |= {name: data[start - first:end - first] for name, start, end in group}
+        first, end = group[0][1], group[-1][2]
+        data = get(url, first, '' if end is None else end - 1)  # how long the last one of a file is is not known
+        found |= {name: data[start - first:end and end - first] for name, start, end in group}
     return found
 
 
 def download(run, hour, helper):
-    """The messages for one hour, from AIGFS and from GFS, which has a public copy at helper. For hour 0 only what
-    precipitation needs."""
-    names = {'pres': PROFILE + (ALOFT if hour else []), 'sfc': [*NEAR, 'APCP:surface'] if hour else [HEAT]}
-    found = {}
-    for file, wanted in names.items():
-        found |= fetch(SOURCE + FILE.format(run, hour, file), wanted, hour, politely, GAP)
-    other = fetch(helper + weather.FILE.format(run, hour), [f'TMP:{level} mb' for level in BETWEEN] + [GROUND], hour)
-    return found, other
+    """The messages for one hour, from AIGFS and from GFS, which has a public copy at helper. Of an hour in between only GFS has any."""
+    found, other = {}, [*RHYTHM]
+    if hour in OWN:
+        for file, wanted in {'pres': PROFILE + ALOFT, 'sfc': [*NEAR, RAIN] if hour else NEAR}.items():
+            found |= fetch(SOURCE + FILE.format(run, hour, file), wanted, hour, politely, GAP)
+        other += [f'TMP:{level} mb' for level in BETWEEN] + [GROUND]
+    return found, fetch(helper + weather.FILE.format(run, hour), other, hour)
 
 
 def newest(now):
@@ -114,39 +127,135 @@ def companion(run):
     for source in weather.SOURCES:
         try:
             with concurrent.futures.ThreadPoolExecutor(8) as pool:
-                list(pool.map(lambda hour: get(source + weather.FILE.format(run, hour) + '.idx'), (0, *HOURS)))
+                list(pool.map(lambda hour: get(source + weather.FILE.format(run, hour) + '.idx'), range(0, OWN[-1] + 1, 3)))
             return source
         except Exception as error:  # whatever went wrong, there is another copy
             print(f'aigfs: {source}: {error!r}', file=sys.stderr)
     raise ValueError(f'the GFS run of {run:%d %b %H:%M} UTC is not there')
 
 
-def moment(messages, others, valid):
-    """The temperatures, humidities and heights of one moment, as precipitation_type.py wants them, and the ground."""
-    take = lambda part, change=0: {level: read(messages[f'{part}:{level} mb'], valid) + change for level in LOW}
-    model = {'celsius': take('TMP', -273.15), 'humidity': take('SPFH'), 'heights': take('HGT'), 'near_ground': read(messages[HEAT], valid) - 273.15}
-    return (model, {level: read(others[f'TMP:{level} mb'], valid) - 273.15 for level in BETWEEN}), read(others[GROUND], valid)
+def once(method):
+    """A method that keeps what it returns for as long as its object lives."""
+    def kept(self, *names):
+        key = method, *names
+        if key not in self.kept:
+            self.kept[key] = method(self, *names)
+        return self.kept[key]
+    return kept
 
 
-def make(run, hour, folder, before, now):
-    """Write the files of one hour from what download() found for it and for six hours before, and return its highs and lows."""
-    import numpy as np
-    valid = run + dt.timedelta(hours=hour)
-    start, _ = moment(*before, valid - dt.timedelta(hours=EVERY))
-    end, ground = moment(*now, valid)
-    model, field = end[0], lambda name: read(now[0][name], valid)
-    soft = lambda field: weather.blur(weather.blur(field, 1), 1)  # single points aloft can be 200 m, or 40 m/s, off
-    near, winds = [field(f'{part}:10 m above ground') for part in WIND], {level: [field(f'{part}:{level} mb') for part in WIND] for level in (*LEVELS, JET)}
-    heights = {level: model['heights'][level] if level in LOW else field(f'HGT:{level} mb') for level in (1000, *LEVELS)}
-    rate = field('APCP:surface') / EVERY
-    if not (rate.min() >= -.01 and rate.max() < 200):  # amount() would hide a mistake
-        raise ValueError(f'precipitation out of range: {rate.min()} to {rate.max()}')
-    return weather.write(
-        folder, hour, hour == HOURS[0], model['near_ground'], field(PRESSURE) / 100, ground,
-        winds={'': near} | {level: [soft(part) for part in wind] for level, wind in winds.items()},
-        heights={level: soft(height) for level, height in heights.items()}, spins={level: soft(spin(*winds[level])) for level in LEVELS},
-        rate=rate, kind=kind(start, end, ground, rate >= .1, KINDS),
-    )
+class Hour:
+    """What download() found for one hour, as numbers."""
+
+    def __init__(self, run, hour, found, other):
+        self.valid, self.found, self.other, self.kept = run + dt.timedelta(hours=hour), found, other, {}
+
+    @once
+    def __call__(self, name):
+        return read(self.found[name], self.valid)
+
+    def gfs(self, name):
+        return read(self.other[name], self.valid)
+
+    @once
+    def soft(self, name):
+        """Without the finest grain: single points aloft can be 200 m, or 40 m/s, off."""
+        return weather.blur(weather.blur(self(name), 1), 1)
+
+    @once
+    def spin(self, level):
+        return weather.blur(weather.blur(spin(*(self(f'{part}:{level} mb') for part in WIND)), 1), 1)
+
+    def picture(self, level):
+        return motion.turning(self.spin(level), level)
+
+    @property
+    def rate(self):
+        """The precipitation of the six hours before, in mm an hour."""
+        rate = self(RAIN) / EVERY
+        if not (rate.min() >= -.01 and rate.max() < 200):  # amount() would hide a mistake
+            raise ValueError(f'precipitation out of range: {rate.min()} to {rate.max()}')
+        return rate
+
+    @property
+    def air(self):
+        """The temperatures, humidities and heights, as precipitation_type.py wants them."""
+        take = lambda part, change=0: {level: self(f'{part}:{level} mb') + change for level in LOW}
+        return ({'celsius': take('TMP', -273.15), 'humidity': take('SPFH'), 'heights': take('HGT'), 'near_ground': self(HEAT) - 273.15},
+                {level: self.gfs(f'TMP:{level} mb') - 273.15 for level in BETWEEN})
+
+
+def own(hours, hour):
+    """The fields for an hour that AIGFS has, but for the precipitation, which is the mean of the three hours before and the
+    three after: the amounts for the six hours before and after, each moved along by half."""
+    last, now, next = (hours[hour + off] for off in (-EVERY, 0, EVERY))
+    steering = [motion.follow(a.picture(850), b.picture(850), EVERY, motion.FASTEST[850]) for a, b in ((last, now), (now, next))]
+    rain = [motion.picture(weather.amount(part.rate) / 10, *WETNESS) for part in (now, next)]
+    flow = (motion.follow(*rain, EVERY, motion.FASTEST[850]) + (steering[0] + steering[1]) / 2) / 2
+    rate = (motion.move(now.rate, flow, .5) + motion.move(next.rate, flow, -.5)) / 2
+    ground = now.gfs(GROUND)
+    return {
+        'celsius': now(HEAT) - 273.15, 'pressure': now(PRESSURE) / 100, 'ground': ground,
+        'winds': {'': [now(f'{part}:10 m above ground') for part in WIND]} | {level: [now.soft(f'{part}:{level} mb') for part in WIND] for level in (*LEVELS, JET)},
+        'heights': {level: now.soft(f'HGT:{level} mb') for level in (1000, *LEVELS)}, 'spins': {level: now.spin(level) for level in LEVELS},
+        'rate': rate, 'kind': kind([last.air, now.air, next.air], (2 / 3, 1, 4 / 3), ground, rate >= .1, KINDS),
+    }
+
+
+def rhythm(name, hours, hour, parts):
+    """What the day does to a field between the hours that AIGFS has: the sun warms the ground, and the tides of the air raise
+    and lower the pressure twice a day, everywhere at its own hour. In GFS, which has the hour itself, this is what is
+    left when the same is done there as here. Only what is about the same far around is taken, so no weather comes with it."""
+    left = hours[hour].gfs(name) - sum(part * hours[time].gfs(name) for time, part in parts.items())
+    return motion.soften(left, RHYTHM[name])
+
+
+def between(hours, hour):
+    """The fields for an hour halfway between two that AIGFS has, but for the precipitation, which is its own."""
+    before, after = hours[hour - EVERY // 2], hours[hour + EVERY // 2]
+    times = [time for time in OWN if abs(time - hour) < 2 * EVERY]
+    if len(times) == 3 and hour > EVERY:
+        raise ValueError(f'hour {hour} needs one more after it')
+    # The curve through the hours around, which is of the third degree when there are four of them.
+    parts = {time: functools.reduce(lambda x, other: x * (hour - other) / (time - other), [other for other in times if other != time], 1) for time in times}
+    flows = {level: motion.follow(before.picture(level), after.picture(level), EVERY, motion.FASTEST[level]) for level in LEVELS}
+    flows |= {'': flows[850], 1000: flows[850], JET: flows[300]}
+    halfway = lambda a, b, level: (motion.move(a, flows[level], .5) + motion.move(b, flows[level], -.5)) / 2
+    along = lambda take, name, level: sum(part * motion.move(take(hours[time], name), flows[level], (hour - time) / EVERY) for time, part in parts.items()) + rhythm(name, hours, hour, parts)
+    ground = after.gfs(GROUND)
+    rate = after.rate
+    winds = {'': [halfway(before(name), after(name), '') for name in (f'{part}:10 m above ground' for part in WIND)]}
+    for level in (*LEVELS, JET):
+        winds[level] = [halfway(before.soft(name), after.soft(name), level) for name in (f'{part}:{level} mb' for part in WIND)]
+    return {
+        'celsius': sum(part * hours[time](HEAT) for time, part in parts.items()) + rhythm(HEAT, hours, hour, parts) - 273.15,  # the ground stays where it is
+        'pressure': along(Hour.__call__, PRESSURE, 850) / 100, 'ground': ground, 'winds': winds,
+        'heights': {level: along(Hour.soft, f'HGT:{level} mb', level) for level in (1000, *LEVELS)},
+        'spins': {level: halfway(before.spin(level), after.spin(level), level) for level in LEVELS},
+        'rate': rate, 'kind': kind([before.air, after.air], (1 / 6, 1 / 2, 5 / 6), ground, rate >= .1, KINDS),
+    }
+
+
+def needs(hour):
+    """The hours that a map is made from."""
+    return [hour - EVERY, hour, hour + EVERY] if hour in OWN else sorted([hour, *(time for time in OWN if abs(time - hour) < 2 * EVERY)])
+
+
+def some(hour, time, found, other):
+    """Of what download() found for a time, only what the map for an hour needs, because it has to go to another process."""
+    if hour in OWN and time != hour:
+        names = [*PROFILE, *STEER, HEAT, RAIN]
+    elif abs(time - hour) > EVERY:
+        names = [*RHYTHM]
+    else:
+        return found, other
+    return {name: message for name, message in found.items() if name in names}, other
+
+
+def make(run, hour, folder, parts):
+    """Write the files of one hour from what download() found for the hours around, and return its highs and lows."""
+    hours = {time: Hour(run, time, *part) for time, part in parts.items()}
+    return weather.write(folder, hour, hour == HOURS[0], **(own if hour in OWN else between)(hours, hour))
 
 
 def shapes():
@@ -158,27 +267,30 @@ def shapes():
 def build(run, helper, folder):
     """Make every file of a run in a folder, and return its index."""
     with concurrent.futures.ProcessPoolExecutor() as pool, concurrent.futures.ThreadPoolExecutor(6) as fetchers:
-        parts = {hour: fetchers.submit(download, run, hour, helper) for hour in (0, *HOURS)}
+        parts = {hour: fetchers.submit(download, run, hour, helper) for hour in range(0, OWN[-1] + 1, HOURS.step)}
         try:
             jobs = []
             for hour in HOURS:
                 for job in jobs:  # when one went wrong, the rest need not be downloaded
                     if job.done():
                         job.result()
-                jobs.append(pool.submit(make, run, hour, folder, parts[hour - EVERY].result(), parts[hour].result()))
-                del parts[hour - EVERY]
+                jobs.append(pool.submit(make, run, hour, folder, {time: some(hour, time, *parts[time].result()) for time in needs(hour)}))
+                parts.pop(hour - 2 * EVERY, None)
             found = [job.result() for job in jobs]
+            list(pool.map(functools.partial(weather.moves, folder), itertools.pairwise(HOURS)))
         except Exception:
             fetchers.shutdown(cancel_futures=True)
             pool.shutdown(cancel_futures=True)
             raise
-    return {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(HOURS), 'fields': shapes(), 'centres': found}
+    weather.tidy(folder)
+    index = {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(HOURS), 'own': [hour for hour in OWN if hour in HOURS]}
+    return index | {'fields': shapes(), 'centres': found}
 
 
 def main(path):
     path, now = pathlib.Path(path), dt.datetime.now(UTC)
     path.mkdir(parents=True, exist_ok=True)
-    last, have = held(path, lambda last, run: last['hours'] == list(HOURS) and last['fields'] == shapes() and weather.files(HOURS))
+    last, have = held(path, lambda last, run: last['hours'] == list(HOURS) and last['fields'] == shapes() and weather.files())
     try:
         run = newest(now)
         if have and run <= have:
