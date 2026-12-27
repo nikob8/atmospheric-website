@@ -81,7 +81,7 @@ None of these are for safety decisions.
 
 | Key | What it does |
 | --- | --- |
-| Left, right | One picture back or on, and stop there. The radar goes in steps of ten minutes, the clouds from one satellite picture to the next, an hour apart, and the forecast in steps of three hours. While Radar is on, the clouds follow it. With pressure lines and clouds or radar together, it is one line of time: right from the newest picture goes into the forecast, and left from now goes into the past hours. |
+| Left, right | One picture back or on, and stop there. With the focus in the player, only the radar moves. The radar goes in steps of ten minutes, the clouds from one satellite picture to the next, an hour apart, and the forecast in steps of three hours. While Radar is on, the clouds follow it. With pressure lines and clouds or radar together, it is one line of time: right from the newest picture goes into the forecast, and left from now goes into the past hours. |
 | Space | Pause whatever is playing, or play again what was last used |
 | M | Take the weather from the other model, GFS or GEOS-FP, at the same time and place. If that model ends before then, its last time shows |
 | Up, down, and Shift with left or right | Turn the globe. When nothing can play, left and right do so without Shift |
