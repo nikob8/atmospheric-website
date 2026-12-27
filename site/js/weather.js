@@ -126,8 +126,11 @@ export class Weather {
    */
   get over() { return (this.forecast.shown?.fields.precipitation ?? this.forecast.weather.index?.fields.precipitation)?.over; }
 
-  /** What the menu says about that. */
-  get estimate() { return this.forecast.weathered && this.over ? `${this.forecast.weather.name} does not say which, so that is worked out here from its temperature and humidity. ` : ''; }
+  /** What the menu says about that, for the model that was picked, which may still be loading. */
+  get estimate() {
+    const { weather: { name, index }, weathered } = this.forecast;
+    return weathered && index?.fields.precipitation?.over ? `${name} does not say which, so that is worked out here from its temperature and humidity, with a little help from GFS. ` : '';
+  }
 
   /** What the air layer shows, in words. */
   get air() { return AIR[this.layers.air.level].words; }

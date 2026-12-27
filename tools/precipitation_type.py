@@ -60,8 +60,8 @@ def at_ground(levels, heights, humidity, ground):
 
 
 def energies(levels, wet, pressure, wet_ground):
-    """Goes up from the ground, and returns the energy of a warm layer that lies on it, that of the cold air between that
-    or the ground and the lowest warm layer above, and that of all warm layers above."""
+    """Goes up from the ground, and returns the energy of a warm layer that lies on it, that of all the
+    cold air between that or the ground and the highest warm layer above, and that of all warm layers above."""
     zero = np.zeros(pressure.shape)
     ground, cold, aloft, waiting = zero, zero, zero, zero
     lifted = wet_ground <= 0  # whether the warm layer on the ground, if there is one, is behind us

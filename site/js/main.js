@@ -226,7 +226,7 @@ function start() {
   /** Whether weather colours, which have drawing order 2, are over what the Earth looks like at some time, or weather of another time is. */
   function covered(time) {
     const drawn = weather.group.children.filter(mesh => mesh.visible); // and not only switched on: it may not have arrived
-    return drawn.some(mesh => mesh.renderOrder === 2) || drawn.length > 0 && Math.abs(weather.forecast.shown.time - time) > weather.forecast.half + 1.5 * 3600000;
+    return drawn.some(mesh => mesh.renderOrder === 2) || drawn.length > 0 && Math.abs(weather.forecast.shown.time - time) > weather.forecast.shown.half + 1.5 * 3600000;
   }
 
   let ratio = 1, controlBoxes = [];

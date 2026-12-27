@@ -44,7 +44,7 @@ time at a time, 90 to 450 kB for each layer. No server is needed for this. GitHu
 100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
 
 AIGFS is the version of GFS that NOAA makes with artificial intelligence, and is there to compare with GFS. It starts at the same
-times and is complete just under four hours later. The job downloads 1 GB and shrinks it to 50 MB, which is less than for GFS because AIGFS has
+times and is complete just under four hours later. The job downloads 1 GB, and 0.2 GB of GFS to help with it, and shrinks that to 50 MB, which is less than for GFS because AIGFS has
 only every sixth hour. That takes two and a half minutes, most of it waiting: NOAA's server for it, [NOMADS](https://nomads.ncep.noaa.gov/),
 blocks whoever asks more than 120 times a minute. NOAA also has files called `aigfs` on Amazon's servers. Those are from a version that is still in development.
 
@@ -59,13 +59,14 @@ stay away for a day. The site then keeps the last one and says how old it is, an
 A new version of GFS is planned for late 2027, and NOAA has said that its folders and file names will
 change. `FILE` in `tools/update_weather.py` is what to change then. Until that is done, the site keeps
 the last forecast, says that it is old, and the job fails. The clouds need GFS
-too, to know how warm the ground is, and disappear after a day without it.
+too, to know how warm the ground is, and disappear after a day without it. AIGFS needs the run of GFS that started at the same
+time, for the height of the ground and the type of precipitation, and keeps its last forecast until there is one.
 
 | Layer | Source | Good to know |
 | --- | --- | --- |
 | Weather | [NOAA GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/), a point every 28 km | Every 3 hours, from now to 5 days ahead. A forecast, not a measurement, also for now. All but temperature and precipitation are kept at every second point. |
-| Weather by AIGFS | [NOAA AIGFS](https://www.nco.ncep.noaa.gov/pmb/products/aigfs/), a point every 28 km | Pick it on the time bar, or switch with M. Every 6 hours, up to 5 days ahead. It learned from past weather to go from one map to the next, and does not calculate the physics. NOAA [says](https://www.noaa.gov/news-release/noaa-deploys-new-generation-of-ai-driven-global-weather-models) that it is better than GFS at large weather systems and at the tracks of tropical cyclones late in the forecast, and that its first version was worse at how strong those get. Its maps are smoother than those of GFS. Precipitation is the mean of the six hours before, not that of one moment, so showers look wider and weaker than by GFS. |
-| Precipitation type by AIGFS | Worked out by `tools/precipitation_type.py` | AIGFS does not say what falls. The type is worked out from its temperature and humidity at six levels up to 500 mb and near the ground: how much falling snow would melt in warm layers, and freeze again in cold ones below. Between its levels, up to half of what GFS has there is added, taken from places within 250 km where the two models are alike. That finds more ice pellets and freezing rain, and makes the two models a little less independent. See [how good it is](#how-good-the-precipitation-type-of-aigfs-is). |
+| Weather by AIGFS | [NOAA AIGFS](https://www.nco.ncep.noaa.gov/pmb/products/aigfs/), a point every 28 km | Pick it on the time bar, or switch with M. Every 6 hours, up to 5 days ahead. It learned from past weather to go from one map to the next, and does not calculate the physics. NOAA [says](https://www.noaa.gov/news-release/noaa-deploys-new-generation-of-ai-driven-global-weather-models) that it is better than GFS at large weather systems and at the tracks of tropical cyclones late in the forecast, and that its first version was worse at how strong those get. Its maps are smoother than those of GFS, except for the heights late in the forecast, where single points near high mountains can be 200 m off, so those are smoothed a little more here. Precipitation is the mean of the six hours before, not that of one moment, so showers look wider and weaker than by GFS. |
+| Precipitation type by AIGFS | Worked out by `tools/precipitation_type.py` | AIGFS does not say what falls. The type is worked out from its temperature and humidity at six levels up to 500 mb and near the ground: how much falling snow would melt in warm layers, and freeze again in cold ones below. Between its levels, up to half of what GFS has there is added, taken from places within 250 km where the two models are alike. In the 20 cases of ice that it was adjusted with, that finds more ice pellets and freezing rain. It also makes the two models a little less independent. See [how good it is](#how-good-the-precipitation-type-of-aigfs-is). |
 | Weather by GEOS-FP | [NASA GEOS-FP](https://gmao.gsfc.nasa.gov/gmao-products/geos-fp/), a point every 25 to 35 km near the ground and every 55 to 70 km at the levels above | Pick it on the time bar, or switch with M. An experimental forecast, up to 5 days ahead, but only 4 for some hours each day. Its run is often older than that of GFS, so part of the difference between the two is the age: the bar says when each started. The numbers are put on the grid of GFS and smoothed in the same way. The wind 10 m above the ground is the mean of two hours around the moment. GEOS-FP tells snow from rain and nothing else, so freezing rain here is rain where it is below 0 °C near the ground, and ice pellets never show. |
 | Precipitation | The same | How much falls at that moment, from 0.1 mm an hour, and as what. Snow is counted as water. For some showers, mostly in the tropics, the model does not say what falls: those are shown as rain, or as snow below 1.5 °C. |
 | Wind, height, vorticity at a level | The same | 850, 700, 500 and 300 mb, and 200 mb for wind. Where the ground is higher than a level in the standard atmosphere, nothing is shown. Vorticity is relative to the Earth, a little smoothed, and coloured so that turning the way storms do is orange in both hemispheres. That fades out within 3° of the equator, where neither way is a storm's. |
@@ -168,7 +169,7 @@ Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 day
    list the others in its `not`. Lines may go over any of them.
 
 GEOS-FP and AIGFS have the same weather fields as GFS, so a new one also has to be read in `sky()` in `tools/update_geos.py` and in `make()` in
-`tools/update_aigfs.py`, and goes through `write()` in `tools/update_weather.py`. Anything else from GEOS-FP or GEOS-CF goes into `MODELS` in `tools/update_geos.py` instead, and its name into `MODELS` in
+`tools/update_aigfs.py`, with its message in `NEAR` or `ALOFT` there, and goes through `write()` in `tools/update_weather.py`. Anything else from GEOS-FP or GEOS-CF goes into `MODELS` in `tools/update_geos.py` instead, and its name into `MODELS` in
 `site/js/forecast.js`. For another kind of air pollution that is all, with an entry in `AIR` in `site/js/weather-draw.js`. When
 layers from several models are on, the time slider offers the times that all of them have.
 
@@ -184,8 +185,8 @@ within 200 m of the height of the ground in the model. GFS is its own type for t
 
 The limits in `tools/precipitation_type.py` were chosen with those 20 cases, so the first row is the fairer test. Where it says rain or snow, that was right about nine times in ten or better. Freezing rain
 and ice pellets are hard for every model: of the freezing rain on the map by AIGFS, airports reported something else more than half of the time, and of the ice pellets nine
-times in ten. GFS finds more ice pellets because it draws them over four times as large an area, and is as often wrong. Without the help from GFS, AIGFS finds 9% of the ice pellets instead of 14%, and 38% of the freezing rain
-instead of 40%.
+times in ten. GFS finds more ice pellets because it draws them over four times as large an area, and is as often wrong. Without the help from GFS, AIGFS finds 9% of the ice pellets
+in those 20 cases instead of 14%, and 38% of the freezing rain instead of 40%. In the days of December 2026 the help made no difference.
 
 ## Credits
 

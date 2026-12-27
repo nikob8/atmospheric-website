@@ -123,8 +123,8 @@ export class Forecast {
   first = 0;           // the time nearest now, and the last to offer
   last = 0;
   wanted = 0;          // the one to show
-  asked = null;        // the time that the reader went to, in milliseconds, which one of the models may not have
-  shown = null;        // { name, time, centres, fields } of the time that is showing
+  asked = null;        // the time that the reader went to, in milliseconds, which one of the models may not have, or null for now
+  shown = null;        // { name, time, half, centres, fields } of the time that is showing
   before = null;       // the same of the one it is fading in over,
   mixed = 1;           // and how far that is
   playing = false;
@@ -180,12 +180,11 @@ export class Forecast {
     this.source = weather;
     const used = this.models.filter(model => this.used(model) && model.usable), key = used.map(({ id, index }) => `${id} ${index.updated} ${index.hours}`).join();
     if (!used.length || key === this.key) return;
-    const time = this.asked ?? this.times[this.wanted], now = this.wanted === this.first;
     this.key = key;
     this.times = [...used[0].hours.keys()].filter(time => used.every(model => model.hours.has(time)));
     this.first = this.wanted = 0;
     this.advance();
-    if (!now) this.wanted = this.nearest(time);
+    if (this.asked !== null) this.wanted = this.nearest(this.asked);
   }
 
   /** Of the times on offer. */
@@ -235,7 +234,7 @@ export class Forecast {
   go(i) {
     this.playing = false;
     this.wanted = Math.min(this.last, Math.max(this.first, i));
-    this.asked = this.times[this.wanted];
+    this.asked = this.wanted === this.first ? null : this.times[this.wanted];
     this.moved = performance.now();
     this.expect();
     this.changed();
@@ -249,7 +248,10 @@ export class Forecast {
 
   play(on) {
     this.playing = on;
-    if (on && this.wanted === this.last) this.wanted = this.first;
+    if (on && this.wanted === this.last) {
+      this.wanted = this.first;
+      this.asked = null;
+    }
     this.changed();
   }
 
@@ -351,13 +353,14 @@ export class Forecast {
       const more = kinds.filter(kind => !shown.fields[kind] && fields[kind]);
       for (const kind of more) shown.fields[kind] = fields[kind];
       shown.centres ??= this.centres(time);
+      shown.half = this.half; // another model may have joined in, or left
       if (more.length) this.turned();
       return;
     }
     if (!kinds.some(kind => fields[kind] && !fields[kind].still) || !kinds.every(kind => fields[kind] || this.broken(kind, time))) return;
     const from = this.mixed < .5 ? this.before : shown;
     this.before = from;
-    this.shown = { name: name(this.wanted), time, centres: this.centres(time), fields };
+    this.shown = { name: name(this.wanted), time, half: this.half, centres: this.centres(time), fields };
     this.mixed = from ? 0 : 1;
     this.turned();
   }

@@ -6,7 +6,8 @@ shrink it for the page.
     python3 tools/update_aigfs.py site/data/aigfs
 
 Needs no keys. AIGFS starts anew at 00, 06, 12 and 18 UTC and arrives just under four hours later. Does nothing when the
-folder already has the newest complete run. A new one is about 1 GB to download, in some 200 requests, and 56 MB once shrunk.
+folder already has the newest complete run. A new one is about 1 GB to download from NOAA's server, in some 200
+requests, and 0.2 GB of GFS from its public copy, and 50 MB once shrunk.
 
 The folder is like the one that update_weather.py makes, with every sixth hour, which is all that AIGFS has. Its
 precipitation is not that of a moment but the mean of the six hours before: `over` in index.json says so. AIGFS does not
@@ -15,6 +16,7 @@ The height of the ground is from GFS too.
 """
 import concurrent.futures
 import datetime as dt
+import os
 import pathlib
 import sys
 import threading
@@ -33,6 +35,7 @@ EVERY = 6
 HOURS = range(EVERY, 133, EVERY)  # to 5 days after the next run is due, as for GFS
 SIGN = HOURS[-1] + 36  # the hour to look for. Files arrive nearly in order, so by then all of the others are there
 PAUSE = .75  # seconds from one request to the next. The server blocks whoever asks more than 120 times a minute
+UNTIL = 300 if os.environ.get('GITHUB_ACTIONS') else 7200  # seconds after the start to ask for the last thing. On GitHub the job has a limit
 GAP = 4 << 20  # bytes that nobody needs to download between two messages, rather than ask twice
 LATE = dt.timedelta(hours=18)  # a forecast this old means that something is wrong
 
@@ -43,13 +46,15 @@ HEAT, PRESSURE, GROUND = 'TMP:2 m above ground', 'PRMSL:mean sea level', 'HGT:su
 NEAR = [HEAT, PRESSURE, *(f'{part}:10 m above ground' for part in WIND)]
 ALOFT = [f'{part}:{level} mb' for part in WIND for level in (*LEVELS, JET)] + [f'HGT:{level} mb' for level in LEVELS if level not in LOW]
 
-turn, asked = threading.Lock(), [0.]
+turn, asked, began = threading.Lock(), [0.], time.monotonic()
 
 
 def politely(url, *part):
-    """get(), but never too soon after the last time."""
+    """get(), but never too soon after the last time, nor so late that the job is stopped halfway."""
     with turn:
         time.sleep(max(0, asked[0] + PAUSE - time.monotonic()))
+        if time.monotonic() - began > UNTIL:
+            raise TimeoutError(f'{SOURCE} is too slow today')
         asked[0] = time.monotonic()
     return get(url, *part)
 
@@ -131,12 +136,13 @@ def make(run, hour, folder, before, now):
     model, field = end[0], lambda name: read(now[0][name], valid)
     winds = {level: [field(f'{part}:{where}') for part in WIND] for level, where in {'': '10 m above ground', **{level: f'{level} mb' for level in (*LEVELS, JET)}}.items()}
     heights = {level: model['heights'][level] if level in LOW else field(f'HGT:{level} mb') for level in (1000, *LEVELS)}
+    soft = lambda field: weather.blur(weather.blur(field, 1), 1)  # late in the forecast, single points can be 200 m off
     rate = field('APCP:surface') / EVERY
     if not (rate.min() >= -.01 and rate.max() < 200):  # amount() would hide a mistake
         raise ValueError(f'precipitation out of range: {rate.min()} to {rate.max()}')
     return weather.write(
-        folder, hour, hour == HOURS[0], model['near_ground'], field(PRESSURE) / 100, ground, winds, heights,
-        spins={level: weather.blur(weather.blur(spin(*winds[level]), 1), 1) for level in LEVELS},
+        folder, hour, hour == HOURS[0], model['near_ground'], field(PRESSURE) / 100, ground, winds,
+        heights={level: soft(height) for level, height in heights.items()}, spins={level: soft(spin(*winds[level])) for level in LEVELS},
         rate=rate, kind=kind(start, end, ground, rate >= .1, KINDS),
     )
 
@@ -154,6 +160,9 @@ def build(run, helper, folder):
         try:
             jobs = []
             for hour in HOURS:
+                for job in jobs:  # when one went wrong, the rest need not be downloaded
+                    if job.done():
+                        job.result()
                 jobs.append(pool.submit(make, run, hour, folder, parts[hour - EVERY].result(), parts[hour].result()))
                 del parts[hour - EVERY]
             found = [job.result() for job in jobs]
@@ -168,7 +177,6 @@ def main(path):
     path, now = pathlib.Path(path), dt.datetime.now(UTC)
     path.mkdir(parents=True, exist_ok=True)
     last, have = held(path, lambda last, run: last['hours'] == list(HOURS) and last['fields'] == shapes() and weather.files(HOURS))
-    began = time.monotonic()
     try:
         run = newest(now)
         if have and run <= have:
