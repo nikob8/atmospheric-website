@@ -42,7 +42,7 @@ function start() {
   camera.rotation.order = 'YXZ';
 
   // The frame loop runs only while something changes, so a still globe costs nothing. While only the
-  // wind or the clouds move, stale is false, and half the frames are enough.
+  // wind, the clouds or the radar move, stale is false, and half the frames are enough.
   let frame = 0, last = 0, drawn = 0, stale = true, menu = null;
   const again = () => { frame ||= requestAnimationFrame(draw); };
   const changed = () => { stale = true; again(); };
@@ -119,6 +119,7 @@ function start() {
     ] },
     { name: 'Live', layers: [
       { id: 'radar', name: 'Radar', note: () => radar.note, on: false, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },
+      { id: 'radarfilm', name: 'Radar loop', note: () => radar.filmNote, on: !matchMedia('(prefers-reduced-motion: reduce)').matches, set: on => { radar.moving = on; } },
       { id: 'clouds', name: 'Clouds', note: () => clouds.note, on: true, set: on => { clouds.on = on; } },
       { id: 'cloudfilm', name: 'Moving clouds', note: () => clouds.filmNote, on: !matchMedia('(prefers-reduced-motion: reduce)').matches, set: on => { clouds.moving = on; } },
       { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: false, set: on => { fires.on = on; card.refresh(); } },
@@ -157,22 +158,23 @@ function start() {
   $('zoom-in').addEventListener('click', () => controls.zoomBy(1.9));
   $('zoom-out').addEventListener('click', () => controls.zoomBy(1 / 1.9));
   $('zoom-home').addEventListener('click', () => controls.home());
-  $('film').addEventListener('click', () => (used = clouds).play(!clouds.running));
+  $('film').addEventListener('click', () => (used = film()).play(!film().running));
   for (const type of ['click', 'input']) $('time').addEventListener(type, () => { used = weather.forecast; });
 
-  // The keys for what can play. One line of time runs from the clouds of the past hours to the end of the forecast.
+  // The keys for what can play. One line of time runs from the radar or the clouds of the past hours to the end of the forecast.
 
-  let used = weather.forecast; // or the clouds: what was last played, paused or stepped through
+  let used = weather.forecast; // or a film: what was last played, paused or stepped through
+  const film = () => radar.ready ? radar : clouds; // the clouds follow the radar
   const ahead = () => weather.on && weather.forecast.usable;
 
   /** One picture on, or with -1 back. Returns whether there was anything to step through. */
   function step(by) {
-    const { forecast } = weather;
-    if (clouds.ready && (!ahead() || forecast.wanted === forecast.first && (by < 0 || clouds.behind))) {
+    const { forecast } = weather, past = film();
+    if (past.ready && (!ahead() || forecast.wanted === forecast.first && (by < 0 || past.behind))) {
       if (forecast.playing) forecast.play(false);
-      (used = clouds).step(by);
+      (used = past).step(by);
     } else if (ahead()) {
-      clouds.rest(); // so that nothing moves on by itself
+      past.rest(); // so that nothing moves on by itself
       (used = forecast).go(forecast.wanted + by);
     } else return false;
     return true;
@@ -180,9 +182,9 @@ function start() {
 
   /** What Space acts on: all that is running, or else the last one used. */
   function spaced() {
-    const running = [weather.forecast.playing && weather.forecast, clouds.running && clouds].filter(Boolean);
+    const { forecast } = weather, past = film(), running = [forecast.playing && forecast, past.running && past].filter(Boolean);
     if (running.length) return { on: false, what: running };
-    return { on: true, what: clouds.ready && (!ahead() || used === clouds) ? [clouds] : ahead() ? [weather.forecast] : [] };
+    return { on: true, what: past.ready && (!ahead() || used !== forecast) ? [past] : ahead() ? [forecast] : [] };
   }
   addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio') return; // the arrows pick a level there
@@ -243,7 +245,8 @@ function start() {
     for (const [layer, time] of [[radar, radar.time], [clouds, clouds.time], [lights, Date.now()]]) { // after the weather, which decides
       const before = layer.hidden;
       moving = layer.update(dt, covered(time) || layer === lights && radar.visible, weather.coming) || moving;
-      clouds.paused = radar.visible;
+      clouds.led = radar.visible ? radar.moment : null;
+      clouds.paused = radar.visible && !radar.filming;
       if (layer.hidden !== before) { menu.refresh(); card.refresh(); }
     }
     if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, names]); }
@@ -251,18 +254,18 @@ function start() {
     if (outlines.ready) $('message').textContent = '';
     const words = read();
     if ($('readout').textContent !== words) $('readout').textContent = words;
-    const age = clouds.words, line = $('film'), shifted = line.hidden !== !age;
+    const past = film(), age = past.words, line = $('film'), shifted = line.hidden !== !age;
     if ($('film-age').textContent !== age) $('film-age').textContent = age;
     line.hidden = !age;
-    line.classList.toggle('playing', clouds.held === null);
+    line.classList.toggle('playing', past.held === null);
     const { what } = spaced();
-    for (const [button, film, plays] of [[line, clouds, clouds.held === null], [$('time-play'), weather.forecast, weather.forecast.playing]]) {
-      const does = `${plays ? 'Pause' : 'Play'}${what.includes(film) ? ' (Space)' : ''}. The arrow keys go one step back or on`;
+    for (const [button, one, plays] of [[line, past, past.held === null], [$('time-play'), weather.forecast, weather.forecast.playing]]) {
+      const does = `${plays ? 'Pause' : 'Play'}${what.includes(one) ? ' (Space)' : ''}. The arrow keys go one step back or on`;
       if (button.title !== does) button.title = does;
     }
     if (shifted) measure();
     drawn = now;
-    const alive = weather.blowing || clouds.playing;
+    const alive = weather.blowing || past.playing;
     last = moving || alive ? now : 0;
     if (!moving && stale) memory.set('sessionStorage', 'globe.view', { lon: view.lon, lat: view.lat, zoom: view.zoom });
     stale = false;

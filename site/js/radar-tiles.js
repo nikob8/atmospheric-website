@@ -4,9 +4,11 @@
 export const SIZE = 512;     // pixels along a side of a tile
 export const DEEPEST = 7;    // the closest zoom level that RainViewer gives away
 export const STEPS = 3;      // the numbers here are the strength of the echo in dBZ times this, and 0 is no echo
-const PER_MINUTE = 80;       // tiles to ask for in a minute. RainViewer allows 100
+// Tiles to ask for in a minute, of which RainViewer allows 100: up to the first number for the newest picture, to the
+// second for the film of the ones before it, and to the third for what the window does not show yet.
+export const NEWEST = 95, BEFORE = 80, LATER = 50;
 const AT_ONCE = 6;
-const KEEP = 32;             // megabytes of tiles to keep ready
+const KEEP = 48;             // megabytes of tiles to keep ready
 const TIMEOUT = 20000;
 
 // RainViewer paints only in the colours it calls Universal Blue. These are the stops: from dBZ to dBZ, and the red, green,
@@ -30,36 +32,51 @@ export const COLOURS = [RAIN, SNOW, MIXED].flatMap((stops, kind) => stops.flatMa
   Array.from({ length: high - low + 1 }, (_, i) => [...from.map((x, k) => x + (to[k] - x) * i / Math.max(1, high - low)), low + i, kind])));
 
 const known = new Map(); // what colours mean, so that each is looked up once
-/** A colour as the strength of the echo, plus 256 times its kind. By the nearest one, because browsers round a little. */
+/** A colour as a code: its dBZ, plus 75 for snow and 150 for both. By the nearest one, because browsers round a little. */
 function meaning(r, g, b, a) {
   let best = 0, least = 30 ** 2; // further off than this it is no colour of theirs
   for (const [red, green, blue, cover, dbz, kind] of COLOURS) {
     const off = ((r * a - red * cover) / 255) ** 2 + ((g * a - green * cover) / 255) ** 2 + ((b * a - blue * cover) / 255) ** 2 + (a - cover) ** 2;
-    if (off < least) { least = off; best = dbz > 0 ? dbz * STEPS + 256 * kind : 0; }
+    if (off < least) { least = off; best = dbz > 0 ? dbz + 75 * kind : 0; }
   }
   return best;
 }
 
-/** The echoes: two numbers for each pixel, how strong it is, and how much of that is snow: nothing, half or all. */
+// The codes as two numbers: how strong it is, and how much of that is snow: nothing, all or half.
+const STRONG = new Uint8Array(256), SNOWY = new Uint8Array(256);
+for (let code = 1; code <= 225; code++) {
+  STRONG[code] = ((code - 1) % 75 + 1) * STEPS;
+  SNOWY[code] = STRONG[code] * [0, 1, .5][Math.floor((code - 1) / 75)];
+}
+
+/** The echoes: a code for each pixel of a tile, which takes half as much room as the two numbers in a block. */
 export const ECHOES = {
   parts: 2,
   address: (path, z, x, y) => `${path}/${SIZE}/${z}/${x}/${y}/2/0_1.png`, // the colours, not smoothed, and snow in its own
   read({ data }) {
-    const colours = new Uint32Array(data.buffer), found = new Uint8Array(2 * colours.length);
-    let last = 0, value = 0, some = false;
+    const colours = new Uint32Array(data.buffer), found = new Uint8Array(colours.length);
+    let last = 0, code = 0, some = false;
     for (let i = 0; i < colours.length; i++) {
       const colour = colours[i];
       if (colour !== last) {
         last = colour;
-        value = known.get(colour);
-        if (value === undefined) known.set(colour, value = data[4 * i + 3] ? meaning(data[4 * i], data[4 * i + 1], data[4 * i + 2], data[4 * i + 3]) : 0);
+        code = known.get(colour);
+        if (code === undefined) known.set(colour, code = data[4 * i + 3] ? meaning(data[4 * i], data[4 * i + 1], data[4 * i + 2], data[4 * i + 3]) : 0);
       }
-      if (!value) continue;
+      if (!code) continue;
       some = true;
-      found[2 * i] = value & 255;
-      if (value > 255) found[2 * i + 1] = (value & 255) / (value >> 8);
+      found[i] = code;
     }
     return some ? found : NOTHING;
+  },
+  /** Write a row of a tile into a block, from some place on. */
+  write(row, block, at) {
+    for (let i = 0; i < SIZE; i++) {
+      const code = row[i];
+      if (!code) continue;
+      block[at + 2 * i] = STRONG[code];
+      block[at + 2 * i + 1] = SNOWY[code];
+    }
   },
 };
 
@@ -72,6 +89,7 @@ export const REACH = {
     for (let i = 0; i < found.length; i++) found[i] = 255 - data[4 * i + 3];
     return found;
   },
+  write: (row, block, at) => block.set(row, at),
 };
 
 const NOTHING = new Uint8Array(0); // a tile without any echo
@@ -81,24 +99,24 @@ export class Tiles {
   asked = [];       // when, in the last minute
   until = 0;        // when to ask again, after RainViewer has said that it was too much
 
-  /** Wait until RainViewer will take another question. Returns false when nobody wants the answer any more. */
-  async turn(wanted) {
+  /** Wait until fewer than `most` tiles were asked for in the last minute. Returns false when nobody wants the answer any more. */
+  async turn(wanted, most) {
     while (wanted()) {
       const now = Date.now();
       this.asked = this.asked.filter(time => time > now - 60000);
-      if (this.asked.length < PER_MINUTE && now >= this.until) return !!this.asked.push(now);
+      if (this.asked.length < most && now >= this.until) return !!this.asked.push(now);
       await new Promise(done => setTimeout(done, 1000));
     }
     return false;
   }
 
-  async tile(kind, address, wanted) {
+  async tile(kind, address, wanted, most) {
     let tile = this.kept.get(address);
     if (!tile) {
-      if (!await this.turn(wanted)) return null;
+      if (!await this.turn(wanted, most)) return null;
       const answer = await fetch(address, { signal: AbortSignal.timeout(TIMEOUT) });
       if (answer.status === 429) this.until = Date.now() + 60000;
-      if (!answer.ok) throw new Error(`${address}: ${answer.status}`);
+      if (!answer.ok) throw Object.assign(new Error(`${address}: ${answer.status}`), { status: answer.status });
       tile = kind.read(await pixels(await answer.blob()));
     }
     this.kept.delete(address);
@@ -115,9 +133,10 @@ export class Tiles {
 
   /**
    * Some tiles beside each other as one block of numbers, or null when they are not wanted any more. box: { z, left, top,
-   * columns, rows }, counted in tiles of the zoom level z. It may go over the edge of the map in the Pacific.
+   * columns, rows }, counted in tiles of the zoom level z. It may go over the edge of the map in the Pacific. most: see
+   * NEWEST. bare(z, x, y): whether a tile need not be fetched, because it has nothing to show.
    */
-  async block(kind, path, box, wanted) {
+  async block(kind, path, box, wanted, most = NEWEST, bare = () => false) {
     const { z, left, top, columns, rows } = box, around = 2 ** z, { parts } = kind, line = columns * SIZE * parts;
     const block = new Uint8Array(line * rows * SIZE), middle = [(columns - 1) / 2, (rows - 1) / 2];
     const waiting = Array.from({ length: columns * rows }, (_, i) => [i % columns, Math.floor(i / columns)]);
@@ -127,9 +146,11 @@ export class Tiles {
       while (waiting.length) {
         const [column, row] = waiting.shift();
         try {
-          const tile = await this.tile(kind, kind.address(path, z, (left + column) % around, top + row), wanted);
+          const x = (left + column) % around, y = top + row;
+          if (bare(z, x, y)) continue;
+          const tile = await this.tile(kind, kind.address(path, z, x, y), wanted, most);
           if (!tile) whole = false;
-          else if (tile.length) for (let y = 0; y < SIZE; y++) block.set(tile.subarray(y * SIZE * parts, (y + 1) * SIZE * parts), (row * SIZE + y) * line + column * SIZE * parts);
+          else if (tile.length) for (let i = 0; i < SIZE; i++) kind.write(tile.subarray(i * SIZE, (i + 1) * SIZE), block, (row * SIZE + i) * line + column * SIZE * parts);
         } catch (error) {
           waiting.length = 0; // without one, the others are no use
           throw error;

@@ -1,12 +1,14 @@
-// Rain and snow as weather radars see them now. RainViewer joins the public radars of the
-// world into one picture every ten minutes. It comes in tiles: the whole Earth in a few, and
-// from close by finer ones for what the window shows. radar-tiles.js fetches them.
+// Rain and snow as weather radars see them: now, or the past two hours as a film that goes
+// round. RainViewer joins the public radars of the world into one picture every ten minutes.
+// It comes in tiles: the whole Earth in a few, and from close by finer ones for what the
+// window shows. radar-tiles.js fetches them.
 
 import { ClampToEdgeWrapping, DataTexture, LinearFilter, LinearMipmapLinearFilter, RGFormat, RedFormat, RepeatWrapping, UnsignedByteType, Vector2, Vector4 } from 'three';
 import { Feed, ago, clock } from './feed.js';
+import { Film } from './film.js';
 import { DAYLIGHT, shared } from './lines.js';
 import { LOOK } from './picture.js';
-import { DEEPEST, ECHOES, REACH, SIZE, STEPS, Tiles } from './radar-tiles.js';
+import { BEFORE, DEEPEST, ECHOES, LATER, REACH, SIZE, STEPS, Tiles } from './radar-tiles.js';
 import { Ramp, stack } from './ramp.js';
 import { surface } from './surface.js';
 import { wrap } from './view.js';
@@ -15,9 +17,12 @@ const SOURCE = 'https://api.rainviewer.com/public/weather-maps.json';
 const CREDIT = { text: 'Weather data by RainViewer', url: 'https://www.rainviewer.com/' }; // which they ask for
 const TAU = 2 * Math.PI, MINUTE = 60000;
 const LAST = 90 * MINUTE;   // an older picture is not shown at all
-const WORLD = { z: 2, left: 0, top: 0, columns: 4, rows: 4 };
+const WORLD = { z: 2, left: 0, top: 0, columns: 4, rows: 4 }; // for the newest picture
+const WIDE = { z: 0, left: 0, top: 0, columns: 1, rows: 1 };  // for the ones before it, while the window goes somewhere else
 const COARSE = 2.2;         // how many of the window's pixels one of the picture's may fill before finer tiles are fetched
 const MOST = 20, ACROSS = 8; // tiles for the window, and in a row: some graphics cards take no larger picture
+const FEW = 12;             // the same for each picture of the film at first. On a large screen, finer ones follow
+const EVERY = 3;            // the film starts when every third picture is here
 const REST = 250, LONG = 1500; // milliseconds that the view rests before its tiles are fetched, or that it has gone on moving
 const AGAIN = 25000;        // before another try, when something did not arrive
 
@@ -31,38 +36,41 @@ const SNOW = new Ramp([
 
 const mercator = lat => .5 - Math.asinh(Math.tan(lat)) / TAU; // 0 at the top of the map, which is 85° N, and 1 at the bottom
 
-/** The tiles for what the window shows, or null when the picture of the whole Earth is fine enough. */
-export function box(view) {
+const SOUTH = .75 - 1e-9; // there are no radars beyond, from 66.5° S on
+
+/** The tiles for what the window shows, as fine as it needs them, but no more than `most`, which is at least 12. */
+export function box(view, most) {
   const middle = view.lon / TAU + .5;
-  let z = Math.min(DEEPEST, Math.ceil(Math.log2(TAU * view.scale * Math.cos(view.lat) / SIZE / COARSE)));
+  let z = Math.min(DEEPEST, Math.max(WORLD.z, Math.ceil(Math.log2(TAU * view.scale * Math.cos(view.lat) / SIZE / COARSE))));
   let west = 0, east = 0, top = 1, bottom = 0;
   for (let i = 0; i < 17 * 17; i++) {
     const at = view.unproject(view.width * (i % 17) / 16, view.height * Math.floor(i / 17) / 16);
     if (!at || at.facing < .15) continue;
-    const x = wrap(at.lon - view.lon) / TAU, y = Math.min(1 - 1e-9, Math.max(0, mercator(at.lat)));
+    const x = wrap(at.lon - view.lon) / TAU, y = Math.min(SOUTH, Math.max(0, mercator(at.lat)));
     west = Math.min(west, x); east = Math.max(east, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
   }
-  for (; z > WORLD.z; z--) {
+  for (;; z--) {
     const around = 2 ** z, left = Math.floor((middle + west) * around), first = Math.floor(top * around);
     const columns = Math.min(around, Math.floor((middle + east) * around) - left + 1), rows = Math.floor(bottom * around) - first + 1;
-    if (columns * rows <= MOST && Math.max(columns, rows) <= ACROSS) return { z, left: (left + around) % around, top: first, columns, rows };
+    if (columns * rows <= most && Math.max(columns, rows) <= ACROSS) return { z, left: (left + around) % around, top: first, columns, rows };
   }
-  return null;
+}
+
+/** Whether one box covers all of another one, which may be of another zoom level. */
+function covers(big, small) {
+  const a = 2 ** big.z, b = 2 ** small.z, across = (small.left / b - big.left / a + 1) % 1;
+  return (big.columns === a || across + small.columns / b <= big.columns / a) && big.top / a <= small.top / b && (small.top + small.rows) / b <= (big.top + big.rows) / a;
 }
 
 /** Whether all tiles of one box are in the other. */
-function holds(big, small) {
-  if (!big || !small) return big === small;
-  const across = (small.left - big.left + 2 ** big.z) % 2 ** big.z;
-  return big.z === small.z && across + small.columns <= big.columns && big.top <= small.top && small.top + small.rows <= big.top + big.rows;
-}
+const holds = (big, small) => !big || !small ? !big && !small : big.z === small.z && covers(big, small);
 
 /** A block of numbers for the graphics card. */
 class Sheet {
   constructor(box, data, parts) {
     Object.assign(this, { box, data, parts, width: box.columns * SIZE, height: box.rows * SIZE });
     const map = this.map = new DataTexture(data, this.width, this.height, parts === 2 ? RGFormat : RedFormat, UnsignedByteType);
-    map.wrapS = box === WORLD ? RepeatWrapping : ClampToEdgeWrapping;
+    map.wrapS = box.columns === 2 ** box.z ? RepeatWrapping : ClampToEdgeWrapping;
     map.wrapT = ClampToEdgeWrapping;
     map.minFilter = LinearMipmapLinearFilter;
     map.magFilter = LinearFilter;
@@ -80,37 +88,78 @@ class Sheet {
   dispose() { this.map.dispose(); }
 }
 
-export class Radar {
+/** The pictures before the newest one, all in the same tiles. */
+class Reel {
+  sheets = new Map(); // by path: a Sheet, or null if RainViewer does not have it
+  constructor(box) { this.box = box; }
+
+  /** What to fetch next of the pictures in a list, which are from the oldest to the newest. First the one at which the film is stopped, and then every third one. */
+  missing(past, held) {
+    const not = ({ path }) => !this.sheets.has(path);
+    return past.find(picture => picture.time === held && not(picture)) ?? past.find((picture, i) => i % EVERY === 0 && not(picture)) ?? past.find(not);
+  }
+
+  /** Whether there is enough to play. */
+  enough(past, held) {
+    const here = past.filter(({ path }) => this.sheets.has(path));
+    return here.length >= past.length / EVERY && this.some(past) && !past.some(picture => picture.time === held && !here.includes(picture));
+  }
+
+  some(past) { return past.some(({ path }) => this.sheets.get(path)); }
+
+  /** Let go of all but the ones in a list. */
+  keep(past) {
+    for (const [path, sheet] of this.sheets) {
+      if (past.some(picture => picture.path === path)) continue;
+      sheet?.dispose();
+      this.sheets.delete(path);
+    }
+  }
+}
+
+export class Radar extends Film {
+  pace = 2.4;
   hidden = false; // by the weather, for the menu
-  latest = null;  // the newest picture there is: { time, path }
+  latest = null;  // the newest picture there is: { time, path, reach, past }, with those before it in past, from the oldest on
   picture = null; // the one on the globe: { time, path, world, near }, with near the finer tiles for the window, or null
-  reach = null;   // where there are radars
-  box = null;     // the tiles that the window needs
+  reach = null;   // where there are radars,
+  lost = null;    // and the picture with which RainViewer did not have it
+  box = null;     // the tiles that the window needs of the newest picture,
+  strips = [];    // and of the ones before it: first a few, and then finer ones if the window could show those
+  wide = new Reel(WIDE);
+  close = null;   // the finer reel for the window
+  coming = null;  // the one that will take its place
+  frames = [];    // of the film, but for the newest: like picture, but world or near may be missing
+  shown = null;   // the picture that is on the globe, or the clearer one of two
   tiles = new Tiles();
   mesh = surface({
     order: 1.7,
     uniforms: {
-      world: { value: null }, near: { value: null }, reach: { value: null }, ramp: { value: stack([RAIN, SNOW]) },
-      box: { value: new Vector4() }, range: { value: new Vector2(RAIN.low, RAIN.high) }, shown: { value: 0 }, reached: { value: 0 },
+      world: { value: null }, near: { value: null }, box: { value: new Vector4() }, reach: { value: null }, ramp: { value: stack([RAIN, SNOW]) },
+      world2: { value: null }, near2: { value: null }, box2: { value: new Vector4() }, part: { value: 0 }, range: { value: new Vector2(RAIN.low, RAIN.high) }, shown: { value: 0 }, reached: { value: 0 },
       sun: shared.sun, daylight: shared.daylight, scale: shared.scale,
     },
     paint: `
-      uniform sampler2D world, near, reach, ramp;
-      uniform vec4 box; // of the finer tiles: their west and top, and their width and height, as shares of the whole map
+      uniform sampler2D world, near, world2, near2, reach, ramp; // part of the way from one picture to the next
+      uniform vec4 box, box2; // of the finer tiles: their west and top, and their width and height, as shares of the whole map
       uniform vec2 range;
       uniform vec3 sun;
-      uniform float shown, reached, daylight, scale;
+      uniform float part, shown, reached, daylight, scale;
       ${DAYLIGHT}
       ${LOOK}
-      vec4 paint(vec3 p, float h, float edge) {
-        float up = clamp(p.y, -.9999, .9999), wide = spread(p);
-        vec2 at = vec2(atan(p.x, p.z), -.5 * log((1. + up) / (1. - up))) / 6.283185307 + .5;
-        if (at.y < 0. || at.y > 1.) return vec4(0.);
+      vec4 colour(sampler2D world, sampler2D near, vec4 box, vec2 at, float wide) {
         vec2 in_box = box.z > 0. ? vec2(fract(at.x - box.x), at.y - box.y) / box.zw : vec2(-1.);
         bool close = in_box.x > 0. && in_box.x < 1. && in_box.y > 0. && in_box.y < 1.;
         vec2 echo = close ? looks(near, in_box, wide / box.z).rg : looks(world, at, wide).rg;
         float dbz = echo.r * ${(255 / STEPS).toFixed(1)}, along = clamp((dbz - range.x) / (range.y - range.x), 0., 1.);
-        vec4 c = mix(texture2D(ramp, vec2(along, .25)), texture2D(ramp, vec2(along, .75)), echo.r > 0. ? min(echo.g / echo.r, 1.) : 0.);
+        return mix(textureLod(ramp, vec2(along, .25), 0.), textureLod(ramp, vec2(along, .75), 0.), echo.r > 0. ? min(echo.g / echo.r, 1.) : 0.);
+      }
+      vec4 paint(vec3 p, float h, float edge) {
+        float up = clamp(p.y, -.9999, .9999), wide = spread(p);
+        vec2 at = vec2(atan(p.x, p.z), -.5 * log((1. + up) / (1. - up))) / 6.283185307 + .5;
+        if (at.y < 0. || at.y > 1.) return vec4(0.);
+        vec4 c = colour(world, near, box, at, wide);
+        if (part > 0.) c = mix(c, colour(world2, near2, box2, at, wide), part);
         if (reached > 0.) c.rgb += vec3(.060, .071, .084) * looks(reach, at, wide).r * (1. - c.a);
         c.rgb *= mix(1., mix(.38, 1., day(p, sun)), daylight) * mix(1., .78, smoothstep(9., 11., log2(scale))); // darker from close by, for the lines of the map
         return c * edge * shown * mix(1., .55, exp((h - 1.) / .012));
@@ -118,6 +167,7 @@ export class Radar {
   });
 
   constructor(changed) {
+    super();
     this.changed = changed;
     this.feed = new Feed(SOURCE, data => this.take(data), changed, 3, 40, data => data.radar.past.at(-1).time * 1000);
     this.mesh.visible = false;
@@ -126,13 +176,24 @@ export class Radar {
 
   set on(on) {
     this.wanted = this.feed.on = on;
+    this.held = null;
     this.tried = 0;
     this.work();
   }
 
+  /** Whether to play the hours before. */
+  set moving(moving) {
+    this.filming = moving;
+    this.held = null;
+    this.tried = 0;
+    this.cut();
+    this.work();
+  }
+
   take({ host, radar }) {
-    const { time, path } = radar.past.at(-1);
-    this.latest = { time: time * 1000, path: host + path, reach: `${host}/v2/coverage/0` };
+    const all = radar.past.map(({ time, path }) => ({ time: time * 1000, path: host + path })), latest = all.at(-1);
+    this.latest = { ...latest, past: all.filter(({ time }) => time < latest.time), reach: `${host}/v2/coverage/0` };
+    for (const reel of [this.wide, this.close, this.coming]) for (const [path, sheet] of reel?.sheets ?? []) if (!sheet) reel.sheets.delete(path); // to ask again
     this.tried = 0;
     this.work();
   }
@@ -146,8 +207,11 @@ export class Radar {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.aimed = performance.now();
-      const next = box(view);
-      if (!holds(this.box, next)) { this.box = next; this.tried = 0; this.work(); }
+      const fine = box(view, MOST), next = fine.z > WORLD.z ? fine : null, few = box(view, FEW), strips = few.z < fine.z ? [few, fine] : [few];
+      const film = !strips.every((strip, i) => holds(this.strips[i], strip)), still = !holds(this.box, next);
+      if (film) this.strips = strips;
+      if (still) this.box = next;
+      if (film || still) { this.tried = 0; this.cut(); this.work(); }
     }, Math.max(0, Math.min(REST, this.aimed + LONG - now)));
   }
 
@@ -183,30 +247,112 @@ export class Radar {
       const world = await sheet(ECHOES, latest.path, WORLD), near = world && box && await sheet(ECHOES, latest.path, box);
       if (!world || box && !near) { world?.dispose(); return this.awake; }
       const old = this.picture;
-      this.show({ ...latest, world, near });
+      this.cut({ time: latest.time, path: latest.path, world, near });
       old?.world.dispose();
       old?.near?.dispose();
     } else if ((this.picture.near?.box ?? null) !== box) {
       const near = box && await sheet(ECHOES, latest.path, box), old = this.picture.near;
       if (box && !near) return this.awake;
-      this.show({ ...this.picture, near });
+      this.cut({ ...this.picture, near });
       old?.dispose();
-    } else if (!this.reach) {
-      this.reach = await sheet(REACH, latest.reach, WORLD);
+    } else if (!this.reach && this.lost !== latest) {
+      this.reach = await sheet(REACH, latest.reach, WORLD).catch(error => {
+        if (!error.status || error.status === 429) throw error;
+        this.lost = latest; // the film can do without, until there is a newer picture
+      });
       if (!this.reach) return this.awake;
       this.mesh.material.uniforms.reach.value = this.reach.map;
-    } else return false;
+    } else return this.further();
     this.changed();
     return true;
   }
 
-  show(picture) {
-    const { uniforms: u } = this.mesh.material, { near } = this.picture = picture, around = 2 ** (near?.box.z ?? 0);
-    u.world.value = picture.world.map;
-    u.near.value = near?.map ?? null;
-    if (near) u.box.value.set(near.box.left, near.box.top, near.box.columns, near.box.rows).divideScalar(around);
-    else u.box.value.set(0, 0, 0, 0);
+  // The film
+
+  /** Fetch one more picture of the film. Returns whether there may be more, like next(), which comes first whenever there is something newer. */
+  async further() {
+    const { latest, box, strips } = this, { past } = latest;
+    if (!this.filming || !strips.length) return false;
+    const at = strips.indexOf(this.close?.box), next = strips[at + 1], due = at >= 0 && this.close.missing(past);
+    if (!due && this.coming?.box !== next) {
+      this.coming?.keep([]);
+      this.coming = next ? new Reel(next) : null;
+    }
+    const { wide, held } = this, near = due ? this.close : this.coming, start = near && !near.enough(past, held) && near.box !== strips[1];
+    const reel = (start ? [near] : [wide, near]).find(reel => reel?.missing(past)); // first what makes the film start
+    if (!reel) return false;
+    const { path } = reel.missing(past, held), wanted = () => this.awake && this.filming && latest === this.latest && box === this.box && strips === this.strips;
+    try {
+      const data = await this.tiles.block(ECHOES, path, reel.box, wanted, reel.box === strips[1] && !due ? LATER : BEFORE, this.bare);
+      if (!data) return this.awake;
+      reel.sheets.set(path, new Sheet(reel.box, data, ECHOES.parts));
+    } catch (error) {
+      if (error.status && error.status !== 429) reel.sheets.set(path, null); // the film goes on without it
+      if (error.status !== 404 && error.status !== 410) throw error; // which is not only about this one
+    } finally { this.cut(); }
+    this.changed();
+    return this.awake; // or it would fetch and drop the same one for ever
   }
+
+  /** Whether a tile has nothing to show: there are no radars in it, and the newest picture is empty there too, because the map of the radars may be old. */
+  bare = (z, x, y) => {
+    if (z < WORLD.z || !this.reach) return false;
+    const { world } = this.picture, size = SIZE / 2 ** (z - WORLD.z), line = WORLD.columns * SIZE;
+    for (let row = y * size; row < (y + 1) * size; row++) {
+      for (let i = row * line + x * size; i < row * line + (x + 1) * size; i++) if (this.reach.data[i] || world.data[2 * i]) return false;
+    }
+    return true;
+  };
+
+  /** Make the film of what is here now, with another newest picture or the same. Or let go of it, when nobody wants it. */
+  cut(picture = this.picture) {
+    if (!picture) return;
+    const past = this.filming && (this.wanted || this.mesh.visible) ? this.latest.past.filter(({ time }) => time < picture.time) : [];
+    this.recut(() => {
+      this.picture = picture;
+      const { wide, close, coming, held, strips } = this;
+      for (const reel of [wide, close, coming]) reel?.keep(past);
+      const covered = close && covers(close.box, strips[0]);
+      if (coming && strips.includes(coming.box) && (!coming.missing(past) || coming.enough(past, held) && (!covered || coming.sheets.size >= this.frames.length))) { // when the film loses nothing by it
+        close?.keep([]);
+        this.close = coming;
+        this.coming = null;
+      }
+      const reels = [this.close && covers(this.close.box, strips[0]) && this.close, wide].filter(Boolean); // one that leaves nothing out
+      const reel = reels.find(reel => reel.enough(past)) ?? (this.frames.length ? reels.find(reel => reel.some(past)) : null);
+      this.frames = !reel ? [] : past.filter(({ path }) => reel.sheets.get(path)).map(({ time, path }) => ({ time, path, world: wide.sheets.get(path), near: this.close?.sheets.get(path) }));
+    });
+    if (this.held !== null && this.frames.length) this.held = this.times.reduce((best, time) => Math.abs(time - this.held) < Math.abs(best - this.held) ? time : best); // a picture may be missing now
+  }
+
+  get there() { return this.mesh.visible && this.filming && this.frames.length > 0; }
+  get times() { return [...this.frames.map(({ time }) => time), this.picture?.time]; }
+
+  get here() { return this.there ? this.shown.time : this.picture?.time; } // one of the pictures, and not half of two
+
+  /** The time it shows. While the newest picture fades into the oldest, that runs back, for the clouds. */
+  get moment() {
+    const { moment, back } = this.now;
+    return back ? moment - back * (moment - this.times[0]) : moment;
+  }
+
+  /** Set the pictures for a moment of the film: each one for a while, and then the next one fades in. */
+  show() {
+    const { uniforms: u } = this.mesh.material, { moment, back } = this.now, pictures = [...this.there ? this.frames : [], this.picture];
+    const i = back ? pictures.length - 1 : pictures.findLastIndex(({ time }) => time <= moment), one = pictures[i], other = pictures[back ? 0 : i + 1];
+    const along = back || (other ? (moment - one.time) / (other.time - one.time) : 0), part = Math.max(0, 2 * along - 1);
+    for (const [end, picture] of [['', one], ['2', part && other]]) {
+      const near = picture?.near;
+      u[`world${end}`].value = picture?.world?.map ?? null;
+      u[`near${end}`].value = near?.map ?? null;
+      if (near) u[`box${end}`].value.set(near.box.left, near.box.top, near.box.columns, near.box.rows).divideScalar(2 ** near.box.z);
+      else u[`box${end}`].value.set(0, 0, 0, 0);
+    }
+    u.part.value = part * part * (3 - 2 * part);
+    this.shown = part > .5 ? other : one;
+  }
+
+  // What is on the globe
 
   /** When it was, or now if there is nothing current: an old picture must not keep the next one from being fetched. */
   get time() { return this.current ? this.picture.time : Date.now(); }
@@ -226,6 +372,9 @@ export class Radar {
       fading ||= value.value !== goal;
     }
     this.mesh.visible = shown.value > 0;
+    if (!this.mesh.visible && !this.wanted && [this.wide, this.close, this.coming].some(reel => reel?.sheets.size)) this.cut();
+    this.pass(dt);
+    if (this.picture) this.show();
     return fading;
   }
 
@@ -245,9 +394,36 @@ export class Radar {
     return { rows: [{ name: 'Rain', css: RAIN.css }, { name: 'Snow', css: SNOW.css }], unit: 'dBZ', marks: [10, 20, 30, 40, 50, 60].map(dbz => ({ at: RAIN.along(dbz), text: `${dbz}` })), credit: CREDIT };
   }
 
-  /** What the radars see at a place: { dbz, kind }, with 0 for nothing, or null where there are none. unsure: whether there are is not known yet. */
-  at(place) {
-    const { near, world } = this.picture, echo = near?.at(place) ?? world.at(place);
+  /** For the menu, about the film. */
+  get filmNote() {
+    if (!this.filming) return 'The past 2 hours';
+    if (!this.wanted) return 'Switch on Radar to see it';
+    if (!this.current || this.hidden) return ''; // the note of the radar says why
+    const { frames, latest: { past } } = this;
+    if (!frames.length) return this.tried || past.length < 2 ? 'Not available right now' : 'Loading';
+    if (frames.length < past.length && (this.coming ?? this.close)?.missing(past)) return 'Loading the pictures in between';
+    if (this.coming) return 'Loading finer pictures';
+    const hours = Math.round((this.picture.time - frames[0].time) / (60 * MINUTE));
+    return hours > 1 ? `The past ${hours} hours` : 'The past hour';
+  }
+
+  /** How old the picture on the globe is, for the line under it while the film runs. */
+  get words() {
+    if (!this.ready || this.hidden) return '';
+    const minutes = Math.max(0, Math.round((Date.now() - this.shown.time) / MINUTE));
+    return `Radar ${minutes < 60 ? minutes : `${Math.floor(minutes / 60)} h ${`${minutes % 60}`.padStart(2, '0')}`} min ago`;
+  }
+
+  /** The picture that the card is about: the newest one while the film runs, or the one at which it is stopped. */
+  get stopped() { return this.held !== null && this.there && this.frames.find(({ time }) => time === this.held) || this.picture; }
+
+  /**
+   * What the radars saw at a place in a picture: { dbz, kind }, with 0 for nothing, or null where there are none. unsure:
+   * whether there are is not known. absent: that part of the picture is not here yet.
+   */
+  at(place, { near, world }) {
+    const echo = near?.at(place) ?? world?.at(place);
+    if (!echo && !world) return { dbz: 0, unsure: true, absent: true };
     if (!echo || !echo[0] && this.reach && !(this.reach.at(place)?.[0] > 127)) return null;
     const kind = !echo[1] ? 'Rain' : echo[1] === echo[0] ? 'Snow' : 'Rain and snow';
     return { dbz: Math.round(echo[0] / STEPS), kind, unsure: !echo[0] && !this.reach };
@@ -256,7 +432,7 @@ export class Radar {
   /** For the line under the pointer. */
   read(place) {
     if (!this.visible) return '';
-    const seen = this.at(place);
+    const seen = this.at(place, this.shown);
     if (!seen) return 'No radar here';
     return seen.dbz > RAIN.low ? `${seen.kind} ${seen.dbz} dBZ` : seen.unsure ? '' : 'No rain or snow on radar';
   }
@@ -264,10 +440,11 @@ export class Radar {
   /** The card about a place, or null. name: how to call the place, and more: other lines to add. */
   about(place, name, more = []) {
     if (!this.visible) return null;
-    const seen = this.at(place), link = CREDIT;
-    const when = `Radar picture of ${clock(this.picture.time)}`;
+    const picture = this.stopped, seen = this.at(place, picture), link = CREDIT;
+    const when = `Radar picture of ${clock(picture.time)}`;
     if (!seen) return { title: 'No radar here', lines: ['Rain or snow here would not show.', name, ...more], link };
-    const { dbz, kind, unsure } = seen;
+    const { dbz, kind, unsure, absent } = seen;
+    if (absent) return { title: 'The radar picture is loading', lines: [name, when, ...more], link };
     if (unsure) return { title: 'Nothing on radar', lines: ['There may be no radar here.', name, when, ...more], link };
     if (dbz <= RAIN.low) return { title: 'No rain or snow on radar', lines: [name, when, ...more], link };
     const how = ['Very light', 'Light', 'Moderate', 'Heavy', 'Very heavy'][[20, 30, 40, 50].filter(from => dbz >= from).length];
