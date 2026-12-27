@@ -1,5 +1,5 @@
 // The clouds as the weather satellites see them, from NOAA's hourly pictures of the
-// whole Earth: the newest one, or the last three hours as a film that goes round.
+// whole Earth: the newest one, or the last five hours as a film that goes round.
 // tools/update_clouds.py makes the files, and describes them.
 
 import { RGFormat, Vector3 } from 'three';
@@ -212,7 +212,7 @@ export class Clouds {
 
   /** For the menu. */
   get filmNote() {
-    if (!this.filming) return 'The past 3 hours in a loop';
+    if (!this.filming) return 'The past 5 hours in a loop';
     if (!this.wanted) return 'Switch on Clouds to see them';
     if (this.paused) return 'Waits while Radar is on, which shows only how it is now';
     if (!this.time || this.hidden || Date.now() - this.time > LAST) return ''; // the note of the clouds says why
