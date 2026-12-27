@@ -265,7 +265,7 @@ export class Weather {
     if (temperature !== undefined) words.push([minus(`${round(temperature)} °C (${round(temperature * 1.8 + 32)} °F)`), '']);
     if (falls) {
       const snow = falls.kind === 'Snow' ? 'of water, as snow ' : '', inches = falls.rate / INCH;
-      words.push(falls.rate && falls.kind ? [falls.kind, `${digits(falls.rate)} mm an hour ${snow}(${inches < .005 ? 'under 0.01' : inches.toFixed(2)} in)${this.over ? `, the mean of the ${this.over} hours around that time. Its type is an estimate` : ''}`] : ['No rain or snow', '']);
+      words.push(falls.rate && falls.kind ? [falls.kind, `${digits(falls.rate)} mm an hour ${snow}(${inches < .005 ? 'under 0.01' : inches.toFixed(2)} in)${this.over ? `, about the mean of the ${this.over} hours around that time. Its type is an estimate` : ''}`] : ['No rain or snow', '']);
     }
     if (buried) words.push([`Under the ground at ${buried} mb`, 'The land here is higher than this level.']);
     if (height !== undefined) words.push([`${level} mb at ${round(height).toLocaleString('en')} m`, '']);
@@ -297,8 +297,8 @@ export class Weather {
   }
 
   get when() {
-    const { names, shown: { time } } = this.forecast;
-    return `${names.join(' and ')} forecast for ${clock(time)}${this.forecast.filled(time) ? ', interpolated' : ''}`;
+    const { names, shown, filling } = this.forecast;
+    return `${names.join(' and ')} forecast for ${clock(shown.time)}${filling ? ', interpolated' : ''}`;
   }
 
   // Highs and lows, and the numbers on the height and thickness lines, on the flat canvas
@@ -370,7 +370,8 @@ export class Weather {
   /** Write the highs and lows. They move too while one time turns into another. */
   mark(pen, view, taken) {
     const { before, shown, mixed } = this.forecast;
-    for (const [lon, lat, pressure, high, fade = 1] of mixed < 1 ? between(before?.centres ?? [], shown.centres, mixed) : shown.centres) {
+    const centres = mixed < 1 ? between(before?.centres ?? [], shown.centres, mixed) : [...shown.centres];
+    for (const [lon, lat, pressure, high, fade = 1] of centres.sort((a, b) => (b[4] ?? 1) - (a[4] ?? 1))) { // the clearest first, to have the room
       const at = view.project(lon * RAD, lat * RAD);
       if (at.facing < .15) continue;
       const box = [at.x - 17, at.y - 15, at.x + 17, at.y + 21];

@@ -37,7 +37,7 @@ export class Timebar {
       this.moved();
     }
     if (!show) return;
-    const { wanted, first, last, times, playing } = forecast, time = times[wanted], hours = Math.round((time - Date.now()) / 3600000), filled = forecast.filled(time);
+    const { wanted, first, last, times, playing, filled } = forecast, time = times[wanted], hours = Math.round((time - Date.now()) / 3600000);
     slider.min = first;
     slider.max = last;
     slider.value = wanted;

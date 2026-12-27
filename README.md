@@ -54,8 +54,8 @@ on again, open Actions, choose Backup timer, and press Enable workflow.
 The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
 00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
 hour. The job downloads only the fields the globe shows, about 870 MB, and shrinks them to 112 MB. The
-site holds the last two forecasts of each model, about 710 MB with everything else, and GitHub Pages allows 1 GB. The page fetches one
-map at a time, 90 to 450 kB for each layer. No server is needed for this. GitHub Pages is meant for up to
+site holds the last two forecasts of each model, about 710 MB with everything else, and GitHub Pages allows 1 GB. A map is
+90 to 450 kB for each layer, and the page fetches only those it needs: one, or for an hour in between the two around it. No server is needed for this. GitHub Pages is meant for up to
 100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
 
 The site has a map for every third hour of a forecast, and the page makes [the hours in between](#how-the-hours-in-between-are-made) itself.
@@ -83,7 +83,7 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | Layer | Source | Good to know |
 | --- | --- | --- |
 | Weather | [NOAA GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/), a point every 28 km | Every hour, from now to 5 days ahead. Every third hour is a map of the model, and those between are interpolated, which the time bar and the card say. A forecast, not a measurement, also for now. All but temperature and precipitation are kept at every second point. |
-| Weather by AIGFS | [NOAA AIGFS](https://www.nco.ncep.noaa.gov/pmb/products/aigfs/), a point every 28 km | Pick it on the time bar, or switch with M. Every hour, up to 5 days ahead, but the model has only every sixth hour, and the others are interpolated. It learned from past weather to go from one map to the next, and does not calculate the physics. NOAA [says](https://www.noaa.gov/news-release/noaa-deploys-new-generation-of-ai-driven-global-weather-models) that it is better than GFS at large weather systems and at the tracks of tropical cyclones late in the forecast, and that its first version was worse at how strong those get. Its maps are smoother than those of GFS, but at the levels above the ground single points, most of them near mountains and late in the forecast, are up to 200 m or 40 m/s off. So its heights and winds there are smoothed a little more here. Precipitation is the mean of six hours, from three before to three after, and not that of one moment, so showers look wider and weaker than by GFS. |
+| Weather by AIGFS | [NOAA AIGFS](https://www.nco.ncep.noaa.gov/pmb/products/aigfs/), a point every 28 km | Pick it on the time bar, or switch with M. Every hour, up to 5 days ahead, but the model has only every sixth hour, and the others are interpolated. It learned from past weather to go from one map to the next, and does not calculate the physics. NOAA [says](https://www.noaa.gov/news-release/noaa-deploys-new-generation-of-ai-driven-global-weather-models) that it is better than GFS at large weather systems and at the tracks of tropical cyclones late in the forecast, and that its first version was worse at how strong those get. Its maps are smoother than those of GFS, but at the levels above the ground single points, most of them near mountains and late in the forecast, are up to 200 m or 40 m/s off. So its heights and winds there are smoothed a little more here. Precipitation is about the mean of six hours, from three before to three after, and not that of one moment, so showers look wider and weaker than by GFS. |
 | Precipitation type by AIGFS | Worked out by `tools/precipitation_type.py` | AIGFS does not say what falls. The type is worked out from its temperature and humidity at six levels up to 500 mb and near the ground: how much falling snow would melt in warm layers, and freeze again in cold ones below. Between its levels, up to half of what GFS has there is added, taken from places within 250 km where the two models are alike. In the 20 cases of ice that it was adjusted with, that finds more ice pellets and freezing rain. It also makes the two models a little less independent. See [how good it is](#how-good-the-precipitation-type-of-aigfs-is). |
 | Weather by GEOS-FP | [NASA GEOS-FP](https://gmao.gsfc.nasa.gov/gmao-products/geos-fp/), a point every 25 to 35 km near the ground and every 55 to 70 km at the levels above | Pick it on the time bar, or switch with M. An experimental forecast, up to 5 days ahead, but only 4 for some hours each day. Its run is often older than that of GFS, so part of the difference between the two is the age: the bar says when each started. The numbers are put on the grid of GFS and smoothed in the same way. The wind 10 m above the ground is the mean of two hours around the moment. GEOS-FP tells snow from rain and nothing else, so freezing rain here is rain where it is below 0 °C near the ground, and ice pellets never show. |
 | Precipitation | The same | How much falls at that moment, from 0.1 mm an hour, and as what. Snow is counted as water. For some showers, mostly in the tropics, the model does not say what falls: those are shown as rain, or as snow below 1.5 °C. |
@@ -183,12 +183,12 @@ Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 day
    each GFS file.
 2. Add a `Ramp` of colours to `site/js/weather-draw.js`. In `site/js/weather.js`, add a layer with
    `shade()`, and its words in `key`, `values()`, `read()` and `words()`. To add a level, add it to `LEVELS`
-   in both files, and to the layers that have it.
+   in both files, and to the layers that have it, and say in `SEEN` and `FASTEST` in `tools/motion.py` how its storms look and move.
 3. In `main.js`, add it to the Weather group of the menu. Only one layer of colours can be on at a time, so
    list the others in its `not`. Lines may go over any of them.
 
-GEOS-FP and AIGFS have the same weather fields as GFS, so a new one also has to be read in `sky()` in `tools/update_geos.py` and in `make()` in
-`tools/update_aigfs.py`, with its message in `NEAR` or `ALOFT` there, and goes through `write()` in `tools/update_weather.py`. Anything else from GEOS-FP or GEOS-CF goes into `MODELS` in `tools/update_geos.py` instead, and its name into `MODELS` in
+GEOS-FP and AIGFS have the same weather fields as GFS, so a new one also has to be read in `sky()` in `tools/update_geos.py` and in both `own()` and `between()` in
+`tools/update_aigfs.py`, with its message in `NEAR` or `ALOFT` there, and in `RHYTHM` if it changes with the time of day, and goes through `write()` in `tools/update_weather.py`. Anything else from GEOS-FP or GEOS-CF goes into `MODELS` in `tools/update_geos.py` instead, and its name into `MODELS` in
 `site/js/forecast.js`. For another kind of air pollution that is all, with an entry in `AIR` in `site/js/weather-draw.js`. When
 layers from several models are on, the time slider offers the hours that all of them have. A new field moves along with the storms between two maps
 only if `motion()` in `site/js/forecast.js` says with which level.
@@ -196,10 +196,10 @@ only if `motion()` in `site/js/forecast.js` says with which level.
 ## How the hours in between are made
 
 Mixing two maps shows a storm twice and half as strong, at the place that it left and at the one that it goes to. So the maps are moved first. `tools/motion.py`
-follows the vorticity at 850, 700, 500 and 300 mb from each map to the next, and writes how far things move, a point every 3 degrees and 5 kB for each
-level. For an hour in between, the page moves the map before along by its part of the way, moves the map after back by the rest, and mixes the two. Pressure, thickness,
-precipitation and the wind near the ground go with 850 mb, and the wind at 200 mb with 300. Temperature near the ground, dust, smoke and air quality
-are mixed without moving, because the ground does not move. While the forecast plays, the weather moves on in the same way, and does not jump from hour to hour.
+follows the vorticity at 850, 700, 500 and 300 mb from each map to the next, and writes how far things move, a point every 3 degrees and up to 5 kB for each
+level. For an hour in between, the page moves the map before along by its part of the way, moves the map after back by the rest, and mixes the two. Pressure, thickness
+and precipitation go with 850 mb, and the wind at 200 mb with 300. The wind near the ground goes with 850 mb too, but only at sea: at a coast, the strong wind of the open water would
+move onto the land. Temperature near the ground, dust, smoke and air quality are mixed without moving, because the ground does not move. While the forecast plays, the weather moves on in the same way, and does not jump from hour to hour.
 
 GFS has real maps for every hour, so this can be checked. For four such hours, two of them about 2 days ahead and two 4 days ahead, the page is off by:
 
@@ -220,8 +220,9 @@ over hundreds of kilometres, so no weather of GFS comes with it. Tested on GEOS-
 airports, at six times on 27 December 2026, the maps made this way are as close as those of AIGFS itself: 2.7 to 3.0 °C off, where GFS is 2.8 to 3.1 °C off.
 
 AIGFS gives its precipitation only as the total of six hours, and does not say when in those it fell. The mean of the six hours fits best in their middle, which is
-one of the hours in between: against what GFS has at one moment, its pattern matches by 0.85 there, and by 0.73 at the end of the six hours. At its own hours, the
-six hours before and after are moved half of the way to each other and mixed, which matches by 0.78. So when rain begins or ends can be three hours off.
+one of the hours in between. At its own hours, the amounts for the six hours before and after are moved half of the way to each other and mixed. Tried on GFS, which has both such
+totals and the moments, the pattern of the total matches that of the moment by 0.85 in the middle and by 0.73 at the end, and that of two mixed totals by 0.78. So when rain begins
+or ends can be three hours off.
 
 ## How good the precipitation type of AIGFS is
 

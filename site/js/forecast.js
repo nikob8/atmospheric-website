@@ -60,9 +60,10 @@ class Unpacker {
   }
 }
 
-/** The file with how storms move, for a kind of field that moves along with them, or null. The ground and its warmth stay where they are. */
+/** The file with how storms move, for a kind of field that moves along with them, or null. The ground and its warmth stay where they are, and the wind at a coast does too. */
 const motion = kind => {
-  if (['wind', 'pressure', 'thickness', 'precipitation'].includes(kind)) return 'motion850';
+  if (kind === 'wind') return 'motion';
+  if (['pressure', 'thickness', 'precipitation'].includes(kind)) return 'motion850';
   const [, level] = /^(?:wind|height|vorticity)(\d+)$/.exec(kind) ?? [];
   return level ? `motion${Math.max(300, level)}` : null;
 };
@@ -299,10 +300,11 @@ export class Forecast {
   }
 
   go(i) {
+    const next = () => [...this.kinds].map(kind => { const { from, to } = this.files(kind, this.times[this.wanted]); return (to ?? from)?.name; }).join(), was = next();
     this.playing = false;
     this.wanted = Math.min(this.last, Math.max(this.first, i));
     this.asked = this.wanted === this.first ? null : this.times[this.wanted];
-    this.moved = performance.now();
+    if (next() !== was) this.moved = performance.now(); // or else what it needs is already here or on its way
     this.expect();
     this.changed();
   }
@@ -351,8 +353,10 @@ export class Forecast {
     return from ? [from, to].some(file => file && !!this.cache.get(file.name)?.failed) : index !== null || feed.failed;
   }
 
-  /** Whether a model in use has no map of its own for a time, so that what shows is made from those before and after. */
-  filled(time) { return this.models.some(model => this.used(model) && model.usable && !model.own.has(time)); }
+  /** Whether a model in use has no map of its own for the wanted time, so that it is made from those before and after. And the same for what is showing. */
+  get filled() { return this.models.some(model => this.used(model) && model.usable && !model.own.has(this.times[this.wanted])); }
+
+  get filling() { return !!this.shown && Object.values(this.shown.fields).some(moment => moment && !moment.from.still && !moment.from.model.own.has(this.shown.time)); }
 
   /** Whether the last try to fetch the wanted time failed. A model without a forecast does not count: the menu says so, and the others go on. */
   get failed() { return this.usable && [...this.kinds].some(kind => this.owner(kind).usable && this.broken(kind, this.times[this.wanted])); }
@@ -442,7 +446,7 @@ export class Forecast {
     const from = this.mixed < .5 ? this.before : shown;
     this.before = from;
     this.shown = { name: name(this.wanted), time, centres: this.centres(time), fields };
-    this.mixed = from ? ahead : 1;
+    this.mixed = !from ? 1 : from === shown ? ahead : this.mixed; // while the slider moves fast, a fade that has begun goes on to the newest time
     this.turned();
   }
 

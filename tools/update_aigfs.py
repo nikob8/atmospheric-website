@@ -44,6 +44,7 @@ OWN = range(0, HOURS[-1] + EVERY + 1, EVERY)  # the hours to download: one more 
 SIGN = OWN[-1] + 30  # the hour to look for. Files arrive nearly in order, so by then all of the others are there
 PAUSE = .75  # seconds from one request to the next. The server blocks whoever asks more than 120 times a minute
 UNTIL = 300 if os.environ.get('GITHUB_ACTIONS') else 7200  # seconds after the start to ask for the last thing. On GitHub the job has a limit
+HELPERS = 4  # each needs up to 2 GB, and more of them would only wait for the downloads
 GAP = 4 << 20  # bytes that nobody needs to download between two messages, rather than ask twice
 LATE = dt.timedelta(hours=18)  # a forecast this old means that something is wrong
 
@@ -212,6 +213,7 @@ def rhythm(name, hours, hour, parts):
 
 def between(hours, hour):
     """The fields for an hour halfway between two that AIGFS has, but for the precipitation, which is its own."""
+    import numpy as np
     before, after = hours[hour - EVERY // 2], hours[hour + EVERY // 2]
     times = [time for time in OWN if abs(time - hour) < 2 * EVERY]
     if len(times) == 3 and hour > EVERY:
@@ -219,10 +221,10 @@ def between(hours, hour):
     # The curve through the hours around, which is of the third degree when there are four of them.
     parts = {time: functools.reduce(lambda x, other: x * (hour - other) / (time - other), [other for other in times if other != time], 1) for time in times}
     flows = {level: motion.follow(before.picture(level), after.picture(level), EVERY, motion.FASTEST[level]) for level in LEVELS}
-    flows |= {'': flows[850], 1000: flows[850], JET: flows[300]}
+    ground = after.gfs(GROUND)
+    flows |= {'': flows[850] * np.float32(weather.open_sea(ground))[..., None], 1000: flows[850], JET: flows[300]}
     halfway = lambda a, b, level: (motion.move(a, flows[level], .5) + motion.move(b, flows[level], -.5)) / 2
     along = lambda take, name, level: sum(part * motion.move(take(hours[time], name), flows[level], (hour - time) / EVERY) for time, part in parts.items()) + rhythm(name, hours, hour, parts)
-    ground = after.gfs(GROUND)
     rate = after.rate
     winds = {'': [halfway(before(name), after(name), '') for name in (f'{part}:10 m above ground' for part in WIND)]}
     for level in (*LEVELS, JET):
@@ -266,7 +268,7 @@ def shapes():
 
 def build(run, helper, folder):
     """Make every file of a run in a folder, and return its index."""
-    with concurrent.futures.ProcessPoolExecutor() as pool, concurrent.futures.ThreadPoolExecutor(6) as fetchers:
+    with concurrent.futures.ProcessPoolExecutor(min(HELPERS, os.cpu_count() or 1)) as pool, concurrent.futures.ThreadPoolExecutor(6) as fetchers:
         parts = {hour: fetchers.submit(download, run, hour, helper) for hour in range(0, OWN[-1] + 1, HOURS.step)}
         try:
             jobs = []
