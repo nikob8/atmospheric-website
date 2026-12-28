@@ -7,8 +7,9 @@
 import { Group } from 'three';
 import { clock } from './feed.js';
 import { Forecast, between } from './forecast.js';
-import { FONT, overlaps, write } from './overlay.js';
+import { shared } from './lines.js';
 import { memory } from './memory.js';
+import { FONT, overlaps, write } from './overlay.js';
 import { Streaks } from './streaks.js';
 import { wrap } from './view.js';
 import { AIR, HAZE, JET, KINDS, NUDGE, TEMPERATURE, VORTICITY, WIND, amount, contours, depth, draw, hazes, mixture, rate, scale, shade } from './weather-draw.js';
@@ -44,6 +45,7 @@ const parts = (x, under) => x < under ? `under ${under}` : x < 9.95 ? x.toFixed(
 
 export class Weather {
   group = new Group();
+  measured = false; // whether the monitors of the air show, which need the key and the picker of the air layer
 
   /** changed() asks for a new frame; turned() says that the weather at a place may be another now. */
   constructor(changed, turned) {
@@ -104,14 +106,15 @@ export class Weather {
 
   /** For the picker: what there is to choose from, called what and in which unit, and what was picked. Or null. */
   get levels() {
-    const { air } = this.layers, layer = air.on ? air : this.levelled;
-    if (!layer || !this.live(layer)) return null;
-    return { options: layer.levels.map(id => ({ id, name: (AIR[id] ?? LEVELS[id]).name ?? id })), level: layer.level, ...air.on ? { title: 'What is in the air', unit: '' } : { title: 'Level of the wind and heights', unit: 'mb' } };
+    const { air } = this.layers, layer = this.levelled ?? (air.on || this.measured ? air : null);
+    if (!layer || !this.live(layer) && !(layer === air && this.measured)) return null;
+    return { options: layer.levels.map(id => ({ id, name: (AIR[id] ?? LEVELS[id]).name ?? id })), level: layer.level, ...layer === air ? { title: 'What is in the air', unit: '' } : { title: 'Level of the wind and heights', unit: 'mb' } };
   }
 
   pick(level) {
-    const [id, layer] = Object.entries(this.layers).find(([, l]) => l.on && l.levels.length);
+    const [id, layer] = Object.entries(this.layers).find(([, l]) => l.on && l.levels.length) ?? ['air', this.layers.air]; // which the monitors use too
     layer.level = this.saved[id] = level;
+    if (!layer.on) layer.showing = level;
     memory.set('localStorage', 'globe.levels', this.saved);
     this.need();
     this.changed();
@@ -158,7 +161,7 @@ export class Weather {
     let fading = forecast.update(dt);
     for (const layer of Object.values(this.layers)) {
       if (layer.on && layer.showing !== layer.level && this.kinds(layer, layer.level).every(kind => forecast.settled(kind))
-        && (!forecast.shown || Object.keys(layer.meshes).some(kind => forecast.pair(kind + layer.level)))) { // all of it is here, or as much as there is
+        && (!forecast.shown || layer === this.layers.air && this.measured || Object.keys(layer.meshes).some(kind => forecast.pair(kind + layer.level)))) { // all of it is here, or as much as there is
         layer.showing = layer.level;
         this.need();
         this.turned();
@@ -173,7 +176,10 @@ export class Weather {
         if (!pair) continue;
         draw(mesh, pair, ground?.after, level?.height);
         if (kind === 'wind') scale(mesh, level.wind);
-        if (layer === this.layers.air) scale(mesh, AIR[layer.showing].ramp);
+        if (layer === this.layers.air) {
+          scale(mesh, AIR[layer.showing].ramp);
+          u.daylight = this.measured ? { value: 0 } : shared.daylight; // not darker at night, or the circles would not have the same colours
+        }
         if (kind === 'height') u.apart.value = level.apart;
         if (kind === 'height' || kind === 'thickness') u.cold.value = ((level.cold ?? FREEZING) - pair.after.from.zero) / u.apart.value; // counted from the field's zero
       }
@@ -209,7 +215,7 @@ export class Weather {
     if (this.live(layers.wind)) return LEVELS[layers.wind.showing].wind === JET ? key(JET, [0, 100, 200, 300], 'km/h', v => v / KMH) : key(WIND, [0, 40, 80, 120, 160], 'km/h', v => v / KMH);
     if (this.live(layers.upper)) return key(VORTICITY, [-20, 0, 20, 40], '10⁻⁵/s');
     if (this.live(layers.haze)) return { ...key(HAZE[0].ramp, [.1, .3, 1, 3], 'optical depth', depth), rows: HAZE.map(({ name, ramp }) => ({ name, css: ramp.css })) };
-    if (this.live(layers.air)) { const { ramp, marks, unit, along } = AIR[layers.air.showing]; return key(ramp, marks, unit, along); }
+    if (this.live(layers.air) || this.measured) { const { ramp, marks, unit, along } = AIR[layers.air.showing]; return key(ramp, marks, unit, along); }
     return null;
   }
 
@@ -259,14 +265,14 @@ export class Weather {
   /** Vorticity counted so that more than 0 turns the way storms do there. */
   cyclonic(vorticity, { lat }) { return lat < 0 ? -vorticity : vorticity; }
 
-  /** The same with more to say, for the card: pairs of the main words and the rest. */
-  words(place) {
+  /** The same with more to say, for the card: pairs of the main words and the rest. measured: whether the card compares the air with a monitor already. */
+  words(place, measured = false) {
     const { temperature, falls, wind, height, vorticity, pressure, thickness, buried, haze, air } = this.values(place), words = [], level = this.levelled?.showing;
     if (haze) {
       const there = this.hazy(haze);
       words.push(...there.length ? there.map(({ name, much, taken }) => [`${name} with an optical depth of ${much}`, `taking ${taken} out of the direct light of a high sun`]) : [['Little dust or smoke', '']]);
     }
-    if (air !== undefined) {
+    if (air !== undefined && !measured) {
       const { words: name, unit, limit, under } = AIR[this.layers.air.showing];
       words.push([`${name} ${parts(air, under)} ${unit}`, `against a US limit of ${limit}`]);
     }
@@ -291,8 +297,8 @@ export class Weather {
   }
 
   /** The weather at a place as lines, to add to a card about something else there. */
-  lines(place) {
-    const words = this.words(place).map(([main, rest]) => `${main} ${rest}`.trim());
+  lines(place, measured) {
+    const words = this.words(place, measured).map(([main, rest]) => `${main} ${rest}`.trim());
     return words.length ? [...words, this.when] : [];
   }
 

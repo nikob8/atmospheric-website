@@ -3,7 +3,7 @@
 An interactive black Earth with the clouds of the past five hours as satellites see them, the rain and snow that
 radars saw in the past two hours, city lights at night, live cyclones, fires, weather stations, and US weather warnings and
 watches, red circles where the weather is [extreme for the place](#how-unusual-weather-is-found), a
-five-day weather forecast, and forecasts of dust, smoke and air quality. Cities and US counties appear as you zoom in.
+five-day weather forecast, and forecasts of dust, smoke and air quality, with [what is measured on the ground](#how-measured-air-quality-is-compared-with-the-model) to compare. Cities and US counties appear as you zoom in.
 Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
 
 Every visit and every refresh opens the same way: the whole globe, turning slowly, with the clouds, the radar and the red circles. Of what
@@ -25,6 +25,7 @@ fetch those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
     .venv/bin/python tools/update_weather.py site/data/gfs
     .venv/bin/python tools/update_aigfs.py site/data/aigfs
     .venv/bin/python tools/update_geos.py site/data
+    .venv/bin/python tools/update_monitors.py site/data
     .venv/bin/python tools/update_alerts.py site/data
     .venv/bin/python tools/update_unusual.py site/data
 
@@ -33,7 +34,7 @@ On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 ## How it stays live
 
 `.github/workflows/site.yml` runs on GitHub. An outside timer starts it every 30 minutes, because GitHub's own schedule
-comes only every few hours. It fetches new clouds, fires, cyclones, reports of weather stations, US warnings and watches, and news of unusual weather, and publishes the site to GitHub Pages. If a
+comes only every few hours. It fetches new clouds, fires, cyclones, reports of weather stations, measurements of air quality, US warnings and watches, and news of unusual weather, and publishes the site to GitHub Pages. If a
 source is down, the site keeps what it last said, and the menu shows how old it is. US warnings for tornadoes,
 thunderstorms, floods and snow squalls change by the minute, and there is a new radar picture every ten minutes, so
 the page looks for those itself, every three minutes, and for the list of tornado and severe thunderstorm watches
@@ -98,6 +99,8 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | Thickness | The same, the height of 500 mb less that of 1000 mb | A dashed line every 60 m, numbered in tens of metres (dam). The colder the air, the thinner the layer: near sea level, rain often turns into snow around 540, the last blue line. Over high land, 1000 mb is far under the ground and the model makes up the air down there, so the lines are smoothed more. |
 | Dust and smoke | [NASA GEOS-FP](https://gmao.gsfc.nasa.gov/gmao-products/geos-fp/), a point every 25 to 35 km | Every hour, up to 5 days ahead, but only 4 for some hours each day. Every third hour is a map of the model, and those between are blended. An experimental forecast. Optical depth counts all the dust or smoke from the ground up: 0.1 is a thin veil, and 1 takes 63% out of the direct light of a sun overhead. So it can be high up, with clean air at the ground. Smoke is what the model calls brown carbon, from fires. The soot and haze of cities are not in it. |
 | Air quality | [NASA GEOS-CF](https://gmao.gsfc.nasa.gov/gmao-products/geos-cf/), a point every 28 km | Every hour, 3.5 to 4.5 days ahead. Every third hour is a map of the model, and those between are blended. An experimental forecast of the lowest 130 m of the air, at that moment. A point is the mean of a whole area, so a busy street is worse. PM2.5 is all particles under 2.5 micrometres, and that includes desert dust and sea salt. NASA found PM2.5 about 15% too high on average, more so in winter, and the ozone peaks over the US [about 10 ppb too high](https://gmao.gsfc.nasa.gov/science-snapshots/improved-atmospheric-composition-forecasting-in-geos-cf-version-2/). The card gives the [US standard](https://www.epa.gov/criteria-air-pollutants/naaqs-table) for scale, which is for an average over hours or a day and not for one moment. |
+| Measured air quality, US and Canada | [AirNow](https://www.airnow.gov/) of the US EPA, which collects the measurements of state, local, tribal, Canadian and other agencies, and of a few US embassies | Off until you switch it on, and then the model comes on with it. About 1,700 official monitors: 1,250 for PM2.5, 850 for ozone, 400 for nitrogen dioxide, and fewer for the other two. White circles in the colours of the model. Each is the mean of an hour, mostly one to three hours old, and one that began more than eight hours ago is not shown. AirNow says that its data [are preliminary](https://docs.airnowapi.org/docs/DataUseGuidelines.pdf): not fully checked, and subject to change. |
+| Measured fine particles, worldwide | [Sensor.Community](https://sensor.community/), about 9,000 sensors that volunteers have put up in over 60 countries, most of them in Europe | Blue circles, PM2.5 only, the mean of the last hour. The sensors cost little and nobody calibrates them, so [they are checked against each other](#how-measured-air-quality-is-compared-with-the-model) and shown as the median of those around each point of the model. They can read too high in fog and damp air. Few or none in most of Africa, Asia and South America. |
 | Clouds | [NOAA GMGSI](https://registry.opendata.aws/noaa-gmgsi/), all the weather satellites over the equator in one infrared picture, a point every 8 km | One an hour, about 40 minutes after the hour. Works by day and night. Clouds are what looks colder than the ground should be by GFS, so low cloud and fog, which are nearly as warm, show faintly or not at all. Nothing is seen near the poles. A picture older than a day is not shown. |
 | Moving clouds | The same, the last five hours in a loop | The pictures are an hour apart. In between, the page moves the clouds the way they went from one picture to the next, so those moments are filled in, not seen. A cloud that grows or fades on the spot does so gradually. About 4 MB to fetch, once an hour. |
 | Radar | [RainViewer](https://www.rainviewer.com/api.html), which joins the public weather radars of the world into one picture every 10 minutes | Where there are no radars, as in most of Africa, on the oceans and near the poles, rain does not show. The faintly lighter areas are the ones with radars, from a map that RainViewer does not update often. A point every 10 to 20 km on the whole globe, and down to 1 km from close by. In dBZ, the strength of the echo: birds, hills and wind farms can echo too. RainViewer tells snow from rain, and what lies between is taken for a mixture. While Radar is on, the night lights are hidden. |
@@ -127,6 +130,37 @@ Tap one, and the card says it all in words.
   wave through it is freezing. A bolt is a thunderstorm, two lines are mist, three are fog, and two rings are haze, smoke or dust.
   An arrow under a star is blowing or drifting snow, and two red curves are a funnel cloud or a tornado. Dots with stars are rain with snow, or something falling that an automatic station cannot tell apart.
 
+## How measured air quality is compared with the model
+
+A circle has the colour that the model has for the same amount. So where the two agree, a circle nearly disappears in what is around it, and where it is darker or brighter, the model has too much or
+too little. The card has both numbers, and that of the model is for the same hour as the measurement, and not for the time on the bar. The menu has the average of each network, until when that has measured, and the average of the model at those places. While the circles show, Day and night does not darken
+the colours of the model, so that the two can be compared. When the forecast shows
+a time that is more than two hours from now, the circles are hidden.
+
+`tools/update_monitors.py` works that out, every 30 minutes:
+
+- **AirNow** is taken as it is. Only codes for broken monitors and amounts that cannot be are left out. A little less than zero is normal in clean air, and the card says "under" for it.
+- **Sensor.Community** has sensors that are stuck, stand indoors by mistake or next to a chimney. Left out are those that say exactly 0, or 500 µg/m³ and more, which nearly always are broken ones, and those that are more than four times
+  above or below the median of at least three others within 30 km, or ten times within 200 km. 2 µg/m³ are added to both before that, because in clean air small differences are many times. The rest are put together for each
+  point of the model, a quarter of a degree apart, and the median is shown, at the mean of where they are. Where there are too few others to check with, the card says so, and one of those that is more than 200 km from any town is left out, because it is
+  probably not where it says. The limits are a choice made here, not a published method.
+- **The model** is GEOS-CF, between the points and the maps around, as on the globe, at the middle of the hour that was measured.
+
+A point of the model is the mean of about 25 km, and a monitor is in one place, often in a city or at a road. So they never agree completely, least of all for nitrogen dioxide, sulfur dioxide and carbon monoxide, and for ozone at night,
+which the exhaust of cars uses up near the ground. For the hours around 01:00 UTC on 28 December 2026:
+
+| | Places | Measured, on average | GEOS-CF there | How well the pattern matches, 1 being best |
+| --- | --- | --- | --- | --- |
+| PM2.5, AirNow | 1,266 | 7.6 µg/m³ | 13 µg/m³ | 0.52 |
+| PM2.5, Sensor.Community | 2,037 | 6.4 µg/m³ | 23 µg/m³ | 0.69 |
+| Ozone | 877 | 23 ppb | 43 ppb | 0.54 |
+| Nitrogen dioxide | 416 | 11 ppb | 6.6 ppb | 0.43 |
+| Sulfur dioxide | 264 | 0.5 ppb | 1.8 ppb | 0.16 |
+| Carbon monoxide | 153 | 365 ppb | 167 ppb | none |
+
+That is one winter night and says little about other days, but too many fine particles in winter are what NASA found too. Most of Europe has no official monitors here yet: those of the European Environment Agency come as thousands of
+files, and [OpenAQ](https://openaq.org/), which has them and many others in one place, needs a free key.
+
 ## Keys
 
 | Key | What it does |
@@ -152,6 +186,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
   warnings and watches share: their colours, their outlines and what the card says
 - `site/js/unusual.js`: the red circles and what their cards say. `pulses.js` draws the circles
 - `site/js/stations.js`: the weather stations. `station-draw.js` draws one, and puts the letters of a METAR into words
+- `site/js/monitors.js`: the circles of measured air quality, and what their cards say
 - `site/js/radar.js`: the radar layer. `radar-tiles.js` fetches its pictures and turns their colours back into numbers
 - `site/js/clouds.js`, `nightlights.js`: pictures of the whole Earth, drawn with `picture.js`
 - `site/js/player.js`: the player of the radar, with its bar and buttons
@@ -164,6 +199,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
 - `tools/update_stations.py`: fetches the reports of the weather stations, and says from which zoom each shows
+- `tools/update_monitors.py`: fetches what air quality monitors measure, checks the citizen sensors, and looks up what GEOS-CF has at the same place and hour. A network more is a function like `airnow()` there, in `NETWORKS`
 - `tools/update_alerts.py`: fetches the counties and rivers of the US weather warnings and watches, and joins them
 - `tools/update_clouds.py`: fetches the satellite pictures of the last hours, and finds the clouds in them and how they move
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it. `tools/motion.py` finds how the weather moves from one map to the next
@@ -334,6 +370,9 @@ the time, against 86% for that of GFS, and they find 39% of the freezing rain an
   brightness changed. NASA does not endorse this site.
 - Weather stations: reports collected by the Aviation Weather Center of NOAA's National Weather Service, public domain, accessed from
   https://aviationweather.gov/data/api/. NOAA does not endorse this site.
+- Measured air quality: from the US EPA [AirNow](https://www.airnow.gov/) program and the federal, state, local, tribal, Canadian and other agencies that run the monitors, accessed from https://files.airnowtech.org. These data are
+  preliminary, and not for regulation, trends or public decisions. And from the volunteers of [Sensor.Community](https://sensor.community/), under the
+  [Database Contents License](https://opendatacommons.org/licenses/dbcl/1-0/). Neither endorses this site.
 - Radar: weather data by [RainViewer](https://www.rainviewer.com/). Its free service is for personal and educational use,
   must be credited with a link, and may stop at any time. A site that earns money needs an agreement with them, or another
   source: [LibreWXR](https://github.com/JoshuaKimsey/LibreWXR) answers in the same way, with fewer countries. `SOURCE` and `CREDIT`
