@@ -9,6 +9,9 @@ Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website
 Every visit and every refresh opens the same way: the whole globe, turning slowly, with the clouds, the radar and the red circles. Of what
 somebody picked before, the browser keeps only the weather model and the levels, for when a weather layer is switched on.
 
+The Layers menu has six groups: Special events, Weather, Live, Aviation, Air and Map. One is open at a time, and the others say which of
+their layers are on, and which of those are hidden by another. Special events has what happens at a place, such as a storm, fires or a warning, and Live what radars, satellites and stations see now.
+
 To see it on your own computer, fetch the live files once and start a small web server, because
 browsers block modules opened from disk:
 
@@ -188,10 +191,10 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 
 - `site/index.html`, `site/css/site.css`: the page and its controls
 - `site/js/main.js`: starts everything and lists the layers in the menu
-- `site/js/menu.js`: the menu, and the card that opens when something is tapped
+- `site/js/menu.js`: the menu and its groups, and the card that opens when something is tapped
 - `site/js/view.js`: where the camera is, and the maths between the screen and the Earth
 - `site/js/controls.js`: mouse, touch and keyboard
-- `site/js/fires.js`, `cyclones.js`, `warnings.js`, `watches.js`: the live layers, each with a `feed.js`. `alerts.js` has what
+- `site/js/fires.js`, `cyclones.js`, `warnings.js`, `watches.js`: what happens now, each with a `Feed` from `feed.js`. `alerts.js` has what
   warnings and watches share: their colours, their outlines and what the card says
 - `site/js/unusual.js`: the red circles and what their cards say. `pulses.js` draws the circles
 - `site/js/stations.js`: the weather stations. `station-draw.js` draws one, and puts the letters of a METAR into words
@@ -230,7 +233,8 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 
 1. Make its mesh and add it to `scene` in `main.js`.
 2. Add an entry to one of the groups given to `Menu` in `main.js`: an `id`, a `name`, whether it
-   starts `on`, and `set(on)`, which shows or hides the mesh. `menu.js` lists what else it may have.
+   starts `on`, and `set(on)`, which shows or hides the mesh. `menu.js` lists what else it may have. Its `note` shows only
+   while the layer is on, so the `name` has to say what it is.
 3. If its data is live, give it a `Feed`, which fetches it again every few minutes and tells the menu
    how old it is.
 4. To make it answer taps, give it an `about()` that returns a function describing what was tapped, and

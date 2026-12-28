@@ -165,8 +165,7 @@ export class Clouds extends Film {
 
   /** For the menu. */
   get filmNote() {
-    if (!this.filming) return 'The past 5 hours in a loop';
-    if (!this.wanted) return 'Switch on Clouds to see them';
+    if (!this.filming || !this.wanted) return '';
     if (this.paused) return 'Stands still, like the radar';
     if (this.led !== null) return 'In step with the radar';
     if (!this.time || this.hidden || Date.now() - this.time > LAST) return ''; // the note of the clouds says why

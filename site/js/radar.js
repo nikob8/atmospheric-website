@@ -393,7 +393,7 @@ export class Radar extends Film {
   // Words
 
   get note() {
-    if (!this.wanted) return 'Rain and snow right now, where there are radars';
+    if (!this.wanted) return '';
     if (this.hidden) return 'Hidden while the forecast is for another time';
     if (!this.picture) return this.awaited ? 'Loading' : 'Not available right now';
     if (!this.current) return `No current picture. The last is from ${ago(this.picture.time)}`;
@@ -408,9 +408,7 @@ export class Radar extends Film {
 
   /** For the menu, about the film. */
   get filmNote() {
-    if (!this.filming) return 'The past 2 hours';
-    if (!this.wanted) return 'Switch on Radar to see it';
-    if (!this.current || this.hidden) return ''; // the note of the radar says why
+    if (!this.filming || !this.wanted || !this.current || this.hidden) return ''; // the note of the radar says why
     const { frames, latest: { past } } = this;
     if (!frames.length) return this.starting ? 'Loading' : 'Not available right now';
     if (frames.length < past.length && (this.coming ?? this.close)?.missing(past)) return 'Loading the pictures in between';

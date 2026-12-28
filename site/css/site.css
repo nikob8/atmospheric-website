@@ -56,28 +56,44 @@ button:hover, button[aria-expanded=true] { color: var(--ink); }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 
-#menu { position: absolute; top: calc(var(--edge) - 6px); right: var(--edge); display: grid; justify-items: end; max-height: calc(100% - 2 * var(--edge)); grid-template-rows: auto minmax(0, 1fr); z-index: 1; }
+#menu { position: absolute; top: calc(var(--edge) - 6px); right: var(--edge); display: grid; justify-items: end; max-height: calc(100% - 2 * var(--edge)); grid-template-rows: auto minmax(0, 1fr); z-index: 2; }
 #menu-button { padding: 0 10px; margin-right: -10px; }
 #menu-panel {
-  width: min(280px, calc(100vw - 2 * var(--edge))); padding: 6px 16px 14px;
+  width: min(280px, calc(100vw - 2 * var(--edge))); padding: 0 16px 14px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent;
+  scroll-padding-top: 56px; /* the name of the open group is over what the Tab key goes back to */
 }
-#menu-panel p { margin: 10px 0 0; font-size: 14px; color: var(--quiet); }
+#menu-panel p { margin: 12px 0 0; font-size: 14px; color: var(--quiet); }
 a { color: inherit; text-underline-offset: 2px; }
 
+/* The groups of layers. The name of the open one stays at the top while its layers scroll, and its layers say more about themselves while they are on. */
+details { border-bottom: 1px solid var(--line); }
+summary {
+  display: grid; grid-template-columns: 1fr auto; align-content: center; align-items: center; gap: 0 16px; min-height: 48px; margin: 0 -16px; padding: 8px 20px 8px 16px;
+  line-height: 1.25; list-style: none; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+summary::-webkit-details-marker { display: none; }
+summary::after { content: ""; grid-area: 1 / 2 / 3; width: 8px; height: 8px; border: solid var(--quiet); border-width: 0 1.4px 1.4px 0; transform: translateY(-2px) rotate(45deg); }
+summary:hover::after { border-color: var(--ink); }
+summary:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 12px; }
+summary small { margin-top: 2px; font-size: 14px; color: var(--quiet); }
+summary small:empty, [open] > summary small { display: none; }
+[open] > summary { position: sticky; top: 0; z-index: 1; background: rgb(6 7 8); }
+[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+details > div { padding: 0 0 8px 12px; }
+#menu-panel details > p { margin: 0 0 14px; }
+#menu-panel details > div > p { margin: 4px 0; }
+details p:empty, ul:empty { display: none; }
+
 fieldset { border: 0; margin: 0; padding: 0; }
-fieldset + fieldset { margin-top: 14px; }
-legend { padding: 8px 0 2px; font-size: 14px; color: var(--quiet); }
-#menu-panel fieldset > p { margin: 0; }
-fieldset > p:empty { display: none; }
 ul { list-style: none; margin: 0 0 8px; padding: 0; }
 li button { width: 100%; justify-content: space-between; gap: 12px; text-align: left; line-height: 1.25; color: var(--ink); background: none; border-radius: 0; min-height: 40px; }
 li span { flex: none; color: var(--quiet); font-variant-numeric: tabular-nums; }
 li button:hover span { color: var(--ink); }
 
-label { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 46px; padding: 7px 0; cursor: pointer; }
-label + label { border-top: 1px solid var(--line); }
+label { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 11px 0; cursor: pointer; }
 label small { display: block; font-size: 14px; color: var(--quiet); }
+label:has(input:not(:checked)) small { display: none; }
 label .colors { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .colors span::before { content: ""; display: inline-block; width: 12px; margin-right: 5px; border-top: 2px solid var(--color); vertical-align: 4px; }
 
@@ -131,7 +147,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 #levels { max-width: var(--room); }
 #levels-row, #models-row { display: flex; align-items: center; margin: -4px 0; }
 #levels-row > span { margin-left: 8px; color: var(--quiet); }
-.picker label { position: relative; justify-content: center; min-width: 36px; min-height: 36px; padding: 0 5px; border: 0; color: var(--quiet); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.picker label { position: relative; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; padding: 0 5px; border: 0; color: var(--quiet); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .picker label:first-child { margin-left: -5px; }
 .picker input { appearance: none; position: absolute; inset: 0; margin: 0; border-radius: 8px; cursor: pointer; }
 .picker label:hover, .picker label:has(:checked) { color: var(--ink); }
