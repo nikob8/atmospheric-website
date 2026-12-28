@@ -7,10 +7,20 @@ import { ago } from './feed.js';
 const $ = id => document.getElementById(id);
 const make = (tag, text = '', props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
 
+/** Scroll the menu so that a group that was just opened shows from its name on, and to its end if there is room, and the name of one that was closed. */
+function reach(fold) {
+  const panel = $('menu-panel');
+  if (!fold.open && panel.querySelector('[open]')) return; // another was opened
+  const { top, bottom } = panel.getBoundingClientRect(), box = fold.getBoundingClientRect();
+  if (box.top < top || box.height > bottom - top) panel.scrollTop += box.top - top;
+  else if (box.bottom > bottom) panel.scrollTop += box.bottom - bottom;
+}
+
 export class Menu {
   /**
-   * groups: { name, note, layers }, where note is a function and may be left out. A layer has an id, a name,
-   * whether it starts on, and set(on). It may have a note, or a function that returns one; not, the ids of
+   * groups: { name, note, layers }, where note is a function and may be left out. One group is open at a time, and the others say which
+   * of their layers are on. A layer has an id, a name, whether it starts on, and set(on). It may have a short name for that line; of, the id of the
+   * layer that it is a part of, without which it is not shown; hidden(), whether something else keeps it from the globe while it is on; a note, or a function that returns one, to show while it is on; not, the ids of
    * layers it cannot be on together with, which one of the two may say for both; with, the ids of layers that come on when it does; key, a list of [name, colour]; and list(), which returns
    * { name, detail, at, go } rows to pick from, `at` being the age of what go() uses. Nothing is remembered: every visit starts the same way, and
    * autocomplete="off" in index.html keeps browsers from setting the switches back by themselves when somebody returns to the page.
@@ -29,11 +39,11 @@ export class Menu {
       }
     };
     for (const group of groups) {
-      const set = make('fieldset');
-      set.append(make('legend', group.name));
-      if (group.note) set.append(group.small = make('p'));
+      const fold = make('details', '', { name: 'group' }), head = make('summary', group.name), set = make('div'); // the name in common closes the others
+      head.append(group.sum = make('small'));
+      fold.append(head, set);
       for (const layer of group.layers) {
-        const row = make('label'), text = make('span', layer.name), box = layer.box = make('input', '', { type: 'checkbox', id: `layer-${layer.id}` });
+        const row = layer.row = make('label'), text = make('span', layer.name), box = layer.box = make('input', '', { type: 'checkbox', id: `layer-${layer.id}` });
         box.setAttribute('role', 'switch');
         if (layer.note) text.append(layer.small = make('small'));
         if (layer.key) {
@@ -47,19 +57,32 @@ export class Menu {
         box.checked = layer.on;
         layer.set(box.checked);
         box.addEventListener('change', () => {
-          const on = box.checked;
+          const on = box.checked, { top } = box.getBoundingClientRect();
           turn(layer, on); // first, so that a forecast that is playing goes on
           for (const other of this.layers) {
             if (on && other.box.checked && (layer.not?.includes(other.id) || other.not?.includes(layer.id))) turn(other, false);
             if (on && !other.box.checked && layer.with?.includes(other.id)) turn(other, true, true);
           }
           this.refresh();
+          this.close();
+          if (fold.open) { // notes above it came or went, but it stays under the pointer, so that a second click takes the first one back
+            const panel = $('menu-panel'), slip = () => top - box.getBoundingClientRect().top;
+            panel.scrollTop -= slip();
+            if (slip() > 1) row.style.marginTop = `${slip()}px`;
+          }
           changed();
         });
       }
-      $('menu-rows').append(set);
+      if (group.note) set.append(group.small = make('p')); // last, so that no switch moves when it comes
+      $('menu-rows').append(fold);
     }
     $('menu-button').addEventListener('click', () => this.show($('menu-panel').hidden));
+    let folded = 0;
+    $('menu-panel').addEventListener('toggle', e => { this.close(); reach(e.target); }, true); // it does not bubble
+    $('menu-panel').addEventListener('click', e => { // the second half of a double click on a group is not for the switch that is there by then
+      if (e.detail > 1 && performance.now() - folded < 500) { e.preventDefault(); e.stopPropagation(); }
+      else if (e.target.closest('summary')) folded = performance.now();
+    }, true);
     $('menu-panel').addEventListener('submit', e => e.preventDefault());
     addEventListener('keydown', e => {
       if (e.key !== 'Escape' || $('menu-panel').hidden) return;
@@ -73,17 +96,27 @@ export class Menu {
   show(open) {
     $('menu-panel').hidden = !open;
     $('menu-button').setAttribute('aria-expanded', open);
+    this.close();
     this.refresh();
   }
+
+  /** Close the gap that was left above a switch to keep it in its place. */
+  close() { for (const { row } of this.layers) row.style.marginTop = ''; }
 
   /** Bring notes and lists up to date. */
   refresh() {
     if (!this.open) return;
-    for (const group of this.groups) if (group.note) group.small.textContent = group.note();
+    const on = id => $(`layer-${id}`).checked;
+    for (const group of this.groups) {
+      if (group.note) group.small.textContent = group.note();
+      const names = group.layers.filter(({ id, of }) => on(id) && !of).map(({ name, short = name, hidden }) => `${short.replace(/^[A-Z](?=[a-z])/, first => first.toLowerCase())}${hidden?.() ? '\u00a0(hidden)' : ''}`);
+      group.sum.textContent = names.length ? `On: ${names.join(', ')}` : '';
+    }
     for (const layer of this.layers) {
+      layer.row.hidden = !!layer.of && !on(layer.of);
       if (layer.note) layer.small.textContent = typeof layer.note === 'function' ? layer.note() : layer.note;
       if (!layer.list) continue;
-      const rows = $(`layer-${layer.id}`).checked ? layer.list() : [], key = JSON.stringify(rows);
+      const rows = on(layer.id) ? layer.list() : [], key = JSON.stringify(rows);
       if (key === layer.shown) continue; // keep keyboard focus where it is
       layer.shown = key;
       layer.rows.replaceChildren(...rows.map(({ name, detail, go }) => {

@@ -108,7 +108,11 @@ function start() {
   let pointer = null, hint = COARSE ? 'Drag to rotate, pinch to zoom' : 'Drag to rotate, scroll to zoom';
   const controls = new Controls(canvas, view, {
     changed,
-    touched() { hint = ''; $('layer-spin').checked = false; settle(); },
+    touched() {
+      hint = '';
+      if ($('layer-spin').checked) { $('layer-spin').checked = false; menu.refresh(); }
+      settle();
+    },
     pointed(p) { pointer = p; if (p && frame === 0) changed(); },
     tapped(p) {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
@@ -183,6 +187,21 @@ function start() {
         note: () => `Red circles: weather, fires or air that is extreme for the place and the time of year. ${unusual.feed.fresh ? `${unusual.list.length || 'None'} now or in the next days. ` : ''}${unusual.feed.note}`,
         list: () => unusual.rows.map(({ event, ...row }) => ({ ...row, go: () => travel(event, unusual.describer(event, reveal)) })),
       },
+      {
+        id: 'cyclones', name: 'Cyclones', on: true, set: on => { cyclones.on = on; card.refresh(); },
+        note: () => `Hurricanes, typhoons and tropical storms. ${cyclones.feed.fresh && !cyclones.list.length ? 'None active. ' : ''}${cyclones.feed.note}`,
+        list: () => cyclones.list.map(c => ({
+          name: c.name, detail: c.speed, at: c.at,
+          go: () => travel(c, cyclones.describer(c)),
+        })),
+      },
+      { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: false, set: on => { fires.on = on; card.refresh(); } },
+      {
+        id: 'warnings', name: 'US weather warnings', short: 'US\u00a0warnings', on: true, set: on => { warnings.on = on; card.refresh(); },
+        note: () => `Solid lines: dangerous weather is there or on its way. ${warnings.note}`,
+        key: Object.entries(NAMES).map(([kind, name]) => [name, ink(kind)]),
+      },
+      { id: 'watches', name: 'US weather watches', short: 'US\u00a0watches', note: () => `Dashed lines in the same colours: dangerous weather is possible. ${watches.note}`, on: true, set: on => { watches.on = on; card.refresh(); } },
     ] },
     { name: 'Weather', note: () => weather.forecast.note(), layers: [
       forecast('temperature', 'Temperature', '2 m above the ground', { not: ['radar', 'precipitation', 'wind', 'upper'] }),
@@ -192,50 +211,35 @@ function start() {
       forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
       forecast('thickness', 'Thickness', '1000 to 500 mb, in dam. Blue up to 540, red above', { not: ['upper'], with: ['pressure'] }),
     ] },
-    { name: 'Air', layers: [
-      forecast('haze', 'Dust and smoke', () => `From the ground up to space. ${weather.forecast.note('haze')}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper'] }),
-      forecast('air', 'Air quality', () => `${weather.air}, near the ground. ${weather.forecast.note(weather.layers.air.level)}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze'] }),
-      {
-        id: 'monitors', name: 'Measured air quality', note: () => monitors.note, key: MONITOR_KEY, on: false, set: on => { monitors.on = weather.measured = on; timebar.refresh(); card.refresh(); },
-        not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze'], with: ['air'],
-      },
+    { name: 'Live', layers: [
+      { id: 'radar', name: 'Radar', note: () => radar.note, hidden: () => radar.hidden, on: true, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },
+      { id: 'radarfilm', of: 'radar', name: 'Radar loop', note: () => radar.filmNote, on: true, set: on => { radar.moving = on; } },
+      { id: 'clouds', name: 'Clouds', note: () => clouds.note, hidden: () => clouds.hidden, on: true, set: on => { clouds.on = on; } },
+      { id: 'cloudfilm', of: 'clouds', name: 'Moving clouds', note: () => clouds.filmNote, on: !matchMedia('(prefers-reduced-motion: reduce)').matches, set: on => { clouds.moving = on; } },
+      { id: 'stations', name: 'Weather stations', note: () => stations.note, hidden: () => stations.hidden, key: STATION_KEY, on: false, set: on => { stations.on = on; card.refresh(); } },
     ] },
     { name: 'Aviation', note: () => 'Not for planning a flight', layers: [
       forecast('turbulence', 'Turbulence', () => `${weather.where('turbulence')}. That in thunderstorms is not included. ${weather.forecast.note(`turbulence${weather.layers.turbulence.level}`)}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze', 'air', 'monitors'], with: ['reports'] }),
       forecast('icing', 'Icing', () => `How likely ice is to form on aircraft. ${weather.where('icing')}. ${weather.forecast.note(`icing${weather.layers.icing.level}`)}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze', 'air', 'monitors', 'turbulence'] }),
-      { id: 'reports', name: 'Reported turbulence', note: () => reports.note, key: REPORT_KEY, on: false, set: on => { reports.on = on; card.refresh(); } },
+      { id: 'reports', name: 'Reported turbulence', note: () => reports.note, hidden: () => reports.hidden, key: REPORT_KEY, on: false, set: on => { reports.on = on; card.refresh(); } },
       { id: 'sigmets', name: 'Warnings for aircraft', note: () => sigmets.note, on: false, set: on => { sigmets.on = on; card.refresh(); } },
     ] },
-    { name: 'Live', layers: [
-      { id: 'radar', name: 'Radar', note: () => radar.note, on: true, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },
-      { id: 'radarfilm', name: 'Radar loop', note: () => radar.filmNote, on: true, set: on => { radar.moving = on; } },
-      { id: 'clouds', name: 'Clouds', note: () => clouds.note, on: true, set: on => { clouds.on = on; } },
-      { id: 'cloudfilm', name: 'Moving clouds', note: () => clouds.filmNote, on: !matchMedia('(prefers-reduced-motion: reduce)').matches, set: on => { clouds.moving = on; } },
-      { id: 'stations', name: 'Weather stations', note: () => stations.note, key: STATION_KEY, on: false, set: on => { stations.on = on; card.refresh(); } },
-      { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: false, set: on => { fires.on = on; card.refresh(); } },
+    { name: 'Air', layers: [
+      forecast('haze', 'Dust and smoke', () => `From the ground up to space. ${weather.forecast.note('haze')}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper'] }),
+      forecast('air', 'Air quality', () => `${weather.air}, near the ground. ${weather.forecast.note(weather.layers.air.level)}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze'] }),
       {
-        id: 'cyclones', name: 'Cyclones', on: true, set: on => { cyclones.on = on; card.refresh(); },
-        note: () => `Hurricanes, typhoons and tropical storms. ${cyclones.feed.fresh && !cyclones.list.length ? 'None active. ' : ''}${cyclones.feed.note}`,
-        list: () => cyclones.list.map(c => ({
-          name: c.name, detail: c.speed, at: c.at,
-          go: () => travel(c, cyclones.describer(c)),
-        })),
+        id: 'monitors', name: 'Measured air quality', note: () => monitors.note, hidden: () => monitors.hidden, key: MONITOR_KEY, on: false, set: on => { monitors.on = weather.measured = on; timebar.refresh(); card.refresh(); },
+        not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze'], with: ['air'],
       },
-      {
-        id: 'warnings', name: 'US weather warnings', on: true, set: on => { warnings.on = on; card.refresh(); },
-        note: () => `Solid lines: dangerous weather is there or on its way. ${warnings.note}`,
-        key: Object.entries(NAMES).map(([kind, name]) => [name, ink(kind)]),
-      },
-      { id: 'watches', name: 'US weather watches', note: () => `Dashed lines in the same colours: dangerous weather is possible. ${watches.note}`, on: true, set: on => { watches.on = on; card.refresh(); } },
     ] },
     { name: 'Map', layers: [
-      { id: 'borders', name: 'Country borders', on: true, set: show(['border', 'disputed']) },
-      { id: 'states', name: 'US states', on: true, set: on => { show(['state'])(on); names.states = on; } },
-      { id: 'counties', name: 'US counties', note: 'Appear when you zoom in on a state', on: true, set: on => { show(['county'])(on); names.counties = on; } },
+      { id: 'borders', name: 'Country borders', short: 'borders', note: 'Dashed where they are disputed', on: true, set: show(['border', 'disputed']) },
+      { id: 'states', name: 'US states', short: 'states', on: true, set: on => { show(['state'])(on); names.states = on; } },
+      { id: 'counties', name: 'US counties', short: 'counties', note: 'Appear when you zoom in on a state', on: true, set: on => { show(['county'])(on); names.counties = on; } },
       { id: 'cities', name: 'Cities', note: 'The largest first, and more as you zoom in', on: true, set: on => { names.cities = on; } },
       { id: 'names', name: 'Names', note: 'Of countries, states and counties, as you zoom in', on: true, set: on => { names.on = on; } },
       { id: 'grid', name: 'Latitude and longitude', on: false, set: on => { grid.on = on; } },
-      { id: 'lights', name: 'Night lights', note: () => lights.note, on: true, set: on => { lights.on = on; } },
+      { id: 'lights', name: 'Night lights', note: () => lights.note, hidden: () => lights.hidden, on: true, set: on => { lights.on = on; } },
       { id: 'daylight', name: 'Day and night', note: 'Sunlight and twilight right now', on: false, set: on => { daylight.on = on; } },
       { id: 'spin', name: 'Slow spin', on: false, set: on => { if (on) controls.take(); controls.spinning = on; } },
     ] },
@@ -295,7 +299,7 @@ function start() {
     }
     const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (way && radar.ready && $('past').contains(e.target)) (used = radar).step(way); // the player's keys are for the radar alone
-    else if (way ? !step(way) : e.key !== ' ' || e.target.matches('button, input:not([type=range]), a')) return; // Space presses those
+    else if (way ? !step(way) : e.key !== ' ' || e.target.matches('button, summary, input:not([type=range]), a')) return; // Space presses those
     if (!way && !e.repeat) {
       const { on, what } = spaced();
       for (const one of what) one.play(on);
