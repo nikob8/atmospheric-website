@@ -1,8 +1,8 @@
 // The weather layers, which all show the same moment of the forecast: temperature,
 // precipitation, wind and vorticity as colours over the globe, the wind also as moving
 // streaks, and pressure, thickness and height as lines. Wind, vorticity and height are for a level
-// that the reader picks. Dust and smoke, and what pollutes the air near the ground, are here too, as
-// colours. forecast.js has the numbers, and weather-draw.js draws them.
+// that the reader picks. Dust and smoke, what pollutes the air near the ground, and turbulence and icing
+// for aircraft are here too, as colours. forecast.js has the numbers, and weather-draw.js draws them.
 
 import { Group } from 'three';
 import { clock } from './feed.js';
@@ -12,10 +12,10 @@ import { memory } from './memory.js';
 import { FONT, overlaps, write } from './overlay.js';
 import { Streaks } from './streaks.js';
 import { wrap } from './view.js';
-import { AIR, HAZE, JET, KINDS, NUDGE, TEMPERATURE, VORTICITY, WIND, amount, contours, depth, draw, hazes, mixture, rate, scale, shade } from './weather-draw.js';
+import { AIR, HAZE, ICING, JET, KINDS, NUDGE, TEMPERATURE, TURBULENCE, VORTICITY, WIND, amount, contours, depth, draw, eddies, hazes, mixture, rate, scale, shade, steps } from './weather-draw.js';
 
 const RAD = Math.PI / 180;
-const KMH = 3.6, KNOTS = 1.94384, MPH = 2.23694, INCH = 25.4;
+const KMH = 3.6, KNOTS = 1.94384, MPH = 2.23694, INCH = 25.4, FOOT = .3048;
 const DRY = amount(.1); // under this, nothing falls
 const CLEAR = .05; // optical depth under which dust and smoke are not worth a word
 const LINES = '#d9c8ff', COLD = '#8fc0ff', WARM = '#ff9d8a'; // the numbers on the lines
@@ -37,6 +37,13 @@ const LEVELS = {
 };
 const about = level => LEVELS[level].words ?? `${level} mb, about ${(LEVELS[level].height / 1000).toFixed(1)} km up`;
 
+// Turbulence and icing are for heights in thousands of feet, as pilots count them. '' is the most at any of the heights that tools/update_aviation.py looks at.
+export const feet = height => `${height.toLocaleString('en')} ft (${(height * FOOT / 1000).toFixed(1)} km)`;
+const FLYING = {
+  turbulence: { heights: ['', '10', '18', '24', '30', '34', '39'], first: '34', all: 'from 10,000 to 39,000 ft (3 to 12 km)' },
+  icing: { heights: ['', '5', '10', '14', '18', '24'], first: '', all: 'up to 27,000 ft (8 km)' },
+};
+
 const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 const round = x => Math.round(x) || 0; // never minus zero
 const minus = text => text.replaceAll('-', '−');
@@ -54,18 +61,21 @@ export class Weather {
     this.streaks = new Streaks(4);
     this.calm = matchMedia('(prefers-reduced-motion: reduce)');
     // Each layer: the kinds of field it needs, some with a mesh to draw them. If it has levels, one is wanted, and
-    // another may still be showing until that is here. The levels of `air` are not heights but the kinds in AIR.
-    const layer = (meshes, levels = [], level = '') => ({ on: false, meshes, levels, level, showing: level });
+    // another may still be showing until that is here. The levels of `air` are not heights but the kinds in AIR. ground: the
+    // field with how high the land is, for levels that can be under it. This page then hides them there.
+    const layer = (meshes, levels = [], level = '', ground = null) => ({ on: false, meshes, levels, level, showing: level, ground });
     this.layers = {
       temperature: layer({ temperature: shade(TEMPERATURE, 'f.r') }),
       precipitation: layer({ precipitation: mixture() }),
-      wind: layer({ wind: shade(WIND, 'length(f.rg)') }, ['', '850', '700', '500', '300', '200']),
+      wind: layer({ wind: shade(WIND, 'length(f.rg)') }, ['', '850', '700', '500', '300', '200'], '', 'ground'),
       // Turning like a storm does is anticlockwise in the north and clockwise in the south, and has no meaning on the equator.
-      upper: layer({ vorticity: shade(VORTICITY, `f.r * clamp(p.y / ${EQUATOR}, -1., 1.)`), height: contours(60, 2, { split: true, rim: true }), wind: null }, ['850', '700', '500', '300'], '500'),
+      upper: layer({ vorticity: shade(VORTICITY, `f.r * clamp(p.y / ${EQUATOR}, -1., 1.)`), height: contours(60, 2, { split: true, rim: true }), wind: null }, ['850', '700', '500', '300'], '500', 'ground'),
       pressure: layer({ pressure: contours(4, 5) }),
       thickness: layer({ thickness: contours(60, 2, { split: true, dashed: true }) }),
       haze: layer({ haze: hazes() }),
       air: layer({ '': shade(AIR.pm25.ramp, 'f.r') }, Object.keys(AIR), 'pm25'),
+      turbulence: layer({ turbulence: steps(TURBULENCE.ramp, 'log(max(f.r, .001))') }, FLYING.turbulence.heights, FLYING.turbulence.first, 'terrain'),
+      icing: layer({ icing: steps(ICING.ramp, 'f.r') }, FLYING.icing.heights, FLYING.icing.first, 'terrain'),
     };
     this.saved = Object(memory.get('localStorage', 'globe.levels'));
     for (const [id, layer] of Object.entries(this.layers)) {
@@ -84,7 +94,7 @@ export class Weather {
   }
 
   /** The kinds of field a layer needs for a level. */
-  kinds(layer, level) { return [...Object.keys(layer.meshes).map(kind => kind + level), ...level && !AIR[level] ? ['ground'] : []]; }
+  kinds(layer, level) { return [...Object.keys(layer.meshes).map(kind => kind + level), ...level && layer.ground ? [layer.ground] : []]; }
 
   /** Tell the forecast what the layers need now. */
   need() {
@@ -101,13 +111,23 @@ export class Weather {
   /** Whether some is switched on that has not been shown yet, and may still arrive. */
   get coming() { return this.on && this.forecast.coming; }
 
-  /** The layer that is on and has heights to pick from, if there is one. There is never more than one, because each has its own colours. */
-  get levelled() { return Object.values(this.layers).find(l => l.on && l.levels.length && l !== this.layers.air); }
+  /** The layer that is on and has levels of the wind to pick from, if there is one. There is never more than one, because each has its own colours. */
+  get levelled() { return Object.values(this.layers).find(l => l.on && l.ground === 'ground'); }
+
+  /** Of turbulence and icing, the one that is on, or undefined. */
+  get flying() { return Object.keys(FLYING).find(id => this.layers[id].on); }
+
+  /** The height in feet that the one of them that is on shows, or null when that is any height, or there is none. */
+  get flight() {
+    const layer = this.layers[this.flying];
+    return layer?.showing && this.live(layer) ? layer.showing * 1000 : null;
+  }
 
   /** For the picker: what there is to choose from, called what and in which unit, and what was picked. Or null. */
   get levels() {
-    const { air } = this.layers, layer = this.levelled ?? (air.on || this.measured ? air : null);
+    const { layers: { air }, flying } = this, layer = this.layers[flying] ?? this.levelled ?? (air.on || this.measured ? air : null);
     if (!layer || !this.live(layer) && !(layer === air && this.measured)) return null;
+    if (flying) return { options: layer.levels.map(id => ({ id, name: id || 'Any' })), level: layer.level, title: 'Height in thousands of feet', unit: 'kft' };
     return { options: layer.levels.map(id => ({ id, name: (AIR[id] ?? LEVELS[id]).name ?? id })), level: layer.level, ...layer === air ? { title: 'What is in the air', unit: '' } : { title: 'Level of the wind and heights', unit: 'mb' } };
   }
 
@@ -129,7 +149,7 @@ export class Weather {
   }
 
   /** What a layer says in the menu about its level. */
-  where(id) { return about(this.layers[id].level); }
+  where(id) { return FLYING[id] ? `At ${this.layers[id].level ? feet(this.layers[id].level * 1000) : `any height ${FLYING[id].all}`}` : about(this.layers[id].level); }
 
   /**
    * The hours that precipitation is the mean of, for a model that does not have it for one moment, or undefined. Such a model does not say what falls
@@ -166,7 +186,7 @@ export class Weather {
         this.need();
         this.turned();
       }
-      const level = LEVELS[layer.showing], ground = layer.showing && layer.on ? forecast.pair('ground') : null;
+      const level = LEVELS[layer.showing], ground = layer.showing && layer.ground && layer.on ? forecast.pair(layer.ground) : null;
       for (const [kind, mesh] of Object.entries(layer.meshes)) {
         if (!mesh) continue;
         const pair = layer.on ? forecast.pair(kind + layer.showing) : null, u = mesh.material.uniforms, goal = pair ? 1 : 0;
@@ -174,7 +194,7 @@ export class Weather {
         if (u.shown.value !== goal) fading = true;
         mesh.visible = !!pair;
         if (!pair) continue;
-        draw(mesh, pair, ground?.after, level?.height);
+        draw(mesh, pair, ground?.after, level?.height ?? layer.showing * 1000 * FOOT);
         if (kind === 'wind') scale(mesh, level.wind);
         if (layer === this.layers.air) {
           scale(mesh, AIR[layer.showing].ramp);
@@ -207,7 +227,7 @@ export class Weather {
 
   // Words
 
-  /** What the colours mean, for the key: { rows: [{ css, name }], unit, marks: [{ at, text }] }. A single row has no name. Or null. The radar's has a credit too: { text, url }. */
+  /** What the colours mean, for the key: { rows: [{ css, name }], unit, marks: [{ at, text }] }. A single row has no name. wordy: the marks are words, which need room. Or null. The radar's has a credit too: { text, url }. */
   get key() {
     const { layers } = this, key = (ramp, values, unit, to = v => v) => ({ rows: [{ css: ramp.css }], unit, marks: values.map(v => ({ at: ramp.along(to(v)), text: minus(`${v}`) })) });
     if (this.live(layers.temperature)) return key(TEMPERATURE, [-40, -20, 0, 20, 40], '°C');
@@ -215,18 +235,20 @@ export class Weather {
     if (this.live(layers.wind)) return LEVELS[layers.wind.showing].wind === JET ? key(JET, [0, 100, 200, 300], 'km/h', v => v / KMH) : key(WIND, [0, 40, 80, 120, 160], 'km/h', v => v / KMH);
     if (this.live(layers.upper)) return key(VORTICITY, [-20, 0, 20, 40], '10⁻⁵/s');
     if (this.live(layers.haze)) return { ...key(HAZE[0].ramp, [.1, .3, 1, 3], 'optical depth', depth), rows: HAZE.map(({ name, ramp }) => ({ name, css: ramp.css })) };
+    for (const [id, { ramp, steps, names }] of [['turbulence', TURBULENCE], ['icing', ICING]]) {
+      const along = steps.map(id === 'turbulence' ? eddies : x => x), ends = [...along.slice(1), ramp.high];
+      if (this.live(layers[id])) return { rows: [{ css: ramp.css }], unit: '', wordy: true, marks: names.map((name, i) => ({ at: ramp.along((along[i] + ends[i]) / 2), text: name.toLowerCase() })) };
+    }
     if (this.live(layers.air) || this.measured) { const { ramp, marks, unit, along } = AIR[layers.air.showing]; return key(ramp, marks, unit, along); }
     return null;
   }
 
   /** The values of the layers that are on, at a place: only those that are here. */
   values(place) {
-    const { layers, forecast } = this, found = {}, level = this.levelled?.showing;
+    const { layers, forecast, flight } = this, found = {}, level = this.levelled?.showing;
     const read = (id, kind) => layers[id].on && forecast.at(kind, place);
-    if (level) {
-      const ground = forecast.at('ground', place);
-      if (ground && ground[0] > LEVELS[level].height) found.buried = level;
-    }
+    if (level && forecast.at('ground', place)?.[0] > LEVELS[level].height) found.buried = `${level} mb`;
+    if (flight && forecast.at('terrain', place)?.[0] > flight * FOOT) found.buried = feet(flight);
     if (!found.buried && level !== undefined) found.wind = forecast.at(this.windy, place);
     if (!found.buried) [found.height] = read('upper', `height${level}`) || [];
     if (!found.buried) [found.vorticity] = read('upper', `vorticity${level}`) || [];
@@ -236,15 +258,18 @@ export class Weather {
     const falls = read('precipitation', 'precipitation');
     found.haze = read('haze', 'haze') || undefined;
     [found.air] = read('air', layers.air.showing) || [];
+    if (!found.buried) for (const id of Object.keys(FLYING)) [found[id]] = read(id, `${id}${layers[id].showing}`) || [];
     if (falls) found.falls = { rate: falls[0] < DRY ? 0 : rate(falls[0]), kind: KINDS[forecast.shown.fields.precipitation.mostly(place.lon, place.lat) - 1]?.name };
     return found;
   }
 
   /** For the line under the pointer. */
   read(place) {
-    const { temperature, falls, wind, height, vorticity, pressure, thickness, buried, haze, air } = this.values(place), words = [];
+    const { temperature, falls, wind, height, vorticity, pressure, thickness, buried, haze, air, turbulence, icing } = this.values(place), words = [];
     if (haze) words.push(this.hazy(haze).map(({ name, much }) => `${name} ${much}`).join(', ') || 'Little dust or smoke');
     if (air !== undefined) { const { name, unit, under } = AIR[this.layers.air.showing]; words.push(`${name} ${parts(air, under)} ${unit}`); }
+    if (turbulence !== undefined) words.push(this.bumpy(turbulence));
+    if (icing !== undefined) words.push(this.icy(icing));
     if (temperature !== undefined) words.push(minus(`${round(temperature)} °C`));
     if (falls) words.push(falls.rate && falls.kind ? `${falls.kind} ${digits(falls.rate)} mm/h` : 'Dry');
     if (buried) words.push('Under the ground');
@@ -262,12 +287,16 @@ export class Weather {
       .map(({ name, much }) => ({ name, much: much.toFixed(much < .995 ? 2 : 1), taken: `${round(100 * (1 - Math.exp(-much)))}%` }));
   }
 
+  bumpy(edr) { return `${TURBULENCE.names[TURBULENCE.steps.findLastIndex(step => edr >= step)] ?? 'Little'} turbulence`; }
+
+  icy(chance) { return `Icing ${ICING.names[ICING.steps.findLastIndex(step => chance >= step)] ?? 'unlikely'}`; }
+
   /** Vorticity counted so that more than 0 turns the way storms do there. */
   cyclonic(vorticity, { lat }) { return lat < 0 ? -vorticity : vorticity; }
 
   /** The same with more to say, for the card: pairs of the main words and the rest. measured: whether the card compares the air with a monitor already. */
   words(place, measured = false) {
-    const { temperature, falls, wind, height, vorticity, pressure, thickness, buried, haze, air } = this.values(place), words = [], level = this.levelled?.showing;
+    const { temperature, falls, wind, height, vorticity, pressure, thickness, buried, haze, air, turbulence, icing } = this.values(place), words = [], level = this.levelled?.showing;
     if (haze) {
       const there = this.hazy(haze);
       words.push(...there.length ? there.map(({ name, much, taken }) => [`${name} with an optical depth of ${much}`, `taking ${taken} out of the direct light of a high sun`]) : [['Little dust or smoke', '']]);
@@ -276,12 +305,18 @@ export class Weather {
       const { words: name, unit, limit, under } = AIR[this.layers.air.showing];
       words.push([`${name} ${parts(air, under)} ${unit}`, `against a US limit of ${limit}`]);
     }
+    const { flight } = this, up = (id, some) => flight ? `at ${feet(flight)}` : `at ${some ? 'some' : 'any'} height ${FLYING[id].all}`;
+    if (turbulence !== undefined) {
+      const felt = turbulence >= TURBULENCE.steps[0];
+      words.push([this.bumpy(turbulence), `${up('turbulence', felt)}${felt ? ' for a midsize airliner' : ''}, EDR ${turbulence.toFixed(2)}`]);
+    }
+    if (icing !== undefined) words.push([this.icy(icing), up('icing', icing >= ICING.steps[0])]);
     if (temperature !== undefined) words.push([minus(`${round(temperature)} °C (${round(temperature * 1.8 + 32)} °F)`), '']);
     if (falls) {
       const snow = falls.kind === 'Snow' ? 'of water, as snow ' : '', inches = falls.rate / INCH;
       words.push(falls.rate && falls.kind ? [falls.kind, `${digits(falls.rate)} mm an hour ${snow}(${inches < .005 ? 'under 0.01' : inches.toFixed(2)} in)${this.over ? `, about the mean of the ${this.over} hours around that time. Its type is an estimate` : ''}`] : ['No rain or snow', '']);
     }
-    if (buried) words.push([`Under the ground at ${buried} mb`, 'The land here is higher than this level.']);
+    if (buried) words.push([`Under the ground at ${buried}`, 'The land here is higher than this level.']);
     if (height !== undefined) words.push([`${level} mb at ${round(height).toLocaleString('en')} m`, '']);
     if (vorticity !== undefined) {
       const turning = round(this.cyclonic(vorticity, place)), which = !turning || Math.abs(Math.sin(place.lat)) < EQUATOR ? '' : turning > 0 ? ', cyclonic' : ', anticyclonic';

@@ -3,6 +3,8 @@ site/data/fires.json
 site/data/cyclones.json
 site/data/stations.json
 site/data/monitors.json
+site/data/pilot-reports.json
+site/data/flight-warnings.json
 site/data/us-warnings.json
 site/data/us-watches.json
 site/data/clouds.json
@@ -13,5 +15,6 @@ site/data/gfs/
 site/data/aigfs/
 site/data/geos-fp/
 site/data/geos-cf/
+site/data/aviation/
 __pycache__/
 .venv/

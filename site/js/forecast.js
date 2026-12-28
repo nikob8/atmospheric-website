@@ -22,7 +22,7 @@ export const APART = 30; // how different they are, on the same scale, when all 
 export const NONE = 100; // the byte for no precipitation, for drawing. There must be room below, because sharpening makes a dry point next to a cloudburst less than that
 const LINES = /^(pressure|height|thickness)/; // calmer without raising their peaks
 
-// The models. id: the folder of their files, which tools/update_weather.py, update_aigfs.py and update_geos.py make and describe. kinds: the
+// The models. id: the folder of their files, which tools/update_weather.py, update_aigfs.py, update_geos.py and update_aviation.py make and describe. kinds: the
 // fields that only they have. weather: whether they have all the others too, so that the reader can pick one of these models.
 // good: the hours after their start until a newer one is due.
 const MODELS = [
@@ -30,6 +30,7 @@ const MODELS = [
   { id: 'aigfs', name: 'AIGFS', kinds: [], weather: true, good: 14 },
   { id: 'geos-fp', name: 'GEOS-FP', kinds: ['haze'], weather: true, good: 30 },
   { id: 'geos-cf', name: 'GEOS-CF', kinds: ['pm25', 'ozone', 'no2', 'so2', 'co'], good: 38 },
+  { id: 'aviation', name: 'GFS', kinds: ['', 10, 18, 24, 30, 34, 39].map(height => `turbulence${height}`).concat(['', 5, 10, 14, 18, 24].map(height => `icing${height}`), 'terrain'), good: 14 },
 ];
 
 /** Unpacks files away from the page, so that it stays smooth. */
@@ -69,6 +70,8 @@ class Unpacker {
 const motion = kind => {
   if (kind === 'wind') return 'motion';
   if (['pressure', 'thickness', 'precipitation'].includes(kind)) return 'motion850';
+  const [, flying, height] = /^(turbulence|icing)(\d*)$/.exec(kind) ?? [], feet = +height || (flying === 'icing' ? 10 : 18); // in thousands. Without one, that at which most of it is
+  if (flying) return `motion${feet > 24 ? 300 : feet > 10 ? 500 : 700}`;
   const [, level] = /^(?:wind|height|vorticity)(\d+)$/.exec(kind) ?? [];
   return level ? `motion${Math.max(300, level)}` : null;
 };
@@ -403,7 +406,7 @@ export class Forecast {
       const had = this.cache.get(name), now = performance.now();
       if (had instanceof Field) had.used = now;
       if (had && !(now > had.retry)) continue;
-      const shape = { ...model.index.fields[kind], sharp: !LINES.test(kind) && kind !== 'ground', kinds: kind === 'precipitation' && NONE };
+      const shape = { ...model.index.fields[kind], sharp: !LINES.test(kind) && !['ground', 'terrain'].includes(kind), kinds: kind === 'precipitation' && NONE };
       const loading = { failed: had?.failed, busy: time };
       const here = () => this.cache.get(name) === loading; // still wanted
       this.cache.set(name, loading);
@@ -495,7 +498,7 @@ export class Forecast {
   settled(kind) { return !this.shown || this.shown.fields[kind]?.from.model === this.owner(kind) || this.broken(kind, this.times[this.wanted]); }
 
   /** The names of the models that what is showing is from. After another one was picked, that takes a moment to change. */
-  get names() { return this.models.filter(model => Object.values(this.shown?.fields ?? {}).some(moment => moment?.from.model === model)).map(({ name }) => name); }
+  get names() { return [...new Set(this.models.filter(model => Object.values(this.shown?.fields ?? {}).some(moment => moment?.from.model === model)).map(({ name }) => name))]; }
 
   /**
    * The two Moments to draw for a kind, and how far the first has turned into the second. Or null. While time goes on from one map
@@ -514,7 +517,8 @@ export class Forecast {
    */
   get sources() {
     return !this.usable ? [] : this.models.filter(model => this.used(model) && model.usable)
-      .map(model => ({ name: model.name, start: Date.parse(model.index.updated), weather: this.weathered && model === this.weather }));
+      .map(model => ({ name: model.name, start: Date.parse(model.index.updated), weather: this.weathered && model === this.weather }))
+      .filter((one, i, all) => one.weather || !all.some((other, k) => other.name === one.name && other.start === one.start && (other.weather || k < i))); // two may be from one run
   }
 
   /** For the picker: the models to take the weather from, each as { id, name, able }, and which one it is. Or null without weather. */

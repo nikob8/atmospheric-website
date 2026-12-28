@@ -17,7 +17,7 @@ export class Ramp {
     const texels = new Uint8Array(SIZE * 4);
     for (let i = 0; i < SIZE; i++) texels.set(this.at(this.low + (this.high - this.low) * i / (SIZE - 1)).map(x => Math.round(x * 255)), 4 * i);
     const map = this.map = new DataTexture(texels, SIZE, 1);
-    map.minFilter = map.magFilter = LinearFilter;
+    map.minFilter = map.magFilter = steps ? NearestFilter : LinearFilter; // steps keep their edges
     map.wrapS = map.wrapT = ClampToEdgeWrapping;
     map.needsUpdate = true;
   }

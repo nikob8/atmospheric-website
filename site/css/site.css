@@ -142,6 +142,9 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 #key .bar { height: 6px; border-radius: 3px; box-shadow: 0 0 0 1px var(--line); }
 #key .marks { position: relative; height: 16px; font-variant-numeric: tabular-nums; }
 #key .marks span { position: absolute; transform: translateX(-50%); }
+#key.wordy { grid-template-columns: min(250px, var(--room)); }
+#key.wordy .marks { white-space: nowrap; }
+#key.wordy > span { display: none; }
 #key a { grid-column: 1 / -1; justify-self: start; pointer-events: auto; }
 
 .player { display: grid; grid-template-columns: 44px 1fr; align-items: center; width: min(440px, var(--room)); margin: -6px 0; }

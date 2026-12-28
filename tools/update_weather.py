@@ -117,14 +117,14 @@ def get(url, first=None, last=None):
             time.sleep(wait)
 
 
-def newest(source, now):
-    """The latest run that is all there."""
+def newest(source, now, name=FILE, hours=HOURS):
+    """The latest run that is all there. name: how its files are called."""
     latest = now.replace(hour=now.hour // 6 * 6, minute=0, second=0, microsecond=0)
     for back in range(5):
         run = latest - dt.timedelta(hours=6 * back)
         try:
             with concurrent.futures.ThreadPoolExecutor(8) as pool:  # they do not arrive in order
-                list(pool.map(lambda hour: get(source + FILE.format(run, hour) + '.idx'), HOURS))
+                list(pool.map(lambda hour: get(source + name.format(run, hour) + '.idx'), hours))
             return run
         except urllib.error.HTTPError as error:
             if error.code not in (403, 404):
@@ -149,19 +149,19 @@ def messages(url, wanted):
         return dict(zip(places, pool.map(lambda place: get(url, *place), places.values())))
 
 
-def read(message, valid):
+def read(message, valid, width=WIDTH, height=HEIGHT):
     """The numbers of one GRIB message, as rows from north to south, after checking that it is what it should be."""
     import eccodes
     handle = eccodes.codes_new_from_message(message)
     try:
         ask = lambda key: eccodes.codes_get(handle, key)
         grid = [ask(k) for k in ('gridType', 'Ni', 'Nj', 'latitudeOfFirstGridPointInDegrees', 'longitudeOfFirstGridPointInDegrees', 'jScansPositively', 'iScansNegatively', 'bitmapPresent')]
-        if grid != ['regular_ll', WIDTH, HEIGHT, 90, 0, 0, 0, 0]:
+        if grid != ['regular_ll', width, height, 90, 0, 0, 0, 0]:
             raise ValueError(f'not the expected grid: {grid}')
         when = f"{ask('validityDate')}{ask('validityTime'):04d}"
         if when != f'{valid:%Y%m%d%H%M}':
             raise ValueError(f'valid at {when} instead of {valid:%Y%m%d%H%M}')
-        return eccodes.codes_get_values(handle).reshape(HEIGHT, WIDTH)
+        return eccodes.codes_get_values(handle).reshape(height, width)
     finally:
         eccodes.codes_release(handle)
 

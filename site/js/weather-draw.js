@@ -67,6 +67,21 @@ export const AIR = {
   co: { name: 'CO', words: 'Carbon monoxide', unit: 'ppb', marks: [150, 500, 2000], limit: '9,000 on average over 8 hours', ...foul(50, [110, 160, 260, 450, 900, 2000, 5000]) },
 };
 
+/** A scale in steps with a colour for each: [[red, green, blue], cover]. edges: where each begins, and where the last one ends. */
+const stepped = (edges, colours) => {
+  const middle = i => i < colours.length - 1 ? (edges[i] + edges[i + 1]) / 2 : edges[i + 1];
+  return new Ramp([[edges[0], ...colours[0]], ...colours.map((colour, i) => [middle(i), ...colour])], edges.slice(0, -1));
+};
+// Turbulence, by the energy that passes to ever smaller eddies (EDR, see tools/update_aviation.py), on a scale of its logarithm. After the first
+// step, which is hardly felt, they begin where it is light, moderate and severe for a midsize airliner: Sharman and others (2014).
+export const eddies = edr => Math.log(Math.max(edr, .001));
+export const TURBULENCE = {
+  steps: [.15, .22, .34], names: ['Light', 'Moderate', 'Severe'],
+  ramp: stepped([.1, .15, .22, .34, .5].map(eddies), [[[14, 40, 44], .7], [[34, 92, 88]], [[186, 130, 50]], [[214, 70, 56]]]),
+};
+// Icing, by how likely it is, on the scale of icing() there.
+export const ICING = { steps: [30, 50, 70], names: ['possible', 'likely', 'very likely'], ramp: stepped([30, 50, 70, 100], [[[24, 36, 76], .85], [[54, 88, 164]], [[150, 188, 246]]]) };
+
 const QUICK = `
   vec4 smoothed(sampler2D map, vec2 at, vec2 size) { // in four looks, each a blend of four points by the graphics card
     at -= .5;
@@ -172,6 +187,17 @@ const colours = (colour, more, helpers = '') => surface({
 export const shade = (ramp, value) => colours(`
   float along = (${value} - range.x) / (range.y - range.x);
   return texture2D(ramp, vec2(clamp(along, 0., 1.), .5));`,
+{ ramp: { value: ramp.map }, range: { value: new Vector2(ramp.low, ramp.high) } }, 'uniform sampler2D ramp; uniform vec2 range;');
+
+/** The same for a scale in steps, with their edges as sharp as the screen can show. Below the first step nothing is drawn. */
+export const steps = (ramp, value) => colours(`
+  float here = ${value}, across = fwidth(here);
+  vec4 c = vec4(0.);
+  for (float part = -.375; part < .5; part += .25) {
+    float along = (here + part * across - range.x) / (range.y - range.x);
+    if (along >= 0.) c += texture2D(ramp, vec2(min(along, 1.), .5));
+  }
+  return c / 4.;`,
 { ramp: { value: ramp.map }, range: { value: new Vector2(ramp.low, ramp.high) } }, 'uniform sampler2D ramp; uniform vec2 range;');
 
 /** Give shade() another scale. */
