@@ -159,11 +159,12 @@ export class Controls {
     this.changed();
   }
 
-  /** Travel to a place over about a second. */
+  /** Travel to a place over about a second, or longer to the other side of the Earth, so that the eye can follow. */
   flyTo(lon, lat, dist) {
+    const { view } = this, turn = wrap(lon - view.lon), far = Math.hypot(turn * Math.cos((lat + view.lat) / 2), lat - view.lat);
     this.take();
-    if (this.still.matches) this.view.set(lon, lat, dist);
-    else this.flight = { t: 0, from: { ...this.view }, turn: wrap(lon - this.view.lon), lat, dist };
+    if (this.still.matches) view.set(lon, lat, dist);
+    else this.flight = { t: 0, time: Math.max(dist === view.dist ? .35 : .9, .5 * far), from: { ...view }, turn, lat, dist };
     this.changed();
   }
 
@@ -237,7 +238,7 @@ export class Controls {
     }
     if (this.flight) {
       const f = this.flight;
-      f.t = Math.min(1, f.t + dt / (f.dist === f.from.dist ? .35 : .9));
+      f.t = Math.min(1, f.t + dt / f.time);
       const s = f.t * f.t * (3 - 2 * f.t);
       const dist = 1 + (f.from.dist - 1) * ((f.dist - 1) / (f.from.dist - 1)) ** s;
       const m = Math.abs(f.dist - f.from.dist) < 1e-6 ? s : (dist - f.from.dist) / (f.dist - f.from.dist); // turn as fast as we rise
