@@ -8,17 +8,18 @@ for the globe.
 Needs no keys, but the forecast of GFS that update_weather.py keeps in the folder beside it, for the height of the ground.
 The NGM runs in its own repository every three hours, by whatever its program is by then, and puts a chart for every hour of
 two days on its page. So a new version of it shows here from its next run on, by itself. Its grids and hours are read from what
-comes with each run, and may change. Does nothing when the folder already has the newest run. A new one is 18 MB to download,
-in 50 files, and 14 MB once shrunk.
+comes with each run, and may change. Does nothing when the folder already has the newest run. A new one is 21 MB to download,
+in 50 files, and 16 MB once shrunk.
 
 The folder is like the one that update_weather.py makes, and its maps are on the same grid and treated in the same way, so that
 the two can be compared. But:
 
 - The model ends at the equator: `south` in index.json is that latitude, and the page shows nothing beyond it. In the files the
   last row goes on to the south pole.
-- There are only some of the fields: no wind, because the page of the NGM has only its speed, at 250 hPa, and height and vorticity
-  only at 500 hPa. The page also has the height at 700 hPa, but no vorticity there. There is no motion either, because no map has to be made from those before and after.
-- `temperature` is the mean of the lowest layer of the model and not that 2 m above the ground. `layer` in its field says so.
+- There are only some of the fields: wind only near the ground, because of that higher up the charts have no more than the speed, at 250 hPa,
+  and height and vorticity only at 500 hPa. The charts also have the height at 700 hPa, but no vorticity there. There is no motion either, because no map has to be made from those before and after.
+- `temperature` and `wind` are the mean of the lowest layer of the model, and not those 2 and 10 m above the ground. `layer` in their fields says so.
+  The runs until the end of December 2026 came without wind, and from such a run it is left out here too.
 - `precipitation` is the mean of the hour before and the one after, because the model has only totals. `over` says of how many
   hours, and `typed` that the model itself tells what falls.
 - `made` in index.json is when the run was made, and the name of its folder has that too. One from 00 or 12 UTC can come twice, the
@@ -43,8 +44,9 @@ from update_weather import HEIGHT, KINDS, UTC, WIDTH, calm, held, pack, renew
 
 SOURCE = 'https://nikob8.github.io/NGM_Rebirth/live/'
 FORMAT = 'ngm-frame-d8'  # how its page packs a chart: pack_fields() in tools/pack_web.py there
-FIELDS = 'temperature', 'pressure', 'precipitation', 'height500', 'thickness', 'vorticity500', 'ground'  # as in update_weather.py
+FIELDS = 'temperature', 'wind', 'pressure', 'precipitation', 'height500', 'thickness', 'vorticity500', 'ground'  # as in update_weather.py
 NEEDED = 'tsfc', 'mslp', 'z500', 'thick', 'avor500', 'precip', 'snow', 'sleet', 'frzrain'  # and what the NGM calls those that they are made from
+WIND = 'usfc', 'vsfc'  # the same for the wind, eastward and northward, when a run has it
 NORTH = HEIGHT // 2 + 1  # rows of the grid of GFS from the pole to the equator, where the model has a wall
 EDGE, BLEND = 3, 4  # rows at the edge of an inner grid to leave out, as the page of the NGM does, and over how many more it takes over
 CALM = 12  # degrees north, up to where the model damps its weather to keep the wall quiet. No highs and lows are marked there
@@ -133,6 +135,24 @@ def regrid(values, meta, curve=cubic):
     return np.concatenate([out, np.repeat(out[-1:], HEIGHT - NORTH, 0)])
 
 
+def turn(meta, east, north):
+    """The wind on the grid of GFS, as its parts eastward and northward. Which way is east changes from one point of the model to the next, and all the way round
+    at the pole. So for regrid() it is turned to the two directions of the map of the model, along which nothing jumps."""
+    import numpy as np
+    across, up = [], []
+    for grid, u, v in zip(meta['grids'], east, north):
+        y, x = np.meshgrid(*(grid[start] + np.arange(grid[many]) * grid['dx'] for start, many in (('y0', 'ny'), ('x0', 'nx'))), indexing='ij')
+        way = np.arctan2(y, x)
+        across.append(-u * np.sin(way) - v * np.cos(way))
+        up.append(u * np.cos(way) - v * np.sin(way))
+        for row, column in np.argwhere(np.hypot(x, y)[1:-1, 1:-1] < grid['dx'] / 100) + 1:  # on the pole itself no way is east, so it gets the mean of the four points around
+            for part in across[-1], up[-1]:
+                part[row, column] = (part[row - 1, column] + part[row + 1, column] + part[row, column - 1] + part[row, column + 1]) / 4
+    across, up = regrid(across, meta), regrid(up, meta)
+    way = np.radians(np.arange(WIDTH) / 4 - meta['lonc'] - 90)
+    return [up * np.cos(way) - across * np.sin(way), -across * np.cos(way) - up * np.sin(way)]
+
+
 def make(meta, ground, folder, hours, charts):
     """Write the files of one hour, and return its highs and lows. charts: that of the hour, and the ones before and after, which are at hours."""
     import numpy as np
@@ -151,6 +171,8 @@ def make(meta, ground, folder, hours, charts):
         'thickness': [weather.layer(0, fields['thick'], ground)], 'vorticity500': [fields['avor500'] - earth * 1e5],
         'precipitation': weather.falling(rate, np.stack([kinds[name] for name in names]).argmax(0) + 1),
     }
+    if windy(meta):
+        parts['wind'] = turn(meta, *(now[name] for name in WIND))
     for name, part in parts.items():
         (folder / f'{name}-{hours[2]}.bin').write_bytes(pack(part, **weather.FIELDS[name]))
     found = weather.centres(fields['mslp'], np.where(lat > 0, ground, 9999))  # which looks for none where the land is high
@@ -169,14 +191,25 @@ def land(path):
     return out
 
 
-def shapes(over):
+def windy(meta):
+    """Whether a run comes with its wind."""
+    return set(WIND) <= set(meta['fields'])
+
+
+def shapes(over, wind):
     """What the page has to know to read each field."""
-    fields = {name: about for name, about in weather.shapes().items() if name in FIELDS}
-    return fields | {'temperature': fields['temperature'] | {'layer': True}, 'precipitation': fields['precipitation'] | {'over': over, 'typed': True}}
+    more = {'temperature': {'layer': True}, 'wind': {'layer': True}, 'precipitation': {'over': over, 'typed': True}}
+    return {name: about | more.get(name, {}) for name, about in weather.shapes().items() if name in FIELDS and (wind or name != 'wind')}
 
 
-def files(hours):
-    return {'ground.bin'} | {f'{name}-{hour}.bin' for name in FIELDS if name != 'ground' for hour in hours}
+def files(hours, fields):
+    return {'ground.bin'} | {f'{name}-{hour}.bin' for name in fields if name != 'ground' for hour in hours}
+
+
+def whole(last, run):
+    """The files of a run, as held() in update_weather.py asks for them."""
+    fields = last['fields']
+    return fields == shapes(fields['precipitation']['over'], 'wind' in fields) and files(last['hours'], fields)
 
 
 def build(run, path, folder):
@@ -203,13 +236,13 @@ def build(run, path, folder):
             pool.shutdown(cancel_futures=True)
             raise
     (folder / 'ground.bin').write_bytes(pack([ground], **weather.FIELDS['ground']))
-    return {'updated': run['start'], 'made': run['made'], 'folder': folder.name, 'south': 0, 'hours': hours, 'fields': shapes(2 * run['every']), 'centres': found}
+    return {'updated': run['start'], 'made': run['made'], 'folder': folder.name, 'south': 0, 'hours': hours, 'fields': shapes(2 * run['every'], windy(meta)), 'centres': found}
 
 
 def main(path):
     path, now, began = pathlib.Path(path), dt.datetime.now(UTC), time.monotonic()
     path.mkdir(parents=True, exist_ok=True)
-    last, have = held(path, lambda last, run: last['fields'] == shapes(last['fields']['precipitation']['over']) and files(last['hours']))
+    last, have = held(path, whole)
     try:
         run = newest()
         start = moment(run['start'])

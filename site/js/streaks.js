@@ -72,7 +72,8 @@ export class Streaks {
   /** Whether enough time has passed to move them on. */
   due(now) { return now - this.time >= TICK * 900; }
 
-  /** Move on by a piece. wind(lon, lat) gives the speeds eastward and northward in metres a second, or null where there is none to show. */
+  /** Move on by a piece. wind(lon, lat) gives the speeds eastward and northward in metres a second, null where there is none to show, or undefined
+   *  where nobody knows. */
   step(view, wind, now) {
     const { places, left, age, pieces, buffer } = this;
     this.time = now;
@@ -88,6 +89,7 @@ export class Streaks {
       const p = 3 * i, x = places[p], y = places[p + 1], z = places[p + 2];
       if (left[i]-- <= 0 || !(x || y || z) || stay < 1 && Math.random() > stay || (this.tick + i) % 8 === 0 && this.lost(view, x, y, z)) { this.start(view, i, across, down); continue; }
       const lon = Math.atan2(x, z), blowing = wind(lon, Math.asin(y));
+      if (blowing === undefined) continue; // it waits there for its time to end, unseen, so that the others do not get crowded
       if (!blowing) { this.start(view, i, across, down); continue; }
       const [u, v] = blowing, level = Math.max(1e-6, Math.hypot(x, z)), sl = x / level, cl = z / level;
       let nx = x + (u * cl - v * y * sl) * reach, ny = y + v * level * reach, nz = z + (-u * sl - v * y * cl) * reach;
