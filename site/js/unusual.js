@@ -29,7 +29,7 @@ const verdict = x => x < 55.5 ? 'unhealthy for sensitive people' : x < 125.5 ? '
 const heat = { than: 'More than ever', most: 'most', layer: 'fires', value: (x, normal) => `About ${count(x)} hot spots seen by each satellite all around there. ${count(normal) === '0' ? 'None' : `About ${count(normal)}`} would be normal`, record: count };
 const foul = {
   than: 'More than the model ever had', most: 'most', layer: 'air', record: particles,
-  value: (x, normal, day) => `${day ? `Worst on ${day}: about` : 'About'} ${particles(x)} of fine particles all around there, and more in places, by a model of NASA. As the mean of a day that is ${verdict(x)}. Normal is ${particles(normal)}`,
+  value: (x, normal, day) => `NASA’s model has about ${particles(x)} of fine particles all around there ${day ? `on ${day}, the worst day` : 'for a day'}. That is ${verdict(x)}. Normal is ${particles(normal)}`,
 };
 
 // The kinds. name: for what the forecast shows, and short: for the menu, and for what only the news says. than: how it
