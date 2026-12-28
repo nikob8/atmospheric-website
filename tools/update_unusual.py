@@ -56,6 +56,7 @@ import zlib
 import numpy as np
 
 import discussions
+import flights
 import news
 import normals
 import past
@@ -656,11 +657,12 @@ def join(events, stories, now, seen, written):
     alone = [group | {'kind': kind_of(group, seen), 'until': iso(moment(group['until']) + news.FRESH)} for group in alone if now - moment(group['until']) < news.FRESH]
     alone = [quoted(group, written) for group in alone if group['kind'] and enough(group)][:ALONE]
     whole = whole[:SHOWN] + alone
-    return whole + [event | {'where': place_of(event['at'])} for event in discussions.alone(written, whole, now)][:TOLD_OF]
+    return whole + placed(discussions.alone(written, whole, now)[:TOLD_OF])
 
 
-def place_of(at):
-    return normals.where(round(90 - at[1]), round(at[0]) % 360)
+def placed(events):
+    """The events, with where they are in words also for those that have only a position."""
+    return [event if 'where' in event else event | {'where': normals.where(*cell(*event['at']))} for event in events]
 
 
 def bygone(work, now, current):
@@ -708,7 +710,8 @@ def bygone(work, now, current):
         return False
 
     written = spoken(work) + [one for there in work['past'].values() if isinstance(there.get('said'), list) for one in there['said']]
-    return [quoted(event, written) for event in [event for event in whole if not goes_on(event)][:WERE] + [event for event in alone if not goes_on(event)][:WERE_ALONE]]
+    over = [quoted(event, written) for event in [event for event in whole if not goes_on(event)][:WERE] + [event for event in alone if not goes_on(event)][:WERE_ALONE]]
+    return placed(flights.add(over, work.get('flights', []), lambda one: moment(one['until']) <= now))
 
 
 def shown(event):
@@ -742,6 +745,7 @@ def main(folder):
 
     def save():
         now_or_soon = join(together(event for event in [*(event for some in work['found'].values() for event in some), *work['quakes'].values()] if moment(event['until']) > now), work['stories'], now, work.get('possible', {}), spoken(work))
+        now_or_soon = placed(flights.add(now_or_soon, work.get('flights', []), lambda one: moment(one['until']) > now))
         over = bygone(work, now, now_or_soon)
         events = [shown(event) for event in now_or_soon + over]
         identify(events, before)
@@ -787,15 +791,21 @@ def main(folder):
     except Exception as error:
         failed('the earthquakes', error)
     try:
-        discussions.read(now, work.setdefault('said', {}), [event for some in work['found'].values() for event in some])
-    except Exception as error:
-        failed('what forecasters write', error)
+        work['flights'] = flights.read(now, work.get('flights', []))
+    except Exception as error:  # not worth an alarm: they may not want to be asked by GitHub
+        print(f'the delays of flights: {error!r}', file=sys.stderr)
     runs = {model: load(folder / model / 'index.json').get('updated') for model in (*MODELS, 'geos-cf')}
     today, burning = str(now.date()), load(folder / 'fires.json').get('updated')
     look('fires', burning, OLD, burning, lambda: fires(folder, work['volcanoes'], work['found'].get('fires', [])))
     look('air', runs['geos-cf'], STALE, [today, runs['geos-cf'], runs['geos-fp']], lambda: air(folder, now))
     save()
     look('forecast', runs['gfs'], OLD, [today, *(runs[model] for model in MODELS)], lambda: forecast(moment(runs['gfs']), folder, now, work))
+    save()
+    try:
+        told = [event for event in load(folder / 'unusual.json').get('events', []) if 'value' not in event and event['reports']]  # those of the news, as they were just saved
+        discussions.read(now, work.setdefault('said', {}), [event for some in work['found'].values() for event in some] + told)
+    except Exception as error:
+        failed('what forecasters write', error)
     save()
     fires_of = fires_of_week(work['volcanoes'])
     past.fill(work['past'], now, {  # what the first two need is there before the day is over

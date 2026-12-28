@@ -25,6 +25,7 @@ const speed = x => tidy(`${round(x * KMH)} km/h (${round(x * MPH)} mph)`);
 const count = x => (x < 100 ? round(x) : round(x / 10) * 10).toLocaleString('en');
 const particles = x => tidy(`${round(x).toLocaleString('en')} µg/m³`);
 // What the United States call the air by its PM2.5 of a day. Under the first, nothing gets a circle.
+const time = minutes => tidy(minutes < 90 ? `${minutes} minutes` : `${(minutes / 60).toFixed(1).replace('.0', '')} hours`);
 const verdict = x => x < 55.5 ? 'unhealthy for sensitive people' : x < 125.5 ? 'unhealthy' : x < 225.5 ? 'very unhealthy' : 'hazardous';
 const heat = { than: 'More than ever', most: 'most', layer: 'fires', value: (x, normal) => `About ${count(x)} hot spots seen by each satellite all around there. ${count(normal) === '0' ? 'None' : `About ${count(normal)}`} would be normal`, record: count };
 const foul = {
@@ -58,6 +59,7 @@ const KINDS = {
   quake: { name: 'Strong earthquake', short: 'Earthquake', value: x => `Magnitude ${x.toFixed(1)}` },
   gas: { short: 'Gas leak or explosion' },
   sinkhole: { short: 'Sinkhole' },
+  delay: { name: 'Long flight delays', short: 'Flight delays', layer: 'precipitation' },
   turbulence: { short: 'Plane in turbulence', place: 'The circle is where most articles place it, often where the flight started or was going to, and not where it happened' },
   whales: { short: 'Unusual whale or dolphin event' },
   sharks: { short: 'Unusual shark event' },
@@ -76,6 +78,8 @@ const DID = {
   crash: { title: 'Accident in', about: 'accidents' },
 };
 const BY = { heat: 'heat', cold: 'cold', snow: 'snow', rain: 'heavy rain', flood: 'flooding', wind: 'strong wind', storm: 'a storm', tornado: 'a tornado', fog: 'fog' };
+
+const TONGUES = { de: 'German', nl: 'Dutch', es: 'Spanish' }; // of what forecasters write, if it is not English
 
 const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const list = words => words.length < 2 ? words.join() : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
@@ -99,11 +103,11 @@ function timing(event) {
   if (now === OVER) return { stage: 'over', name: 'Past', text: `${since(-ahead(end(event)))}, ${days}` };
   if (now === COMING) return { stage: 'coming', name: 'Forecast', text: `${from(ahead(event.from))}, ${days}` };
   const peak = Date.parse(event.peak), counted = event.kind.layer === 'fires' && peak < Date.now() - 3 * HOUR; // it was not counted again since
-  return { stage: 'now', name: 'Now', text: event.value === undefined && !foretold(event) ? 'in the news' : counted ? `in the 24 hours up to ${clock(peak)}` : event.kind === KINDS.quake || event.kind.layer === 'fires' ? 'in the last 24 hours' : ahead(end(event)) < 1 ? 'today' : `until ${last}` };
+  return { stage: 'now', name: 'Now', text: event.value === undefined && !foretold(event) && event.kind !== KINDS.delay ? 'in the news' : counted ? `in the 24 hours up to ${clock(peak)}` : event.kind === KINDS.quake || event.kind.layer === 'fires' ? 'in the last 24 hours' : ahead(end(event)) < 1 ? 'today' : `until ${last}` };
 }
 
 /** Whether only forecasters write about it. */
-const foretold = ({ value, reports, said }) => value === undefined && !reports && !!said;
+const foretold = ({ kind, value, reports, said }) => value === undefined && !reports && !!said && kind !== KINDS.delay;
 
 /** What the weather was that cut the power and so on, if that is what most headlines are about. */
 const cause = ({ kind, led, did = [] }) => led && DID[did[0]] && BY[Object.keys(BY).find(name => KINDS[name] === kind)];
@@ -161,7 +165,7 @@ export class Unusual {
 
   title(event) {
     const { kind, value, did } = event, by = cause(event);
-    return `${by ? `${DID[did[0]].title} ${by}` : foretold(event) ? kind.rare ?? kind.name : value === undefined ? kind.short : kind.name}${place(event)}`;
+    return `${by ? `${DID[did[0]].title} ${by}` : foretold(event) ? kind.rare ?? kind.name : value === undefined && kind !== KINDS.delay ? kind.short : kind.name}${place(event)}`;
   }
 
   /** For the menu: the most unusual ones, in few words. */
@@ -190,9 +194,10 @@ export class Unusual {
   }
 
   describe(event, show) {
-    const { kind, name, day, value, normal, record, year, since, rate, depth, alert, link, did = [], also = [], models = [], checked = [], reports, news = [], said, offices } = event, over = stage(event) === OVER, lines = [];
+    const { kind, name, day, value, normal, record, year, since, rate, depth, alert, link, did = [], also = [], models = [], checked = [], reports, news = [], said, offices, flights = [] } = event, over = stage(event) === OVER, lines = [];
     const quake = kind === KINDS.quake, often = rate < 1.5 ? 'one' : (rate < 20 ? round(rate) : rate < 200 ? round(rate / 10) * 10 : round(rate / 100) * 100).toLocaleString('en');
-    if (foretold(event)) lines.push('Only forecasters write about it so far');
+    if (kind === KINDS.delay) { // the airports below say it all
+    } else if (foretold(event)) lines.push('Only forecasters write about it so far');
     else if (value === undefined) {
       lines.push(`${reports} news sites ${over ? 'reported' : 'report'} it`);
       if (kind.place) lines.push(kind.place);
@@ -209,14 +214,15 @@ export class Unusual {
     }
     const effects = did.filter((what, i) => DID[what] && !(cause(event) && i === 0)).map(what => DID[what].about);
     if (effects.length) lines.push(`In the news there: ${list(effects)}`);
+    for (const { name, average, longest, why, way } of flights) lines.push(`Flights ${way} ${name} ${over ? 'waited' : 'wait'} ${time(average)} on average and up to ${time(longest)}, because of ${why}`);
     // What peaks before the time bar begins or after it ends can still be seen there, at the first or the last hour that it has.
     const action = show && kind.layer && !over;
     if (action && (Date.parse(event.peak) || event.from) - Date.now() > AHEAD) lines.push('The time bar does not reach the peak yet, only the hours before it');
     return {
       title: this.title(event), timing: timing(event), lines,
-      quote: said && { text: said.text, by: `${said.by}${offices > 1 ? `, and ${offices - 1} other office${offices > 2 ? 's' : ''}` : ''}`, at: new Date(said.at), url: said.url },
+      quote: said && { text: said.text, by: `${said.by}${offices > 1 ? `, and ${offices - 1} other office${offices > 2 ? 's' : ''}` : ''}`, at: new Date(said.at), url: said.url, ...said.lang && { lang: said.lang, tongue: TONGUES[said.lang] } },
       links: news.map(({ title, site, url, at }) => ({ text: title, by: site, at: new Date(at), url })),
-      link: link && { text: 'Report of GDACS', url: link },
+      link: link ? { text: 'Report of GDACS', url: link } : flights.length && !over ? { text: 'Airport delays of the FAA', url: 'https://nasstatus.faa.gov/' } : null,
       action: action ? { text: kind.action ?? (value === undefined ? 'Show the forecast there' : 'Show it in the forecast'), go: () => show(event) } : null,
     };
   }

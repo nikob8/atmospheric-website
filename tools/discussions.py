@@ -6,38 +6,43 @@ which needs no key. This looks for the sentences that say that something is rare
 that say that it is not, or perhaps. What is kept of a sentence is always word for word.
 """
 import datetime as dt
-import functools
 import http.client
-import json
-import pathlib
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
+import abroad
 import news
 import regions
+from tongues import ENGLISH
 from update_weather import UTC
 
 ARCHIVE = 'https://mesonet.agron.iastate.edu/'
 BACK = dt.timedelta(hours=18)  # do not read anything older. Each office writes at least twice a day
 AGAIN = dt.timedelta(hours=1)  # what can come in late
 PART = dt.timedelta(hours=6)  # how much to ask for at once
+EACH = dt.timedelta(minutes=80)  # how often to ask those outside of the US, who write once or twice a day
+KEEP = dt.timedelta(days=22)  # what they said is kept for the events that are over
+MOST = 150  # and so many of those
 TIME = 45  # seconds for all of it
 LONGEST = 330  # characters of a quote
+PLAIN_LETTERS = str.maketrans('áéíóú', 'aeiou')
 REACH = 350  # km from an office to an event it can have written about
 # Those that write about more than their part of the US: the name of the product, and who it is.
 CENTRES = {
     'PMDSPD': 'Weather Prediction Center of the US', 'QPFHSD': 'Weather Prediction Center of the US', 'PMDEPD': 'Weather Prediction Center of the US',
+    **{f'TCD{ocean}{number}': 'US National Hurricane Center' for ocean in ('AT', 'EP', 'CP') for number in range(1, 6)},
     'PMDSA': 'International desk of the US Weather Prediction Center', 'PMDCA': 'International desk of the US Weather Prediction Center',
 }
 APART = 500  # km between two of the same day and kind that are both kept
 DAY = dt.timedelta(days=1)
 # What forecasters write about that goes with each kind of event, the best first.
 GOES = {
-    'heat': ('warmth', 'drought'), 'warmth': ('warmth',), 'cold': ('cold',), 'rain': ('rain', 'flood'), 'snow': ('snow', 'ice'), 'wind': ('wind', 'low'),
-    'low': ('low', 'wind'), 'high': ('high',), 'dust': ('dust', 'wind'), 'storm': ('storm', 'low', 'wind', 'rain', 'snow', 'ice'), 'flood': ('flood', 'rain'),
+    'heat': ('warmth', 'drought'), 'warmth': ('warmth',), 'cold': ('cold',), 'rain': ('rain', 'flood', 'cyclone'), 'snow': ('snow', 'ice'), 'wind': ('wind', 'low', 'cyclone'),
+    'low': ('low', 'wind', 'cyclone'), 'high': ('high',), 'dust': ('dust', 'wind'), 'storm': ('storm', 'cyclone', 'low', 'wind', 'rain', 'snow', 'ice'), 'flood': ('flood', 'rain', 'cyclone'),
     'tornado': ('storm',), 'drought': ('drought',),
 }
 
@@ -56,55 +61,7 @@ OFFICES = {name: [int(east), int(north)] for name, east, north in re.findall(r'(
     KSJT-100+31 KSLC-112+41 KSTO-121+39 KTAE-84+30 KTBW-82+28 KTFX-111+47 TJSJ-66+18 KTOP-96+39 KTSA-96+36 KTWC-111+32 KUNR-103+44
     KVEF-115+36 NSTU-171-14""")}
 
-MONTHS = 'january february march april may june july august september october november december'.split()
-DAYS = 'monday tuesday wednesday thursday friday saturday sunday'.split()
-MONTH = '(?:' + '|'.join(MONTHS) + ')'
-SPREAD = r'(?:sigma|stdevs?|std\.?(?: devs?)?|sds?|standard dev\w*)'
-# What says that something is out of the ordinary, and how much that counts.
-SIGNS = [(points, re.compile(rf'\b(?:{words})', re.I)) for points, words in (
-    (4, r"unprecedented|all.time (?:\w+ ){0,3}records?|(?:warm|mild|cold|wett|dri|strong|deep|heavi|high|low)est (?:\w+ ){0,4}(?:ever|of all time)\b|never (?:before )?(?:been )?(?:seen|observed|recorded|happened)|"
-        r"historic (?:\w+ )?(?:event|flood\w*|rain\w*|snow\w*|storm|blizzard|heat|cold|winds?|crests?|levels?|stretch|wave)"),
-    (3, rf"record (?:river )?(?:flood\w*|crests?|stages?)|(?:very|extremely|quite|exceedingly|exceptionally|incredibly) rare|once.in.a.\w+|(?:new |{MONTH} )monthly records?|{MONTH} (?:\w+ )?records?\b|records? (?:\w+ ){{0,2}}for (?:the (?:entire )?month\b|the (?:season|winter|summer)\b|{MONTH}\b(?! \d))|"
-        rf"as \w+ as (?:i|we)(?:'ve| have) (?:ever )?seen|(?:50|100|200|500|1000).?(?:year|yr)\b(?! (?:flood ?plain|normal))|(?:\w+est) (?:\w+ ){{0,3}}(?:in|of|during) (?:the )?(?:entire )?(?:month of )?{MONTH}\b(?! \d)|"
-        r"(?:warm|cold|wett|dri|snowi|strong|deep|windi|larg|heavi|high|low|mild|hott)est\b[^.;]{0,60}?\b(?:in (?:over |more than |nearly |at least |about )?(?:\d\d+ years|decades|(?:a|several|two|three|four) decades?)|(?:since|back to) (?:\w+ ){0,2}(?:1[89]\d\d|200\d|201\d))"),
-    (2, r"(?<!be )(?<!are )(?<!is )(?<!was )(?<!were )rare(?! (?:with|in|and|but|air|earth|to))\b|rare (?:for|event)|on record\b|(?:near.|at.or.near.)?record.(?:break|sett|shatter|challeng|warm|high|low|cold|heat|rain|snow|daily|max|min|pwat|precipit|moist|wind|temp|level|territor|value|pressure|mslp|dry)\w*|"
-        rf"(?:break|set|tie|exceed|challeng|approach|near|threaten|rival|shatter|smash|at or above)\w* (?:\w+ ){{0,3}}records?\b|(?:[5-9]|1\d)(?:\.\d+)?\+? ?{SPREAD}\b"),
-    (1, rf"4(?:\.\d+)?\+? ?{SPREAD}\b|exceptional\w*|extraordinar\w*|unusual\w*|unseasonabl\w*|(?:highly|extremely|very|incredibly) anomalous|remarkabl[ey]|99(?:\.\d+)?(?:th)? percentile|climatological max\w*|abnormal\w*"),
-)]
-# What only says that it will be a lot. That is enough for a quote about an event that was found in another way.
-MUCH = re.compile(r"\b(?:heavy|heaviest|strong(?:er|est)?|powerful|significant|major|dangerous|widespread|intense|damaging|impactful|deep(?:en\w*)?|well (?:above|below)|much (?:above|below)|bitter\w*|feet of|blizzard|severe|extreme\w*)\b", re.I)
-# What it is about. The first of two at the same place counts.
-KINDS = {kind: re.compile(rf'\b(?:{words})', re.I) for kind, words in {
-    'high': r"high pressure|surface high\b",
-    'low': r"record low (?:value|pressure|mslp|height)s?|low pressure|central pressure|mslp|(?:low|cyclone) of this|bomb\w*|surface (?:low|cyclone)\b|cyclogenesis",
-    'ice': r"freezing rain|ice storm|ice accum\w*|icing",
-    'snow': r"snow\w*|blizzard",
-    'flood': r"flood\w*|crests?|river levels?|(?:storm|tidal|coastal) surge|high tides?",
-    'rain': r"rain\w*|wett(?:est|er)|precip\w*|pwats?|pws?|moist\w*|qpf|atmospheric river|ivt|downpours?",
-    'wind': r"wind(?!.chill)\w*|gust\w*|jet|llj",
-    'warmth': r"warm\w*|mild\w*|heat\w*|hott?\w*|record highs?|highs?\b(?= (?:temp|min)|s)|(?:hi|high).?min\w*|balmy|max temp\w*|dew ?points?|temperatures? (?:\w+ ){1,4}(?:[6-9]|1[012])0s",
-    'cold': r"cold\w*|frigid|arctic|wind.chills?|record lows?(?! (?:value|pressure|mslp|height))|lows?\b(?= temp|s)|chill\w*|freez\w*|min temp\w*",
-    'storm': r"severe|tornad\w*|supercell\w*|hail|thunderstorms?|instability|cape|shear",
-    'dust': r"dust\w*|haboobs?",
-    'drought': r"dri(?:est|er)|dry\w*|drought|humidit\w*",
-}.items()}
-# What says that it will not be, or perhaps, or that it was in another year.
-NOT = re.compile(
-    r"^should\b|\bnear zero|\bdropped to|\bTAFs?\b|\baviation\b|\bwarning in effect|\bnot\b(?! only| just)|n't\b|\bno\b(?! doubt)|\bnor\b|\bneither|\bunlikely|\bshy\b|\bshort of|\bbelow (?:\w+ )?record|\bout of reach|\brather than|\bless than|\bcannot|\blow(?:er)? (?:confidence|chance|probab)|\btoo (?:early|soon)|\bif\b|\bunless|"
-    r"\bdegrees (?:off|from|below|shy|lower|away)|\bwithin (?:a |\d|one|two|three)|\bmiss(?:ed|ing)?\b|\bprevious|\bstanding record|\bdoubt|\bthis time in|\bafter record|\bfollowing (?:the )?(?:near.)?record|\bdone with|\bonly a\b|\bwould take|\bhistorically|\bin contrast|\bcompared to",
-    re.I)
-# Words that only those in the trade know. Another sentence is better.
-JARGON = re.compile(
-    rf"\b(?:PWATs?|PWs?|IVT|{SPREAD}|EFI|SOTs?|NAEFS|GEFS|ECENS|EPS|ENS|NBM|QPF|MSLP|LLJ|H[2578]5?0?|[2578][05]0 ?(?:mb|hpa)?|WAA|CAA|CWA|FA|mb|kts?|dam|heights?|hghts|climo\w*|anomal\w*|percentile|isentropic|advect\w*|\w*baric|shortwave|troughs?|"
-    r"CONUS|LREF|HREF|ARI|warm sector|ensembles?|guidance|synoptic\w*|jet|kinematic\w*|v-component|meridional|fetch|ridg\w*|FROPA|GFS|ECMWF|sounding\w*|progged|upstream|PoPs?)\b")
 SKIPPED = re.compile(r'aviation|marine|climate|watches|warnings|advisories|preliminary|temps|beach|tides|equipment|update\b.*z\b|\$\$', re.I)
-SOON = re.compile(
-    rf"\b(?P<last>last|past|since|yesterday)?\s*(?:(?P<today>today|this (?:morning|afternoon|evening)|tonight|overnight|currently|now)|(?P<tomorrow>tomorrow)|(?P<day>{'|'.join(DAYS)}|mon|tues?|wed|thurs?|fri|sat|sun)(?:day)?s?\b|(?P<weekend>(?:next |this |upcoming )?weekend)|"
-    rf"(?P<feast>christmas eve|christmas day|christmas|new year.?s eve|new year.?s day)|(?P<month>{'|'.join(MONTHS)}|{'|'.join(month[:3] for month in MONTHS)})\.? (?P<date>\d\d?)(?:st|nd|rd|th)?\b(?!%|°|\s*(?:degrees|inch|mph))|the (?P<only>\d\d?)(?:st|nd|rd|th)\b(?! (?:percentile|perc|century)))", re.I)
-LONG = re.compile(rf"\b(?:winter|summer|spring|autumn|season\b|year.to.date|(?:month|year) so far|{MONTH}s on record|(?:warm|cold|wett|dri|snowi)est {MONTH}|top.(?:\d+|five|ten|three) )", re.I)  # not about some days
-PAST = re.compile(r"\b(?:was|were|has been|have been|had|broke|set|tied|reached|saw|fell|exceeded|climbed|observed|recorded)\b", re.I)
-COMING = re.compile(r"\b(?:will|would|could|may|might|can|should|expect\w*|forecast\w*|likely|possib\w*|potential\w*|probab\w*|chances?|looks?|continues?|to (?:be|reach|break|set))\b", re.I)
-FEASTS = {'christmas eve': (12, 24), 'christmas day': (12, 25), 'christmas': (12, 25), "new year's eve": (12, 31), "new year's day": (1, 1)}
 
 RARE = 3  # points from which on one office is enough for an event of its own
 SEVERAL = 4  # how many of them have to write about a record of the day for that
@@ -112,17 +69,15 @@ PLAINLY = .7  # how much it counts that a sentence is easy to read
 MANY = 5  # how many regions one sentence can be about
 PLAIN = 1.5  # the least rank of a sentence that is to say it all
 # What an event of its own is called.
-ALONE = {'warmth': 'warmth', 'cold': 'cold', 'rain': 'rain', 'snow': 'snow', 'wind': 'wind', 'low': 'low', 'high': 'high', 'storm': 'storm', 'flood': 'flood', 'drought': 'drought', 'ice': 'ice', 'dust': 'dust'}
-
-
-COMMON = {'Normal', 'Lake', 'Central', 'Midwest', 'Summit', 'Mountain', 'Mountain View', 'Florida', 'Washington', 'California', 'Nevada', 'Kansas', 'Delaware', 'Indiana', 'Wyoming'}  # names of towns that are more often something else
+ALONE = {'warmth': 'warmth', 'cold': 'cold', 'rain': 'rain', 'snow': 'snow', 'wind': 'wind', 'low': 'low', 'high': 'high', 'storm': 'storm', 'flood': 'flood', 'drought': 'drought', 'ice': 'ice', 'dust': 'dust', 'cyclone': 'storm'}
 
 
 def ask(url):
+    """What is at an address, as bytes."""
     for wait in (2, 5, None):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'globe-updater/1'}), timeout=40) as answer:
-                return answer.read().decode('utf-8', 'replace')
+                return answer.read()
         except (OSError, http.client.HTTPException) as error:
             if wait is None or isinstance(error, urllib.error.HTTPError) and error.code < 500:
                 raise
@@ -137,23 +92,29 @@ def moment(when):
     return dt.datetime.fromisoformat(when)
 
 
-def sentences(text):
+def sentences(text, tongue=ENGLISH):
     """The sentences of a text whose lines are broken anywhere, each with the others of its paragraph."""
     for paragraph in re.split(r'\n\s*\n|\n(?=\s*(?:[-*•]|\d[.)]) )|&&', text):
         paragraph = re.sub(r'(?<=[a-z])- (?=[a-z])', '-', re.sub(r'\s+', ' ', paragraph)).strip(' -*•')
         paragraph = re.sub(r'^\(?\d[.)] |^(?!\.)[^.]{2,40}\.\.\.(?=[A-Z][a-z])', '', paragraph)
-        for sentence in re.split(r'(?<=[a-z0-9)%"”][.!?])\s+(?=[A-Z"“(])', paragraph):
-            yield sentence.strip(), paragraph
+        whole = ''
+        for sentence in re.split(r'(?<=[a-zß-ÿ0-9)%"”][.!?])\s+(?=[A-ZÀ-Þ"“(])', paragraph):
+            whole = f'{whole} {sentence}'.strip()
+            if not (tongue.short and re.search(tongue.short + r'\.$', whole)):  # that was not the end of it
+                yield whole, paragraph
+                whole = ''
+        if whole:
+            yield whole, paragraph
 
 
-def signs(sentence):
-    return sorted(((points, found.start(), found.end()) for points, words in SIGNS for found in words.finditer(sentence)), key=lambda one: (-one[0], one[1]))
+def signs(sentence, tongue):
+    return sorted(((points, found.start(), found.end()) for points, words in tongue.signs for found in words.finditer(sentence)), key=lambda one: (-one[0], one[1]))
 
 
-def about(sentence, start, end):
+def about(sentence, start, end, tongue):
     """The kind of weather that is out of the ordinary: the one named there, or else closest to it. What comes after counts more."""
     best = None
-    for kind, words in KINDS.items():
+    for kind, words in tongue.kinds.items():
         for found in words.finditer(sentence):
             away = 0 if start <= found.start() < end else 2 + found.start() - end if found.start() >= end else 4 + 2 * max(0, start - found.end())
             if away < 90 and (best is None or away < best[0]):
@@ -161,34 +122,35 @@ def about(sentence, start, end):
     return best and best[1]
 
 
-def judge(sentence):
-    """How far out of the ordinary something is by a sentence, 0 if it is only a lot, and what kind of weather it is. Or None."""
-    if len(sentence) < 25 or sentence.endswith(':') or not re.search('[a-z]', sentence) or NOT.search(sentence):
+def judge(sentence, tongue=ENGLISH, known=None):
+    """How far out of the ordinary something is by a sentence, 0 if it is only a lot, and what kind of weather it is. Or None. known: the latter, if it is known without it."""
+    if len(sentence) < 25 or sentence.endswith(':') or not re.search('[a-z]', sentence) or tongue.no.search(sentence):
         return None
-    found = signs(sentence) or [(0, *one.span()) for one in MUCH.finditer(sentence)]
+    found = signs(sentence, tongue) or [(0, *one.span()) for one in tongue.much.finditer(sentence)]
     if not found:
         return None
     (points, start, end), others = found[0], [one for one in found if one[1] >= found[0][2] or one[2] <= found[0][1]]
-    kind = about(sentence, start, end)
+    kind = known or about(sentence, start, end, tongue)
     return kind and (points + (points >= RARE and any(one[0] > 1 for one in others)), kind)
 
 
-def plainness(sentence):
+def plainness(sentence, tongue=ENGLISH):
     """How well a sentence reads, the more the better."""
-    return -min(4, len(JARGON.findall(sentence))) - max(0, len(sentence) - 200) / 60 - (len(sentence) < 45)
+    return -min(4, len(tongue.jargon.findall(sentence))) - max(0, len(sentence) - 200) / 60 - (len(sentence) < 45)
 
 
 def short(sentence):
     """At most LONGEST characters of it."""
+    sentence = re.sub(r'^\.{2,}\s*|\.\.(?=\.*$)', '', sentence).strip()
     return sentence if len(sentence) <= LONGEST else sentence[:LONGEST].rsplit(' ', 1)[0].rstrip(',;:-') + ' …'
 
 
-def when(text, issued, east):
+def when(text, issued, east, tongue=ENGLISH):
     """The first and the last day that a text names, as the moments when the first begins and the last ends. Or None. What has
     happened may go on, so that lasts until a day after it was written."""
-    local, happened = issued + dt.timedelta(hours=east / 15), PAST.search(text) and not COMING.search(text)
+    local, happened = issued + dt.timedelta(hours=east / 15), tongue.past.search(text) and not tongue.coming.search(text)
     today, days = local.date(), []
-    for found in SOON.finditer(text):
+    for found in tongue.soon.finditer(text):
         if found['last']:
             continue
         if found['today']:
@@ -199,12 +161,17 @@ def when(text, issued, east):
             first = today + dt.timedelta(days=(5 - today.weekday()) % 7 if today.weekday() < 6 else 6 if 'next' in found['weekend'].lower() else 0)
             days += [first, first + dt.timedelta(days=first.weekday() == 5)]
         elif found['only']:
-            days += [day for day in (today + dt.timedelta(days=ahead) for ahead in range(15)) if day.day == int(found['only'])]
+            date = int(re.search(r'\d+', found['only'])[0])
+            days += [day for day in (today + dt.timedelta(days=ahead) for ahead in range(15)) if day.day == date]
         elif found['day']:
-            day = next(i for i, day in enumerate(DAYS) if day.startswith(found['day'].lower()[:3]))
+            day = tongue.days.index(found['day'].lower().replace('sonna', 'sam').translate(PLAIN_LETTERS)[:3])
             days.append(today - dt.timedelta(days=(today.weekday() - day) % 7) if happened else today + dt.timedelta(days=(day - today.weekday()) % 7))
         else:
-            month, day = FEASTS[found['feast'].lower().replace('’', "'")] if found['feast'] and found['feast'].lower().replace('’', "'") in FEASTS else (1, 1) if found['feast'] else (next(i for i, name in enumerate(MONTHS, 1) if name.startswith(found['month'].lower()[:3])), int(found['date']))
+            if found['feast']:
+                month, day = next(day for name, day in tongue.feasts.items() if re.fullmatch(name, found['feast'], re.I))
+            else:
+                name, day = found['month'].lower(), int(found['date'])
+                month = int(name) if name.isdigit() else next(i for i, one in enumerate(tongue.months, 1) if one.startswith(name[:3]))
             for year in (today.year, today.year + 1):
                 try:
                     if dt.timedelta(0) <= dt.date(year, month, day) - today < dt.timedelta(days=15):
@@ -217,25 +184,13 @@ def when(text, issued, east):
     return start(min(days)), issued + DAY if happened else start(max(days) + dt.timedelta(days=1))
 
 
-@functools.lru_cache(1)
-def towns():
-    """The names of cities, towns and US counties, and where each is."""
-    known, folder = {}, pathlib.Path(__file__).parent.parent / 'site/data'
-    for name, file in (('counties', 'counties.json'), ('towns', 'towns.json'), ('cities', 'cities.json')):
-        for one in json.loads((folder / file).read_text(encoding='utf-8')):
-            title, east, north = (one['n'], one['lon'], one['lat']) if name == 'counties' else one[:3]
-            if len(title) > 3 and title not in COMMON:
-                known.setdefault(title + ' County' * (name == 'counties'), []).append([east, north])
-    return known
-
-
 def place(sentence, at, reach=REACH):
     """Where the first town or county is that a sentence names, if that is not too far from an office. Otherwise the office."""
     words = list(re.finditer(r"[^\W\d_][\w'’.-]*[^\W_]", sentence))
     for first, word in enumerate(words):
         if word[0][0].isupper():
             for last in range(min(first + 3, len(words)) - 1, first - 1, -1):
-                spots = towns().get(sentence[word.start():words[last].end()])
+                spots = regions.towns().get(sentence[word.start():words[last].end()])
                 if spots and (first or last):
                     away = news.apart(at, spots)
                     if away.min() < reach:
@@ -253,13 +208,16 @@ def wanted(events, issued, places):
     return {kind for event in events if event['kind'] in GOES and moment(event['until']) > issued and there(event, places) for kind in GOES[event['kind']]}
 
 
-def weigh(sentence, contexts, issued, east, near):
-    """What is kept of a sentence, but for who wrote it and where that is, or None. contexts: other texts that may say when it is. near: from wanted()."""
-    points, kind = judge(sentence) or (0, None)
-    days = None if LONG.search(sentence) else next(filter(None, (when(text, issued, east) for text in (sentence, *contexts))), None)
-    if not kind or not points and (kind not in near or not days):
+def weigh(sentence, contexts, issued, east, near, tongue=ENGLISH, known=None):
+    """What is kept of a sentence, but for who wrote it and where that is, or None. contexts: other texts that may say when it is. near: from
+    wanted(). known: the kind of weather, if it is known without the sentence."""
+    points, kind = judge(sentence, tongue, known) or (0, None)
+    if not kind or not points and kind not in near:
         return None
-    return {'kind': kind, 'points': points, 'text': short(sentence), 'from': days and iso(days[0]), 'until': days and iso(days[1]), 'rank': round(points + plainness(sentence) * PLAINLY + (days is not None) * .2, 2)}
+    days = None if tongue.long.search(sentence) else next(filter(None, (when(text, issued, east, tongue) for text in (sentence, *contexts))), None)
+    if not points and not days:
+        return None
+    return {'kind': kind, 'points': points, 'text': short(sentence), 'from': days and iso(days[0]), 'until': days and iso(days[1]), 'rank': round(points + plainness(sentence, tongue) * PLAINLY + (days is not None) * .2, 2)}
 
 
 def says(text, issued, at, events):
@@ -273,25 +231,37 @@ def says(text, issued, at, events):
         for sentence, paragraph in sentences(body):
             one = weigh(sentence, (paragraph, title), issued, at[0], near)
             if one:
-                before = best.get(one['kind'], one)
-                best[one['kind']] = (before if before['rank'] > one['rank'] else one | {'places': [[*place(sentence, at), REACH]]}) | {'points': max(before['points'], one['points'])}
+                sort(best, one | {'places': [[*place(sentence, at), REACH]]}, issued, events)
     return list(best.values())
 
 
-def tells(text, issued, events):
-    """The same for a centre that writes about a whole continent: for each kind of weather the best sentence about each part of it."""
-    best, places = {}, []
-    for sentence, paragraph in sentences(text):
-        title = re.match(r'\.\.\.(.{4,150}?)\.\.\.', paragraph)
-        if title:
-            places = regions.find(title[1])
-        around = regions.find(sentence) or places or regions.find(paragraph)
-        if not around:
-            continue
-        one = weigh(re.sub(r'^\.\.\..{4,150}?\.\.\.\s*', '', sentence), (paragraph,), issued, around[0][0], wanted(events, issued, around))
-        key = one and (one['kind'], *(int(x // 15) for x in around[0][:2]))
-        if one and (key not in best or one['rank'] > best[key]['rank']):
-            best[key] = one | {'places': around[:MANY]}
+def sort(best, one, issued, events):
+    """Put a sentence with the best ones, if it is better than what there is of its kind about the same event and part of the world."""
+    fit = next((i for i, event in enumerate(events) if fits(event, one | {'issued': iso(issued)})), None)
+    if fit is None and not one['points']:
+        return
+    key = one['kind'], fit, *(int(x // 15) for x in one['places'][0][:2])
+    before = best.get(key, one)
+    best[key] = (before if before['rank'] >= one['rank'] else one) | {'points': max(before['points'], one['points'])}
+
+
+def tells(parts, issued, events, tongue=ENGLISH, home=None, kind=None):
+    """The same for those who write about a whole country or continent: for each kind of weather the best sentence about each part of it.
+    parts: titles, which may name days and regions, each with the text below it. home: what it is about if it names no place, as
+    [longitude, latitude, how many km around that]. kind: see weigh()."""
+    best = {}
+    for title, body in parts:
+        places = regions.find(title, tongue.code)
+        for sentence, paragraph in sentences(body, tongue):
+            head = re.match(r'\.\.\.(.{4,150}?)\.\.\.', paragraph)
+            if head:
+                places = regions.find(head[1], tongue.code)
+            around = [home] if kind else regions.find(sentence, tongue.code) or places or ([home] if home else regions.find(paragraph, tongue.code))
+            if not around:
+                continue
+            one = weigh(re.sub(r'^\.\.\..{4,150}?\.\.\.\s*', '', sentence), (paragraph, title), issued, (home or around[0])[0], wanted(events, issued, around), tongue, kind)
+            if one:
+                sort(best, one | {'places': around[:MANY]}, issued, events)
     return list(best.values())
 
 
@@ -310,11 +280,40 @@ def products(text, until):
 
 def central(start, end, events):
     """What the centres wrote between two moments: as local()."""
-    for code, office, day, hour, minute, product, body in re.findall(r'^(F[XO]\w\w\d\d) (KW\w\w) (\d\d)(\d\d)(\d\d)[^\n]*\n(\w{5,6}) *\n([^\x01]*)', fetch(CENTRES, start, end), re.M):
+    for code, office, day, hour, minute, product, body in re.findall(r'^((?:F[XO]|WT)\w\w\d\d) (K\w{3}|PHFO) (\d\d)(\d\d)(\d\d)[^\n]*\n(\w{5,6}) *\n([^\x01]*)', fetch(CENTRES, start, end), re.M):
         issued = issue(day, hour, minute, end)
         if issued and product in CENTRES:
+            at = product.startswith('TCD') and abroad.spot(body, r'\bINIT\s+\d\d/\d{4}Z')
+            told = cyclone(at, [('', body.partition('Key Messages:')[0])], issued, events) if at else [] if product.startswith('TCD') else tells([('', body)], issued, events)
             url = f'{ARCHIVE}p.php?pid={issued:%Y%m%d%H%M}-{office}-{code}-{product}'
-            yield product, issued, [one | {'by': CENTRES[product], 'office': product, 'issued': iso(issued), 'url': url} for one in tells(body, issued, events)]
+            yield product, issued, [one | {'by': CENTRES[product], 'office': product, 'issued': iso(issued), 'url': url} for one in told]
+
+
+def cyclone(at, parts, issued, events):
+    """What is written about one tropical cyclone, as tells()."""
+    return tells(parts, issued, events, home=[*at, REACH], kind='cyclone')
+
+
+def typhoons(now, events):
+    """What the Joint Typhoon Warning Center wrote about each cyclone that there is, by the name of the file."""
+    for url, put in abroad.typhoons(ask(f'{abroad.RELAY}wd/').decode('utf-8', 'replace')):
+        if now - put < abroad.LASTS:
+            when, at, parts = abroad.typhoon(ask(url).decode('ascii', 'replace')) or (None, None, None)
+            issued = when and issue(*when, now)
+            if issued:
+                yield url.rpartition('/')[2], [one | {'by': 'Joint Typhoon Warning Center', 'issued': iso(issued), 'url': url} for one in cyclone(at, parts, issued, events)]
+
+
+def service(name, now, events):
+    """What the weather service of another country writes."""
+    who, found = abroad.SERVICES[name], []
+    for url, page in who.pages.items():
+        issued, parts = who.read(ask(url))
+        if issued and now - issued < abroad.LASTS:
+            issued = min(issued, now)  # some give the time that it is for
+            told = tells(parts, issued, events, who.tongue, who.home)
+            found += [one | {'by': who.by, 'issued': iso(issued), 'url': page or url} | ({'lang': who.tongue.code} if who.tongue is not ENGLISH else {}) for one in told]
+    return found
 
 
 def issue(day, hour, minute, until):
@@ -329,7 +328,7 @@ def issue(day, hour, minute, until):
 def fetch(products, start, end):
     """All of these products from between two moments, with a \\x01 before each."""
     query = [*(('pil', product) for product in products), ('sdate', f'{start:%Y-%m-%dT%H:%M}Z'), ('edate', f'{end:%Y-%m-%dT%H:%M}Z'), ('limit', 9999), ('fmt', 'text')]
-    return ask(f'{ARCHIVE}cgi-bin/afos/retrieve.py?{urllib.parse.urlencode(query)}')
+    return ask(f'{ARCHIVE}cgi-bin/afos/retrieve.py?{urllib.parse.urlencode(query)}').decode('utf-8', 'replace')
 
 
 def local(start, end, events):
@@ -351,16 +350,35 @@ def newest(kept, found):
 
 def read(now, kept, events):
     """What forecasters wrote lately, about the events or out of the ordinary. kept: what this has to remember until the next time, which is changed: until, up to when all has
-    been read, and offices, what each says."""
-    stop, offices = time.monotonic() + TIME, kept.setdefault('offices', {})
+    been read, offices, what each says, asked, when those outside of the US were asked, and old, what they said before, because nobody has an archive of that."""
+    stop, offices, asked = time.monotonic() + TIME, kept.setdefault('offices', {}), kept.setdefault('asked', {})
     start = max(now - BACK, moment(kept['until']) - AGAIN) if 'until' in kept else now - BACK
-    newest(offices, central(start, now, events))
-    while start < now and time.monotonic() < stop:
-        end = min(now, start + PART)
-        newest(offices, local(start, end, events))
-        kept['until'], start = iso(end), end
-    for office in [office for office, found in offices.items() if now - moment(found[0]['issued']) > BACK]:
+    try:
+        newest(offices, central(start, now, events))
+        while start < now and time.monotonic() < stop:
+            end = min(now, start + PART)
+            newest(offices, local(start, end, events))
+            kept['until'], start = iso(end), end
+        failed = None
+    except (OSError, http.client.HTTPException) as error:
+        failed = error
+    before = {office: found for office, found in offices.items() if office not in OFFICES and office not in CENTRES}
+    for name in [*abroad.SERVICES, 'JTWC']:
+        if time.monotonic() > stop or name in asked and now - moment(asked[name]) < EACH:
+            continue
+        try:
+            for office, found in typhoons(now, events) if name == 'JTWC' else [(name, service(name, now, events))]:
+                offices[office] = [one | {'office': office} for one in found]
+            asked[name] = iso(now)
+        except Exception as error:  # they may change what it looks like at any time
+            print(f'what {name} writes: {error!r}', file=sys.stderr)
+    for office in [office for office, found in offices.items() if not found or now - moment(found[0]['issued']) > (BACK if office in OFFICES else abroad.LASTS)]:
         del offices[office]
+    here = {one['text'] for found in offices.values() for one in found}
+    old = {one['text']: one for one in [*kept.get('old', []), *(one for found in before.values() for one in found if one['points'] != 1 and one['until'])]}
+    kept['old'] = [one for one in old.values() if one['text'] not in here and now - moment(one['issued']) < KEEP][-MOST:]
+    if failed:
+        raise failed
 
 
 def of_day(day, events):
@@ -377,7 +395,7 @@ def of_day(day, events):
 
 
 def family(one):
-    return {'flood': 'rain', 'ice': 'snow', 'low': 'wind'}.get(one['kind'], one['kind'])
+    return {'flood': 'rain', 'ice': 'snow', 'low': 'wind', 'cyclone': 'wind'}.get(one['kind'], one['kind'])
 
 
 def fits(event, one):
@@ -390,13 +408,18 @@ def fits(event, one):
     return start - DAY < issued < end
 
 
+def said(one):
+    """What a card shows of it."""
+    return {'text': one['text'], 'by': one['by'], 'at': one['issued'], 'url': one['url']} | ({'lang': one['lang']} if 'lang' in one else {})
+
+
 def quote(event, found):
     """The best of what forecasters wrote about an event, and how many offices wrote that it is out of the ordinary. Or None."""
     near = [one for one in found if fits(event, one)]
     if not near:
         return None
-    best = max(near, key=lambda one: one['rank'] - news.apart(event['at'], [place[:2] for place in one['places']]).min() / 500 - 2 * (one['kind'] != GOES[event['kind']][0]))
-    return {'text': best['text'], 'by': best['by'], 'at': best['issued'], 'url': best['url']}, len({one['office'] for one in near if one['points'] >= 2})
+    best = max(near, key=lambda one: one['rank'] - news.apart(event['at'], [place[:2] for place in one['places']]).min() / 500 - (event['kind'] != 'storm' and GOES[event['kind']].index(one['kind'])))
+    return said(best), len({one['office'] for one in near if one['points'] >= 2})
 
 
 def alone(found, events, now):
@@ -421,6 +444,6 @@ def alone(found, events, now):
         made.append({
             'kind': ALONE[best['kind']], 'at': best['places'][0][:2], 'spots': [list(at) for at in {tuple(one['places'][0][:2]) for one in group}],
             'from': max(best['from'] or best['issued'], best['issued']), 'until': best['until'] or iso(moment(best['issued']) + DAY),
-            'said': {'text': best['text'], 'by': best['by'], 'at': best['issued'], 'url': best['url']}, 'offices': offices, 'news': [], 'reports': 0, 'did': [],
+            'said': said(best), 'offices': offices, 'news': [], 'reports': 0, 'did': [],
         })
     return made

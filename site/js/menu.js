@@ -146,7 +146,7 @@ export class Card {
   /**
    * ask: a function that returns { title, lines, link }, or null when there is nothing (more) to say. Or null, to close. It may
    * also have timing, { stage, name, text }, to say first whether it is now, coming or over, links, a list of { text, by, at, url } to
-   * read more, quote, one of these with what somebody wrote, and action, { text, go }, for a button.
+   * read more, quote, one of these with what somebody wrote, and lang and tongue, the code and the name of the language if that is not English, and action, { text, go }, for a button.
    */
   show(ask) {
     this.ask = ask;
@@ -174,8 +174,9 @@ export class Card {
         const { text, by, at, url } = one, own = one === about.quote; // the link of a quote is who wrote it
         const item = make('p', '', { className: own ? 'quote' : 'news' }), from = make('small', ''), age = make('time', ago(at)), link = make('a', own ? by : text, { href: url, target: '_blank', rel: 'noopener' });
         age.setAttribute('aria-live', 'off'); // it changes every minute
-        from.append(own ? link : by, ', ', age);
-        item.append(own ? `“${text}”` : link, from);
+        from.append(own ? link : by, one.lang ? `, in ${one.tongue}, ` : ', ', age);
+        if (one.lang) from.append(' · ', make('a', 'Translate', { href: `https://translate.google.com/?sl=${one.lang}&tl=en&op=translate&text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener' }));
+        item.append(own ? make('q', text, { lang: one.lang ?? 'en' }) : link, from);
         return item;
       }));
       $('card-lines').classList.toggle('report', !!about.links);
