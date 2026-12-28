@@ -40,6 +40,9 @@ export class View {
   /** How far in we are: 1 when the globe fits the window, 2 at twice that scale. */
   get zoom() { return (this.fitDist - 1) / (this.dist - 1); }
 
+  /** The zoom of web maps at which the Earth has about this scale, less a little. Names and weather stations go by it. */
+  get level() { return Math.log2(this.scale * 2 * Math.PI / 256) - .8; }
+
   resize(width, height) {
     const zoom = this.zoom, fresh = this.width === 1;
     this.width = Math.max(1, width);

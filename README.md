@@ -1,8 +1,8 @@
 # Atmospheric website
 
 An interactive black Earth with the clouds of the past five hours as satellites see them, the rain and snow that
-radars saw in the past two hours, city lights at night, live cyclones, fires, and US weather warnings and watches, red circles where
-the weather is [extreme for the place](#how-unusual-weather-is-found), a
+radars saw in the past two hours, city lights at night, live cyclones, fires, weather stations, and US weather warnings and
+watches, red circles where the weather is [extreme for the place](#how-unusual-weather-is-found), a
 five-day weather forecast, and forecasts of dust, smoke and air quality. Cities and US counties appear as you zoom in.
 Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
 
@@ -13,6 +13,7 @@ To see it on your own computer, fetch the live files once and start a small web 
 browsers block modules opened from disk:
 
     python3 tools/update_events.py site/data
+    python3 tools/update_stations.py site/data
     python3 -m http.server --directory site
 
 Then open http://localhost:8000. For the clouds, the weather and air layers and all of the warnings and watches, also
@@ -32,7 +33,7 @@ On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 ## How it stays live
 
 `.github/workflows/site.yml` runs on GitHub. An outside timer starts it every 30 minutes, because GitHub's own schedule
-comes only every few hours. It fetches new clouds, fires, cyclones, US warnings and watches, and news of unusual weather, and publishes the site to GitHub Pages. If a
+comes only every few hours. It fetches new clouds, fires, cyclones, reports of weather stations, US warnings and watches, and news of unusual weather, and publishes the site to GitHub Pages. If a
 source is down, the site keeps what it last said, and the menu shows how old it is. US warnings for tornadoes,
 thunderstorms, floods and snow squalls change by the minute, and there is a new radar picture every ten minutes, so
 the page looks for those itself, every three minutes, and for the list of tornado and severe thunderstorm watches
@@ -101,6 +102,7 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | Moving clouds | The same, the last five hours in a loop | The pictures are an hour apart. In between, the page moves the clouds the way they went from one picture to the next, so those moments are filled in, not seen. A cloud that grows or fades on the spot does so gradually. About 4 MB to fetch, once an hour. |
 | Radar | [RainViewer](https://www.rainviewer.com/api.html), which joins the public weather radars of the world into one picture every 10 minutes | Where there are no radars, as in most of Africa, on the oceans and near the poles, rain does not show. The faintly lighter areas are the ones with radars, from a map that RainViewer does not update often. A point every 10 to 20 km on the whole globe, and down to 1 km from close by. In dBZ, the strength of the echo: birds, hills and wind farms can echo too. RainViewer tells snow from rain, and what lies between is taken for a mixture. While Radar is on, the night lights are hidden. |
 | Radar loop | The same, all that RainViewer gives away: the past two hours, a picture every ten minutes | It has a player: a bar to drag to any of the pictures, buttons to play, to pause and to go one picture back or on, and the time of the picture on the globe. For people who ask their device for less motion it waits at the newest picture until they press play. Every picture is a real one, and each fades into the next. The clouds go in step with it, and stand still at their newest picture, which is an hour or two old, while the radar goes on. RainViewer allows 100 tiles a minute for each visitor, and a loop needs 60 to 150, so it starts with every third picture and fills in the others within about two minutes, and after a quick zoom it can take a minute to become sharp. For the whole globe, tiles are fetched all the way round, so that the loop stays sharp while the globe turns. On a large screen it becomes sharper once more after a few minutes. |
+| Weather stations | [Aviation Weather Center](https://aviationweather.gov/) of the US National Weather Service, which collects the reports of airports all over the world (METAR) | Off until you switch it on. About 5,000 stations, drawn [as on the maps of weather services](#how-to-read-a-weather-station). The most important airports show first, and those between them appear as you zoom in, always with some room from one to the next. Where two are too close together even at the closest zoom, one has no room. Most report once an hour, and some every half hour or when the weather changes. The site gets them every 30 minutes, so a report is mostly 10 to 90 minutes old, and one older than three hours is not shown. The card has the report itself too. Over the colours of the weather forecast they show how good that is now, and with a forecast for more than two hours from now they are hidden. The pressure is that at sea level, or the altimeter setting where a station gives only that, which can be some mb off at high airports. |
 | Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/), VIIRS on NOAA-20 and NOAA-21 | Heat of any kind, so also volcanoes and gas flares. A few hours behind. Low-confidence detections are left out. A dot is a square of about a kilometre, and its card counts the detections in it. |
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
 | Unusual weather | Worked out by `tools/update_unusual.py` from GFS, with headlines from the [GDELT Project](https://www.gdeltproject.org/) | Red circles that pulse, faintly for what is more than a day and a half away. Where the forecast, from today to five days ahead, goes beyond all weather there around that date since 1997, or where at least six news sites call the weather out of the ordinary. Nobody checks the events or the headlines before they are on the site. See [how it is found](#how-unusual-weather-is-found). |
@@ -111,6 +113,19 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | Cities | [Natural Earth](https://www.naturalearthdata.com/) for 7,300 places and how early each appears, and [GeoNames](https://www.geonames.org/) for most of the names and for 23,000 more towns | The largest and those that matter most in their region first, and close up nearly all places with over 15,000 people. Most parts of large cities are left out. A name that has no room waits until you are closer, so some suburbs never show. Names are mostly the English ones, and without accents where a place is written in other letters. |
 
 None of these are for safety decisions.
+
+## How to read a weather station
+
+Tap one, and the card says it all in words.
+
+- **The circle** is as full as clouds cover the sky: empty for none, a line for few, half, three quarters, and full for overcast. A cross is a sky that cannot be seen, as in fog, and a dot is a station that does not say. An
+  empty circle can still be under high clouds: outside North America those above 5,000 ft (1,500 m) are often left out, and many automatic stations see none above 12,000 ft (3,700 m).
+- **The staff** points to where the wind comes from. A long feather is 10 knots (19 km/h), a short one 5, and a pennant 50. A second ring around the circle is no wind.
+  A staff without feathers is under 3 knots. With neither a staff nor a second ring, the wind varies or the station does not say. South of the equator the feathers are on the other side.
+- **The numbers** are the temperature in red and the dew point in green, in °C, and from close by the pressure in mb.
+- **The sign**, mostly at the left, is the weather, if there is any: dots for rain, commas for drizzle, stars for snow, triangles for hail or ice pellets, and more of them the heavier it is. A triangle on its tip under one of these is a shower, and a
+  wave through it is freezing. A bolt is a thunderstorm, two lines are mist, three are fog, and two rings are haze, smoke or dust.
+  An arrow under a star is blowing or drifting snow, and two red curves are a funnel cloud or a tornado. Dots with stars are rain with snow, or something falling that an automatic station cannot tell apart.
 
 ## Keys
 
@@ -136,6 +151,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/fires.js`, `cyclones.js`, `warnings.js`, `watches.js`: the live layers, each with a `feed.js`. `alerts.js` has what
   warnings and watches share: their colours, their outlines and what the card says
 - `site/js/unusual.js`: the red circles and what their cards say. `pulses.js` draws the circles
+- `site/js/stations.js`: the weather stations. `station-draw.js` draws one, and puts the letters of a METAR into words
 - `site/js/radar.js`: the radar layer. `radar-tiles.js` fetches its pictures and turns their colours back into numbers
 - `site/js/clouds.js`, `nightlights.js`: pictures of the whole Earth, drawn with `picture.js`
 - `site/js/player.js`: the player of the radar, with its bar and buttons
@@ -147,6 +163,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers. `outlines.js` has the borders of the counties too, and `names.js` all names, with the cities
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
+- `tools/update_stations.py`: fetches the reports of the weather stations, and says from which zoom each shows
 - `tools/update_alerts.py`: fetches the counties and rivers of the US weather warnings and watches, and joins them
 - `tools/update_clouds.py`: fetches the satellite pictures of the last hours, and finds the clouds in them and how they move
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it. `tools/motion.py` finds how the weather moves from one map to the next
@@ -315,6 +332,8 @@ the time, against 86% for that of GFS, and they find 39% of the freezing rain an
   Linear Lat Lon Grid", version 2, NASA VIIRS Land Science Investigator-led Processing System, from the
   LAADS archive centre, https://doi.org/10.5067/VIIRS/VJ146A4.002, open data, resized and with its
   brightness changed. NASA does not endorse this site.
+- Weather stations: reports collected by the Aviation Weather Center of NOAA's National Weather Service, public domain, accessed from
+  https://aviationweather.gov/data/api/. NOAA does not endorse this site.
 - Radar: weather data by [RainViewer](https://www.rainviewer.com/). Its free service is for personal and educational use,
   must be credited with a link, and may stop at any time. A site that earns money needs an agreement with them, or another
   source: [LibreWXR](https://github.com/JoshuaKimsey/LibreWXR) answers in the same way, with fewer countries. `SOURCE` and `CREDIT`

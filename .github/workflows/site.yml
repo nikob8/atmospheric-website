@@ -17,7 +17,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 42
+    timeout-minutes: 45
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
@@ -27,12 +27,16 @@ jobs:
         id: pages
       - name: Start from the live files the site has now, in case a source is down
         run: |
-          for file in fires cyclones us-warnings us-watches clouds clouds-past unusual unusual-work; do
+          for file in fires cyclones stations us-warnings us-watches clouds clouds-past unusual unusual-work; do
             curl -sfL "${{ steps.pages.outputs.base_url }}/data/$file.json" -o "/tmp/$file.json" && mv "/tmp/$file.json" "site/data/$file.json" || true
           done
       - name: Fetch new ones
         timeout-minutes: 6
         run: python3 tools/update_events.py site/data
+      - name: Fetch the weather stations
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: python3 tools/update_stations.py site/data
       # A weather forecast takes a while to make and lasts six hours, so it is kept between runs.
       - name: Start from the last weather forecast
         id: weather
