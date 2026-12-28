@@ -22,6 +22,7 @@ export const APART = 30; // how different they are, on the same scale, when all 
 export const NONE = 100; // the byte for no precipitation, for drawing. There must be room below, because sharpening makes a dry point next to a cloudburst less than that
 const LINES = /^(pressure|height|thickness)/; // calmer without raising their peaks
 const TABLES = ['stations', 'sites']; // for weather stations, and not maps
+const BEYOND = -99; // degrees, for a model that covers the whole Earth: so far past the south pole that the fading at the end of a model, in weather-draw.js, never shows
 const NEXT = [-1, 1, 2, 3, 4, 5, 6, 7]; // the hours around the wanted one to have ready for the stations, whose tables are small. The card shows six of them, also after one step on
 
 // The models. id: the folder of their files, which tools/update_weather.py, update_aigfs.py, update_geos.py, update_ngm.py and update_aviation.py make and describe. kinds: the
@@ -244,10 +245,10 @@ export class Forecast {
   /** Whether a model has weather to show, and all that is vital now, as far as it is not from a model of its own. */
   fits(model) { return model.able && this.vital.every(kind => model.index.fields[kind] || this.owner(kind, model) !== model); }
 
-  /** The model to take the weather from: the one that was picked, or another one when that has none, or not what is wanted now. */
+  /** The model to take the weather from: the one that was picked, or another one when that has none, or not what is wanted now. One that is still on its way gets its turn. */
   get weather() {
-    const { picked, choice } = this;
-    return this.fits(picked) || !picked.index && !picked.feed.failed ? picked : choice.find(model => this.fits(model)) ?? (picked.able ? picked : choice.find(model => model.able) ?? picked);
+    const { picked, choice } = this, hopeful = model => this.fits(model) || !model.index && !model.feed.failed;
+    return hopeful(picked) ? picked : choice.find(hopeful) ?? [picked, ...choice].find(model => model.able && this.vital.some(kind => model.index.fields[kind])) ?? picked;
   }
 
   /** The model that a kind of field is from, when the weather is from the one that is given. */
@@ -271,10 +272,15 @@ export class Forecast {
     this.changed();
   }
 
-  /** Go to a time of a model, now or when that arrives. The model is not remembered for the next visit. */
+  /**
+   * Go to a time of a model, now or when that arrives. When the model is not one of the weather, and the one that the weather is from ends before
+   * that time, another one takes over. Neither is remembered for the next visit.
+   */
   look(id, time) {
     const model = this.models.find(model => model.id === id);
+    const short = one => one.usable && Math.max(...one.hours.keys()) < time;
     if (model.weather) this.picked = model;
+    else if (this.weathered && short(this.weather)) this.picked = this.choice.find(one => this.fits(one) && !short(one)) ?? this.picked;
     this.playing = false;
     this.asked = time;
     this.align();
@@ -436,7 +442,7 @@ export class Forecast {
       if (isHere(had)) had.used = now;
       if (had && !(now > had.retry)) continue;
       const table = TABLES.includes(kind) && { width: model.index.stations.count, height: 1, table: true };
-      const shape = { ...model.index.fields[kind], ...table, south: (model.index.south ?? -90) * DEGREE, sharp: !LINES.test(kind) && !['ground', 'terrain'].includes(kind), kinds: kind === 'precipitation' && NONE };
+      const shape = { ...model.index.fields[kind], ...table, south: (model.index.south ?? BEYOND) * DEGREE, sharp: !LINES.test(kind) && !['ground', 'terrain'].includes(kind), kinds: kind === 'precipitation' && NONE };
       const loading = { failed: had?.failed, busy: time };
       const here = () => this.cache.get(name) === loading; // still wanted
       this.cache.set(name, loading);
@@ -540,11 +546,11 @@ export class Forecast {
   settled(kind) { return !this.shown || this.shown.fields[kind]?.from.model === this.owner(kind) || this.broken(kind, this.times[this.wanted]); }
 
   /**
-   * Of the maps that are showing, but for those of some kinds: { names, filled }, the names of their models, and whether one of them is made from those before
+   * Of the maps that are showing at a place, but for those of some kinds: { names, filled }, the names of their models, and whether one of them is made from those before
    * and after. After another model was picked, the names take a moment to change.
    */
-  origin(without) {
-    const maps = Object.entries(this.shown?.fields ?? {}).filter(([kind, moment]) => moment && !TABLES.includes(kind) && !without.includes(kind)).map(([kind, { from }]) => ({ kind, from }));
+  origin(without, { lat }) {
+    const maps = Object.entries(this.shown?.fields ?? {}).filter(([kind, moment]) => moment?.covers(lat) && !TABLES.includes(kind) && !without.includes(kind)).map(([kind, { from }]) => ({ kind, from }));
     return {
       names: [...new Set(this.models.filter(model => maps.some(({ from }) => from.model === model)).map(({ name }) => name))],
       filled: maps.some(({ kind, from }) => !from.still && !from.model.made(kind, this.shown.time)),
@@ -591,7 +597,7 @@ export class Forecast {
   note(kind) {
     if (kind ? !this.kinds.has(kind) : !this.weathered) return '';
     const { name, index, feed, usable } = kind ? this.owner(kind) : this.weather;
-    if (!kind && this.weather !== this.picked) return `${this.picked.name} ${this.picked.able ? 'does not have all of this' : 'is not available right now'}. ${name} forecast from ${clock(feed.updated)}`;
+    if (!kind && index && this.weather !== this.picked) return `${this.picked.name} ${this.picked.able ? 'does not have all of this' : 'is not available right now'}. ${name} forecast from ${clock(feed.updated)}`;
     if (!index) return feed.failed ? 'Not available right now' : 'Loading';
     const made = clock(feed.updated);
     return usable ? `${feed.fresh ? '' : 'Older '}${name} forecast from ${made}` : `No current forecast. The last is from ${made}`;

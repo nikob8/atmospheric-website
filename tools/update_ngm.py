@@ -16,18 +16,20 @@ the two can be compared. But:
 
 - The model ends at the equator: `south` in index.json is that latitude, and the page shows nothing beyond it. In the files the
   last row goes on to the south pole.
-- There are only the fields that the page of the NGM has: no wind, and height and vorticity only at 500 hPa. There is no
-  motion either, because no map has to be made from those before and after.
+- There are only some of the fields: no wind, because the page of the NGM has only its speed, at 250 hPa, and height and vorticity
+  only at 500 hPa. The page also has the height at 700 hPa, but no vorticity there. There is no motion either, because no map has to be made from those before and after.
 - `temperature` is the mean of the lowest layer of the model and not that 2 m above the ground. `layer` in its field says so.
 - `precipitation` is the mean of the hour before and the one after, because the model has only totals. `over` says of how many
   hours, and `typed` that the model itself tells what falls.
-- `made` in index.json is when the run was made. One from 00 or 12 UTC can come twice, the second time from newer data.
+- `made` in index.json is when the run was made, and the name of its folder has that too. One from 00 or 12 UTC can come twice, the
+  second time from newer data.
 """
 import base64
 import concurrent.futures
 import datetime as dt
 import functools
 import gzip
+import http.client
 import json
 import pathlib
 import sys
@@ -58,7 +60,7 @@ def ask(name):
             with urllib.request.urlopen(request, timeout=30) as answer:
                 data = answer.read()
                 return gzip.decompress(data) if answer.headers['Content-Encoding'] == 'gzip' else data
-        except (OSError, EOFError) as error:
+        except (OSError, EOFError, http.client.HTTPException) as error:
             if wait is None or getattr(error, 'code', 500) < 500:
                 raise
             time.sleep(wait)
@@ -151,7 +153,8 @@ def make(meta, ground, folder, hours, charts):
     }
     for name, part in parts.items():
         (folder / f'{name}-{hours[2]}.bin').write_bytes(pack(part, **weather.FIELDS[name]))
-    return weather.centres(fields['mslp'], np.where(lat > np.radians(CALM), ground, 9999))  # which looks for none where the land is high
+    found = weather.centres(fields['mslp'], np.where(lat > 0, ground, 9999))  # which looks for none where the land is high
+    return [centre for centre in found if centre[1] > CALM]
 
 
 def land(path):
@@ -213,7 +216,7 @@ def main(path):
         if have and (start, run['made']) <= (have, last['made']):
             print(f'ngm: already has the newest run, {have:%d %b %H:%M} UTC')
         else:
-            size = renew(path, start, last, lambda folder: build(run, path, folder))
+            size = renew(path, start, last, lambda folder: build(run, path, folder), f"-{moment(run['made']):%H%M}")
             print(f"ngm: run of {start:%d %b %H:%M} UTC, {len(run['frames'])} times, {size / 1e6:.0f} MB, in {time.monotonic() - began:.0f} s")
             have = start
     except Exception as error:  # the model is worked on, so now and then this is to be expected, and no reason for the job to fail

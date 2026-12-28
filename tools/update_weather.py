@@ -438,13 +438,14 @@ def held(path, fits=lambda last, run: last['hours'] == list(HOURS) and last['fie
     return None, None
 
 
-def renew(path, run, last, build):
+def renew(path, run, last, build, mark=''):
     """Make a run and let it take over. build() fills the folder it is given and returns the index. The run before,
-    which last is the index of, stays too. Returns the size in bytes."""
+    which last is the index of, stays too. mark: what to add to the name of the folder, for a run that can be made again, because
+    browsers keep files for a while. Returns the size in bytes."""
     making = path / 'making'
     try:
         shutil.rmtree(making, ignore_errors=True)
-        folder = making / f'{run:%Y%m%d%H}'
+        folder = making / f'{run:%Y%m%d%H}{mark}'
         folder.mkdir(parents=True)
         index = build(folder)
     except Exception:

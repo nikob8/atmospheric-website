@@ -364,7 +364,7 @@ export class Weather {
   /** The weather at a place as lines, to add to a card about something else there. */
   lines(place, said) {
     const words = this.words(place, said).map(([main, rest]) => `${main} ${rest}`.trim());
-    return words.length ? [...words, this.when(said)] : [];
+    return words.length ? [...words, ...this.beyond(place), this.when(place, said)] : [];
   }
 
   /** The card about the weather at a place, or null when there is none. name: how to call the place. */
@@ -372,12 +372,12 @@ export class Weather {
     const [first, ...others] = this.words(place), [beyond] = this.beyond(place);
     if (!first) return beyond ? { title: 'No forecast here', lines: [beyond, name] } : null;
     const [title, rest] = first;
-    return { title, lines: [rest && rest[0].toUpperCase() + rest.slice(1), ...others.map(pair => pair.join(' ').trim()), name, this.when()].filter(Boolean) };
+    return { title, lines: [rest && rest[0].toUpperCase() + rest.slice(1), ...others.map(pair => pair.join(' ').trim()), beyond, name, this.when(place)].filter(Boolean) };
   }
 
-  /** From which models the words are, and for when. said: as words() takes it. */
-  when(said = []) {
-    const { names, filled } = this.forecast.origin(said.map(name => ({ falls: 'precipitation', air: this.layers.air.showing })[name] ?? name));
+  /** From which models the words about a place are, and for when. said: as words() takes it. */
+  when(place, said = []) {
+    const { names, filled } = this.forecast.origin(said.map(name => ({ falls: 'precipitation', air: this.layers.air.showing })[name] ?? name), place);
     return `${names.join(' and ')} ${until(this.forecast.shown.time, filled)}`;
   }
 
