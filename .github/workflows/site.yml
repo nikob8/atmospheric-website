@@ -136,7 +136,7 @@ jobs:
         run: /tmp/python/bin/python tools/update_clouds.py site/data
       - name: Fetch the US warnings and watches
         if: ${{ !cancelled() }}
-        timeout-minutes: 2
+        timeout-minutes: 5 # mostly one, but over two when their server is slow
         run: /tmp/python/bin/python tools/update_alerts.py site/data
       - name: Look for unusual weather, fires, bad air and earthquakes, in the files from above and in the news
         if: ${{ !cancelled() }}
