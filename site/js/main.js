@@ -121,7 +121,9 @@ function start() {
       const beside = ({ away }) => away > 8 && place && fires.about(place, 6 / view.scale); // not on its circle or its numbers, but on a fire
       const [station] = [stations, reports, monitors].map(layer => ({ layer, ...layer.at(p, view, reach) })).filter(found => found.item && !beside(found)).sort((a, b) => a.away - b.away);
       // Within 12 pixels, the line under the pointer has named the event.
-      if (event && !(storm?.away < event.away + 3 || event.away > 12 && (station?.away < event.away || sign?.away < event.away))) { travel(event.item, unusual.describer(event.item, reveal), true); return; }
+      const first = event?.over && (warning || storm || station || sign) ? event.away <= reach / 2 && !(station?.away < event.away || sign?.away < event.away) // what is past only if it is meant
+        : event && !(event.away > 12 && (station?.away < event.away || sign?.away < event.away));
+      if (first && !(storm?.away < event.away + 3)) { travel(event.item, unusual.describer(event.item, reveal), true); return; }
       const signed = sign && !(station?.away <= sign.away) && sign.item;
       card.show(storm ? cyclones.describer(storm.item) : signed ? about(signed, near, warning, signed) : station ? report(station.layer, station.item, warning) : place && about(place, near, warning));
       forget();
@@ -184,8 +186,13 @@ function start() {
     { name: 'Special events', layers: [
       {
         id: 'unusual', name: 'Unusual events', on: true, set: on => { unusual.on = on; card.refresh(); },
-        note: () => `Red circles: weather, fires or air that is extreme for the place and the time of year. ${unusual.feed.fresh ? `${unusual.list.length || 'None'} now or in the next days. ` : ''}${unusual.feed.note}`,
+        note: () => `Red circles: weather, fires or air that is extreme there at this time of year, strong earthquakes and strange news. Hollow ones are forecast. ${unusual.feed.fresh ? `${unusual.list.length || 'None'} now or in the next days. ` : ''}${unusual.feed.note}`,
         list: () => unusual.rows.map(({ event, ...row }) => ({ ...row, go: () => travel(event, unusual.describer(event, reveal)) })),
+      },
+      {
+        id: 'unusualpast', of: 'unusual', name: 'Past three weeks', on: true, set: on => { unusual.over = on; card.refresh(); },
+        note: () => `Small pale dots. ${unusual.feed.fresh ? `${unusual.past.length || 'None'} so far` : ''}`,
+        list: () => unusual.pastRows.map(({ event, ...row }) => ({ ...row, go: () => travel(event, unusual.describer(event, reveal)) })),
       },
       {
         id: 'cyclones', name: 'Cyclones', on: true, set: on => { cyclones.on = on; card.refresh(); },

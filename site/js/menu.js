@@ -116,7 +116,7 @@ export class Menu {
       layer.row.hidden = !!layer.of && !on(layer.of);
       if (layer.note) layer.small.textContent = typeof layer.note === 'function' ? layer.note() : layer.note;
       if (!layer.list) continue;
-      const rows = on(layer.id) ? layer.list() : [], key = JSON.stringify(rows);
+      const rows = on(layer.id) && !layer.row.hidden ? layer.list() : [], key = JSON.stringify(rows);
       if (key === layer.shown) continue; // keep keyboard focus where it is
       layer.shown = key;
       layer.rows.replaceChildren(...rows.map(({ name, detail, go }) => {
@@ -145,7 +145,8 @@ export class Card {
 
   /**
    * ask: a function that returns { title, lines, link }, or null when there is nothing (more) to say. Or null, to close. It may
-   * also have links, a list of { text, by, at, url } to read more, and action, { text, go }, for a button.
+   * also have timing, { stage, name, text }, to say first whether it is now, coming or over, links, a list of { text, by, at, url } to
+   * read more, and action, { text, go }, for a button.
    */
   show(ask) {
     this.ask = ask;
@@ -167,7 +168,9 @@ export class Card {
     if (about) {
       $('card-title').textContent = about.title;
       const safe = about.link?.url.startsWith('https://');
-      $('card-lines').replaceChildren(...about.lines.map(line => make('p', line)), ...read.map(({ text, by, at, url }) => {
+      const time = about.timing && make('p', '', { className: `timing ${about.timing.stage}` });
+      time?.append(make('b', about.timing.name), ` ${about.timing.text}`);
+      $('card-lines').replaceChildren(...time ? [time] : [], ...about.lines.map(line => make('p', line)), ...read.map(({ text, by, at, url }) => {
         const item = make('p', '', { className: 'news' }), age = make('small', `${by}, ${ago(at)}`);
         age.setAttribute('aria-live', 'off'); // it changes every minute
         item.append(make('a', text, { href: url, target: '_blank', rel: 'noopener' }), age);

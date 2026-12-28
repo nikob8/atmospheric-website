@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Look for unusual weather, fires and bad air, in the forecasts, from space and in the news, for the red circles on the globe.
+"""Look for unusual weather, fires, bad air and earthquakes, in the forecasts, from space and in the news, for the red circles on the globe.
 
     pip install -r tools/requirements.txt
     python3 tools/update_unusual.py site/data
@@ -8,10 +8,12 @@ Needs no keys. The forecast is that of GFS, of the same run as the one the page 
 compared with what the weather has been at each place around that date since 1997: see normals.py and unusual.py. The
 other forecasts that the page has are asked whether they agree. The fires are what the page has of the last 24 hours, and
 the air is what GEOS-CF expects of it, the forecast of the page. Those records start in 2012 and in 2018. The news is from
-GDELT: see news.py. If one of these fails, what was known from it stays while it is still true. If that goes on for a day,
-this ends with an error, but not before it has written what there is.
+GDELT: see news.py. The earthquakes are from GDACS. If one of these fails, what was known from it stays while it is still true.
+If that goes on for a day, this ends with an error, but not before it has written what there is.
 
-unusual.json    {updated, since, events}, the most unusual first. updated is when the forecasts or the fires were last looked at. since is
+Each day that is over is looked at again, with what is known by then: see past.py. That makes the events of the last three weeks.
+
+unusual.json    {updated, since, events, past}, the most unusual first. past has those that are over. updated is when the forecasts or the fires were last looked at. since is
                 only for pages from before December 2026 that are still open. Each event has
                 id, kind        a kind from unusual.py, or for the news from news.py. The id stays while the event does. Fires at a
                                 volcano that erupts are of the kind volcano. Bad air is of the kind smoke or dust if it is mostly that
@@ -19,6 +21,7 @@ unusual.json    {updated, since, events}, the most unusual first. updated is whe
                 from, until     when it is. The days are those of UTC
                 news            up to three headlines: title, site, url, at
                 reports         on how many sites there are such headlines
+                did             what the weather did by those headlines, if it did: power, travel, crash. led is true if most are about the first of these
                 and if it is not only in the news, also
                 peak            when it is at its most extreme. For fires, the end of the 24 hours that they were counted in
                 day             of bad air that lasts for several days, the worst one, which value is for
@@ -28,54 +31,80 @@ unusual.json    {updated, since, events}, the most unusual first. updated is whe
                 since           the year when they start
                 rate            how many events of that kind and at least that size there are in a year
                 also            other kinds of unusual weather there at that time: {kind, value} of each
-                models, checked which models agree, out of those that could be asked. Fires have neither
+                models, checked which models agree, out of those that could be asked. Fires have neither, and for what is over both are empty
                 name            that of the volcano
+                For earthquakes value is the magnitude, and there are only peak, rate and
+                depth, link     in km, and the report of GDACS
+                alert           orange or red, if GDACS has one
 unusual-work.json
-                What this program needs the next time: what was found, the stories of the last day and a half, and what news.py
-                has to remember.
+                What this program needs the next time: what was found, the stories of the last day and a half, what news.py
+                has to remember, and where the weather is such that the news about snow, heat and cold can be true.
 """
+import base64
 import concurrent.futures
+import csv
 import datetime as dt
+import functools
+import io
 import json
 import pathlib
+import re
 import sys
+import time
 import zlib
 
 import numpy as np
 
 import news
 import normals
+import past
 import unusual
+import update_geos
 from normals import LAT, cell, coarse
 from polyline import decode
+from update_events import FIRMS, SATELLITES
 from update_weather import FILE, SOURCES, UTC, get, read
 
 EONET = 'https://eonet.gsfc.nasa.gov/api/v3/events?category=volcanoes&status=open'
-VERSION = 2  # of the work file. Another one is not used
+# Every earthquake that GDACS has an alert for, the latest first. Orange and red ones are where people are likely to have been hurt.
+QUAKES = 'https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=EQ&fromdate={}&todate={}&alertlevel=green;orange;red&pagesize=100&pagenumber={}'
+ALERTS = {'orange': 40, 'red': 5}  # how many of them there are in a year, about
+SHAPE = 1  # version of what it keeps of the days that are over, which cannot all be had again
+VERSION = 4  # of the work file. Another one is not used
 DAYS = 6  # to look at, today included
 HOURS = 0, 6, 12, 18
-SHOWN, ALONE = 18, 6  # how many events at most that were found here, and of the news alone
+SHOWN, ALONE = 20, 10  # how many events at most that were found here, and of the news alone
+HARM = 8  # sites that have to report harm from a fire, bad air or a volcano for an event of the news alone
+WERE, WERE_ALONE = 40, 30  # the same for those that are over
+ENOUGH = 150  # seconds after the start to stop looking at the days that are over, and go on with those the next time
 COMMON = 100  # an event is left out if there are more than so many of them in a year, after weighing where and when it is
 TOGETHER = 500  # km between two kinds of weather that belong to the same event
 FIRES, SMOKE = 200, 300  # km between two fires, and from a fire to the smoke, that are one event
 CRATER = 25  # km from a volcano that erupts to the heat that is its own
+BACK = dt.timedelta(days=4)  # what comes back at the same place sooner than this is the same event
 OLD = dt.timedelta(hours=24)  # a run of GFS that is older is of no use, and nor is this program when it has not worked for so long
 HOLD = dt.timedelta(hours=6)  # how long a fire stays when it is no longer found
 STALE = dt.timedelta(hours=60)  # the same for GEOS-CF, which starts only once a day, and arrives late
 HAZY = .15  # the least optical depth of dust or smoke that makes it the cause of bad air
 NEAR, WIDE = 300, 700  # km from an event to the place of a story about it, and for those that cover more than what goes beyond the record
+FELT = 1000  # the same for an earthquake, which many stories only place in the country
 COVER = {'heat', 'warmth', 'cold', 'smoke', 'dust', 'air'}
 MODELS = {'gfs': 'GFS', 'aigfs': 'AIGFS', 'geos-fp': 'GEOS-FP'}
 # Which kinds in the news go with one in the forecast.
 TOLD = {
-    'heat': {'heat', 'drought'}, 'warmth': {'heat'}, 'cold': {'cold', 'snow'}, 'rain': {'rain', 'storm'}, 'snow': {'snow', 'storm', 'cold'},
-    'wind': {'wind', 'storm'}, 'low': {'storm', 'wind', 'rain', 'snow'}, 'high': set(),
-    'fire': {'fire'}, 'volcano': {'volcano'}, 'smoke': {'air', 'fire'}, 'dust': {'air'}, 'air': {'air'},
+    'heat': {'heat', 'drought'}, 'warmth': {'heat'}, 'cold': {'cold'}, 'rain': {'rain', 'flood', 'storm', 'slide'}, 'snow': {'snow', 'storm'},
+    'wind': {'wind', 'storm', 'tornado'}, 'low': {'storm', 'wind', 'rain', 'flood', 'snow'}, 'high': set(),
+    'fire': {'fire'}, 'volcano': {'volcano'}, 'smoke': {'air', 'fire'}, 'dust': {'air'}, 'air': {'air'}, 'quake': {'quake'},
 }
+# Which kinds in the news go on in each other from one day to the next.
+FAMILIES = {'rain', 'flood', 'storm', 'slide', 'wind', 'tornado'}, {'storm', 'snow', 'cold'}, {'heat', 'warmth', 'drought'}, {'fire', 'air'}, *({kind} for kind in (*news.STRANGE, 'fog', 'volcano'))
 # Which kinds can be one event, if their middles are not too far apart. Any two kinds of weather can too.
 ONE = {'fire', 'smoke', 'air'}, {'volcano', 'smoke', 'dust', 'air'}, {'dust', 'wind', 'low'}
 SORTS = {'smoke': 'air', 'dust': 'air', 'volcano': 'fire'}  # what is the same but for its cause
-NAMES = {'rain': 'flood'}  # what a kind in the news is called here
+# What a model can hardly miss, so headlines alone are not enough for it, and within how many km of the stories it has to be.
+CHECKED = {'snow': 150, 'heat': 150, 'cold': 150}
+HOT = 27  # degrees, from which on it is called heat and not warmth
+FLAKES = 5  # mm of water in a day, about 5 cm of snow, that somewhere there has to get before it is called heavy
 FELL, SNOWY = 'APCP:surface', 'CSNOW:surface'
 MOMENT = {'kelvin': 'TMP:2 m above ground', 'pressure': 'PRMSL:mean sea level', 'east': 'UGRD:10 m above ground', 'north': 'VGRD:10 m above ground'}
 
@@ -90,6 +119,10 @@ def iso(when):
 
 def moment(text):
     return dt.datetime.fromisoformat(text.replace('Z', '+00:00'))
+
+
+def midnight(day):
+    return dt.datetime.combine(day, dt.time(), UTC)
 
 
 def measures(kelvin, wind, pressure, rain):
@@ -165,6 +198,13 @@ def unpack(data, width, height, step, zero, parts, **_):
     return whole[:, 1:, 1:] * step + zero
 
 
+def degree(parts):
+    """The mean for each cell of the grid of 1 degree, of fields from GEOS-FP."""
+    rows, columns = cell(np.arange(1152) * 360 / 1152, 90 - np.arange(721)[:, None] / 4)
+    places = (rows * 360 + columns).ravel()
+    return [(np.bincount(places, part.ravel()) / np.bincount(places)).reshape(181, 360) for part in parts]
+
+
 class Shown:
     """A forecast that the page has, to ask whether it agrees."""
 
@@ -185,9 +225,7 @@ class Shown:
         if 'log' in about:  # the scale of amount() in update_weather.py
             parts = (2 ** (parts / 10) - 1) * about['log']
         if name == 'haze':
-            rows, columns = cell(np.arange(1152) * 360 / 1152, 90 - np.arange(721)[:, None] / 4)
-            places = (rows * 360 + columns).ravel()
-            return [(np.bincount(places, part.ravel()) / np.bincount(places)).reshape(181, 360) for part in parts]
+            return degree(parts)
         one = np.hypot(*parts) if name == 'wind' else parts[0]
         if one.shape[1] == 720:  # half a degree
             around = np.pad(np.pad(one, ((0, 0), (1, 1)), 'wrap'), ((1, 1), (0, 0)), 'edge')
@@ -238,12 +276,41 @@ def tell(kind, event, days, fields):
     }, number, np.divmod(cells, 360)
 
 
-def forecast(run, folder, now):
+def possible(days, weather):
+    """For each kind in CHECKED, the cells where the weather is like that on any of the days, packed into a text: enough snow, or at least
+    half of the way from normal to the record. And those that are hot."""
+    fields = {kind: np.zeros((181, 360), bool) for kind in (*CHECKED, 'hot')}
+    for day, values in zip(days, weather):
+        fields['snow'] |= values['snow'] >= FLAKES
+        for kind, measure, sign in (('heat', 'warmest', 1), ('cold', 'coldest', -1)):
+            value, (mean, most, _) = normals.correct(measure, day, values[measure]), normals.normal(measure, day)
+            fields[kind] |= sign * value >= sign * (mean + most) / 2
+        fields['hot'] |= normals.correct('warmest', day, values['warmest']) >= HOT
+    return {kind: base64.b64encode(zlib.compress(np.packbits(field).tobytes())).decode() for kind, field in fields.items()}
+
+
+def kind_of(group, seen):
+    """What to call what some stories are about: the first of their kinds that the weather there is like. None if it is nothing then.
+    group: from summary(). seen: from possible(), or empty if there is nothing to compare with yet."""
+    cells = np.stack(np.meshgrid(np.arange(360), 90 - np.arange(181)), -1).reshape(-1, 2)
+    away = np.min([news.apart(spot, cells) for spot in group['spots']], 0)
+    there = lambda what, far: np.unpackbits(np.frombuffer(zlib.decompress(base64.b64decode(seen[what])), np.uint8))[:len(cells)][away < far].any()
+    for kind in group['kinds']:
+        if kind not in CHECKED or kind not in seen:
+            return kind
+        if there(kind, CHECKED[kind]):
+            return 'warmth' if kind == 'heat' and not there('hot', CHECKED[kind]) else kind
+    return 'storm' if 'snow' in group['kinds'] else None  # so it is not snow, but something is going on
+
+
+def forecast(run, folder, now, work):
     """The unusual weather in a run of GFS."""
     first = now.date()
-    days = [first + dt.timedelta(days=ahead) for ahead in range(DAYS)]
+    days = [first + dt.timedelta(days=ahead) for ahead in range(-1, DAYS)]
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         weather = list(pool.map(lambda day: day_of_gfs(run, day), days))
+    work['possible'] = possible(days[:3], weather[:3])  # from yesterday to tomorrow, like the news
+    days, weather = days[1:], weather[1:]
     others = []
     for name in MODELS:
         if name != 'gfs':
@@ -251,6 +318,11 @@ def forecast(run, folder, now):
                 others.append(Shown(folder, name))
             except (OSError, ValueError, KeyError) as error:
                 failed(f'no {name} to compare with', error)
+    return weather_events(days, weather, others)
+
+
+def weather_events(days, weather, others=()):
+    """The unusual weather of some days that follow each other, from day_of_gfs() for each. others: models to ask whether they agree."""
     found = []
     for kind, about in unusual.KINDS.items():
         measure = about['measure']
@@ -275,11 +347,9 @@ def forecast(run, folder, now):
     return found
 
 
-def fires(folder, volcanoes, before):
-    """Where far more burns than ever around this date, in the fires that the page has. before: the events of the last time."""
-    seen = load(folder / 'fires.json')
-    updated, (lon, lat), count = moment(seen['updated']), decode(seen['at'], 100), np.array(seen['detections']) / seen['satellites']
-    day = (updated - OLD / 2).date()
+def fire_events(lon, lat, count, start, volcanoes):
+    """Where far more burnt than ever around the date, in the 24 hours from start. count: how many detections one satellite had at each place."""
+    day = (start + OLD / 2).date()
     rows, columns = cell(lon, lat)
     values = np.bincount(rows * 360 + columns, count, 181 * 360).reshape(181, 360)
     fields, found = [(values, *normals.normal('fires', day))], []
@@ -289,9 +359,17 @@ def fires(folder, volcanoes, before):
         near, which = np.unique(np.rint(np.stack([lon[here], lat[here]]) * 10), axis=1, return_inverse=True)
         thick = which.ravel() == np.bincount(which.ravel(), count[here]).argmax()  # the 0.1° with the most of it
         at = [round(float(some[here][thick].mean()), 2) for some in (lon, lat)]
-        told |= {'at': at, 'from': iso(updated - OLD), 'peak': iso(updated), 'until': iso(updated + OLD)}
+        told |= {'at': at, 'from': iso(start), 'peak': iso(start + OLD), 'until': iso(start + OLD)}
         away = news.apart(at, [volcano['at'] for volcano in volcanoes])
         found.append(told | ({'kind': 'volcano', 'name': volcanoes[away.argmin()]['name']} if len(away) and away.min() < CRATER else {}))
+    return found
+
+
+def fires(folder, volcanoes, before):
+    """The unusual fires among those that the page has. before: the events of the last time."""
+    seen = load(folder / 'fires.json')
+    updated, (lon, lat), count = moment(seen['updated']), decode(seen['at'], 100), np.array(seen['detections']) / seen['satellites']
+    found = [event | {'until': iso(updated + OLD)} for event in fire_events(lon, lat, count, updated - OLD, volcanoes)]
     # What a satellite sees arrives hours later. So once a day, for some hours, the last pass over a place in the daytime is too old to
     # be counted, and the next one is not there yet. Until then, what was found before is the better count.
     for old in before:
@@ -300,6 +378,26 @@ def fires(folder, volcanoes, before):
             if all(old['rank'] < new['rank'] for new in same):
                 found = [new for new in found if new not in same] + [old]
     return found
+
+
+def fires_of_week(volcanoes):
+    """A function that finds the unusual fires of one of the last days. NASA FIRMS only gives those of a week without a key."""
+    @functools.cache
+    def week():
+        found = {}
+        for satellite in SATELLITES:
+            for row in csv.DictReader(io.StringIO(get(FIRMS + satellite.replace('24h', '7d')).decode())):
+                if row['confidence'].lower() not in ('l', 'low'):
+                    found.setdefault(row['acq_date'], []).append((float(row['longitude']), float(row['latitude'])))
+        return found
+
+    def find(day):
+        first = min(week())
+        if str(day) <= first:  # nothing can be said about it, now or later, and of the first day only a part is there
+            return []
+        lon, lat = np.array(week()[str(day)]).T
+        return fire_events(lon, lat, np.full(len(lon), 1 / len(SATELLITES)), midnight(day), volcanoes)
+    return find
 
 
 def erupting():
@@ -322,36 +420,98 @@ def cause(sky, cells, times):
 def air(folder, now):
     """Where the air will be worse than ever around the date, in the run of GEOS-CF that the page has."""
     model, first = Shown(folder, 'geos-cf'), now.date()
-    days, hours, fields = [], [], []
+    days, moments = [], []
     for day in (first + dt.timedelta(days=ahead) for ahead in range(DAYS)):
-        times = [dt.datetime.combine(day, dt.time(hour), UTC) for hour in HOURS]
+        times = [midnight(day) + dt.timedelta(hours=hour) for hour in HOURS]
         start = model.run + dt.timedelta(hours=model.index['hours'][0])
         times = [when if when >= start else when + dt.timedelta(days=1) for when in times]  # on the day it starts, take the first hours from the next day
         if max(times) > model.run + dt.timedelta(hours=model.index['hours'][-1]):
             break
-        four = np.stack([model.field('pm25', when) for when in times])
         days.append(day)
-        hours.append((times, four.argmax(0)))
-        fields.append((four.mean(0), *normals.normal('particles', day)))
+        moments.append((times, np.stack([model.field('pm25', when) for when in times])))
     try:
         sky = Shown(folder, 'geos-fp')
     except (OSError, ValueError, KeyError) as error:
         failed('no dust and smoke to compare with', error)
         sky = None
-    found = []
+    return air_events(days, moments, sky)
+
+
+def air_events(days, moments, sky):
+    """The unusually bad air of some days that follow each other. moments: four times of each day, and the PM2.5 at those. sky: where to ask for dust and smoke."""
+    fields, found = [(four.mean(0), *normals.normal('particles', day)) for day, (_, four) in zip(days, moments)], []
     for event in unusual.over_days([unusual.on_day('air', *some[:3]) for some in fields]):
         told, number, cells = tell('air', event, days, fields)
-        times, worst = hours[number]
+        times, four = moments[number]
         found.append(
-            told | {'kind': cause(sky, cells, times), 'peak': iso(times[worst[cell(*told['at'])]]), 'models': ['GEOS-CF'], 'checked': ['GEOS-CF']}
+            told | {'kind': cause(sky, cells, times), 'peak': iso(times[four.argmax(0)[cell(*told['at'])]]), 'models': ['GEOS-CF'], 'checked': ['GEOS-CF']}
             | ({'day': str(days[number])} if len({one[0] for one in event}) > 1 else {})
         )
+    return found
+
+
+class Server:
+    """A run of one of NASA's models on its server, for a day that the page has no more."""
+
+    def __init__(self, name, run):
+        self.model, self.run = update_geos.MODELS[name], run
+
+    def field(self, name, when):
+        """The same as in Shown."""
+        about = self.model['fields'][name]
+        with update_geos.opened(self.model, self.run, (when - self.run) // dt.timedelta(hours=1), self.model['width']) as file:
+            parts = [np.roll(update_geos.numbers(file, part, about['unit']), self.model['width'] // 2, 1) for part in about['from']]
+        return degree(parts) if name == 'haze' else coarse(parts[0])
+
+
+def air_of(day):
+    """The unusually bad air of a day that is over, in the run of GEOS-CF that started on the day before."""
+    start = midnight(day)
+    model, times = Server('geos-cf', start - dt.timedelta(hours=15)), [start + dt.timedelta(hours=hour) for hour in HOURS]
+    return air_events([day], [(times, np.stack([model.field('pm25', when) for when in times]))], Server('geos-fp', start - dt.timedelta(hours=12)))
+
+
+def weather_of(day, there):
+    """The unusual weather of a day that is over, as GFS had it at the time: from what it started with, and what fell in its first six hours.
+    there: what is kept of that day, which also gets what the news can be compared with."""
+    before = day - dt.timedelta(days=1)  # which the news of the day is about too
+    weather = [day_of_gfs(midnight(one) + OLD, one) for one in (before, day)]
+    there['possible'] = possible([before, day], weather)
+    return [event | {'models': [], 'checked': []} for event in weather_events([day], weather[1:])]
+
+
+def quakes(now, known):
+    """The earthquakes of the last three weeks, from GDACS. known: those of before, by their number, or nothing at the first time. The
+    weaker ones only get a circle if they are in the news a lot."""
+    first = now - dt.timedelta(days=past.DAYS)
+    found = {number: event for number, event in known.items() if moment(event['peak']) > first}
+    for page in range(1, 9):
+        text = get(QUAKES.format(first.date(), now.date() + dt.timedelta(days=1), page))
+        rows = json.loads(text)['features'] if text else []
+        for row in rows:
+            about, (lon, lat) = row['properties'], row['geometry']['coordinates']
+            magnitude, when, alert = about['severitydata']['severity'], moment(about['fromdate'] + 'Z'), about['alertlevel'].lower()
+            found.pop(str(about['eventid']), None)  # it may have got another strength
+            if alert == 'green' and magnitude < 5 or when <= first:
+                continue
+            rate, (row, column) = 10 ** (8 - .975 * magnitude), cell(lon, lat)
+            people = normals.places()['people'][row, column]
+            depth = re.search(r'Depth: ?([\d.]+)', about['severitydata']['severitytext'])
+            found[str(about['eventid'])] = {
+                'kind': 'quake', 'at': [round(lon, 2), round(lat, 2)], 'where': normals.where(row, column), 'from': iso(when), 'peak': iso(when), 'until': iso(when + OLD),
+                'value': round(magnitude, 1), 'rate': float(f'{rate:.2g}'), 'link': about['url']['report'], 'spots': [],
+                'rank': float(min(rate, ALERTS[alert])) if alert in ALERTS else float(rate * (1 + 3 * np.exp(-people / 50))),
+            } | ({'depth': round(float(depth[1]))} if depth else {}) | ({'alert': alert} if alert in ALERTS else {})
+        if not rows or min(moment(row['properties']['fromdate'] + 'Z') for row in rows) < (now - OLD * 3 if known else first):
+            break
     return found
 
 
 def one_event(event, other):
     """Whether two events are to be told as one."""
     kinds = {event['kind'], other['kind']}
+    if 'quake' in kinds:  # the weaker ones that follow
+        return len(kinds) == 1 and news.apart(event['at'], [other['at']])[0] < FIRES
     if kinds <= {'fire', 'volcano'}:
         return len(kinds) == 1 and news.apart(event['at'], [other['at'], *other['spots']]).min() < FIRES
     if kinds <= set(unusual.KINDS) - {'fire', 'air'} or kinds <= {'air', 'smoke', 'dust'}:
@@ -370,8 +530,10 @@ def together(events):
     for event in sorted(events, key=lambda event: event['rank']):
         for number, other in enumerate(chosen):
             if one_event(event, other):
-                if sort(event) == sort(other):  # it comes back, or goes on beside it, so tell of the worst only
-                    break
+                if sort(event) == sort(other):  # it comes back, or goes on beside it, so tell of the worst only, if it is not much later
+                    if max(event['from'], other['from']) < iso(min(moment(event['until']), moment(other['until'])) + (OLD * 21 if event['kind'] == 'quake' else BACK)):
+                        break
+                    continue
                 if abs(moment(event['peak']) - moment(other['peak'])) <= dt.timedelta(hours=36):
                     if {event['kind'], other['kind']} == {'heat', 'warmth'}:  # one warm spell, and where it is hot counts
                         if event['kind'] == 'heat':
@@ -391,8 +553,36 @@ def headlines(stories):
         if news.same(story['title']) not in seen and story['site'] not in sites and len(chosen) < 3:
             seen.add(news.same(story['title']))
             sites.add(story['site'])
-            chosen.append({key: story[key] for key in ('title', 'site', 'url', 'at')})
+            chosen.append({key: story[key] for key in ('title', 'site', 'url', 'at', 'english', 'kinds')})
     return chosen
+
+
+def did(stories):
+    """What the weather did, by at least a quarter of the headlines, what most have first: power, travel or crash."""
+    count = {effect: sum(effect in story.get('did', ()) for story in stories) for effect in ('power', 'travel', 'crash')}
+    return [effect for effect in sorted(count, key=count.get, reverse=True) if count[effect] >= max(2, len(stories) / 4)]
+
+
+def summary(group):
+    """What to keep of the stories that belong together. sites: on how many sites something out of the ordinary is in the title.
+    What kind of event it is comes later, with kind_of()."""
+    east, north = news.middle(group)
+    near = [story for story in group if news.apart(story['place'], [[east, north]])[0] < news.FAR]  # a group can reach further than that
+    effects, odd = did(near), [story for story in near if story['unusual']]
+    return {
+        'kinds': news.common(near), 'did': effects,
+        'led': bool(effects) and sum(effects[0] in story.get('did', ()) for story in near) >= len(near) / 2,  # that is what it is mostly about
+        'at': [east, north], 'where': next((story['where'] for story in near if story['place'] == [east, north] and story['where']), None) or normals.where(round(90 - north), round(east) % 360),
+        'spots': [list(spot) for spot in sorted({tuple(story['place']) for story in near})[:20]],
+        'from': min(story['at'] for story in group), 'until': max(story['at'] for story in group),
+        'news': headlines(near), 'reports': news.spread(near), 'sites': news.spread(odd) if odd else 0,
+    }
+
+
+def news_of(day):
+    """The groups of stories of a day that is over."""
+    groups = [summary(group) for group in news.groups(news.of_day(day))]
+    return [group | {'rank': 1 / group['reports']} for group in groups if group['reports'] >= 3]
 
 
 def identify(events, before):
@@ -419,35 +609,92 @@ def identify(events, before):
     return events
 
 
-def join(events, stories, now):
-    """Give the events their headlines, and make events of what else is in the news a lot."""
+def enough(group):
+    """Whether enough sites have something to make it an event by itself. For a fire, bad air or a volcano it may also be that it does harm, but on more sites.
+    An earthquake that GDACS does not have near there is an old one."""
+    return group['kind'] != 'quake' and (group['sites'] >= news.FEW.get(group['kind'], news.MANY) or group['kind'] in news.HARMFUL and group['reports'] >= HARM)
+
+
+def within(event):
+    """How far from an event a story about it can be."""
+    return FELT if event['kind'] == 'quake' else WIDE if event['kind'] in COVER else NEAR
+
+
+def join(events, stories, now, seen):
+    """Give the events their headlines, and make events of what else is in the news a lot. seen: from possible()."""
     left, whole = list(stories), []
     for event in events:
-        near = [s for s in left if TOLD[event['kind']] & set(s['kinds']) and news.apart(s['place'], [event['at'], *event['spots']]).min() < (WIDE if event['kind'] in COVER else NEAR)]
+        near = [s for s in left if TOLD[event['kind']] & set(s['kinds']) and news.apart(s['place'], [event['at'], *event['spots']]).min() < within(event)]
         if moment(event['from']) - now > dt.timedelta(days=2):
             near = []  # what is in the news now is something else
         left = [s for s in left if not any(s is one for one in near)]
         reports = news.spread(near) if near else 0
         if event['rank'] <= COMMON * (1 + reports):  # what is in the news is worth more
-            whole.append(event | {'news': headlines(near), 'reports': reports})
+            whole.append(event | {'news': headlines(near), 'reports': reports, 'did': did(near)})
     whole.sort(key=lambda event: event['rank'] / (1 + event['reports']))
-    alone = []
-    for group in news.groups(left):
-        if news.spread(group) < news.MANY:
-            break
-        latest = max(moment(s['at']) for s in group)
-        if now - latest > news.FRESH:
-            continue
-        spots = [tuple(s['place']) for s in group]
-        east, north = max(set(spots), key=spots.count)
-        kinds = [kind for s in group for kind in s['kinds']]
-        kind = max(set(kinds), key=lambda one: (kinds.count(one), one))
-        row, column = round(90 - north), round(east) % 360
-        alone.append({
-            'kind': NAMES.get(kind, kind), 'at': [east, north], 'where': normals.where(row, column),
-            'from': min(s['at'] for s in group), 'until': iso(latest + news.FRESH), 'news': headlines(group), 'reports': news.spread(group),
-        })
-    return [{k: v for k, v in event.items() if k not in ('rank', 'spots')} for event in whole[:SHOWN] + alone[:ALONE]]
+    alone = [summary(group) for group in news.groups(left)]
+    alone = [group | {'kind': kind_of(group, seen), 'until': iso(moment(group['until']) + news.FRESH)} for group in alone if now - moment(group['until']) < news.FRESH]
+    alone = [group for group in alone if group['kind'] and enough(group)]
+    return whole[:SHOWN] + alone[:ALONE]
+
+
+def bygone(work, now, current):
+    """The events of the last three weeks that are over, the most unusual first. Those that still go on are left out, and the ones in current then say since when."""
+    alike = lambda event, other: sort(event) == sort(other)
+    family = lambda group, other: any({group['kind'], other['kind']} <= some for some in FAMILIES) and (
+        group['kind'] not in news.STRANGE or news.apart(group['at'], [other['at']])[0] < past.NEAR  # or two mines in the same part of a country would be one
+    )
+    known = lambda source, day: isinstance(work['past'].get(str(day.date()), {}).get(source), list)
+    found = [event for source in ('forecast', 'air', 'fires') for event in past.follow(work['past'], source, alike)]
+    # What ended only now, until the day has been looked at again.
+    ended = [(source, event) for some in (work['found'], work['ended']) for source, events in some.items() for event in events if moment(event['until']) <= now]
+    found += [event for source, event in ended if not known(source, moment(event['until']) - dt.timedelta(seconds=1))]
+    events = together([event for event in [*found, *work['quakes'].values()] if moment(event['until']) <= now])
+    groups, whole = [], []
+    for there in work['past'].values():
+        if isinstance(there.get('news'), list):
+            for group in there['news']:
+                kind = kind_of(group, there.get('possible', {}))
+                if kind:
+                    groups.append(group | {'kind': kind})
+    for event in events:
+        start, end, about = event['from'], iso(moment(event['until']) + dt.timedelta(days=1)), TOLD[event['kind']]
+        near = [group for group in groups if about & {group['kind'], *group['kinds'][:1]} and group['until'] >= start and group['from'] <= end and past.near(group, event, within(event))]
+        reports = max((group['reports'] for group in near), default=0)
+        if event['rank'] <= COMMON * (1 + reports):
+            groups = [group for group in groups if not any(group is one for one in near)]
+            told = [effect for group in near for effect in group['did']]
+            whole.append(event | {'news': headlines([story for group in near for story in group['news'] if about & set(story['kinds'])]), 'reports': reports, 'did': sorted(set(told), key=told.index)})
+    whole.sort(key=lambda event: ('alert' not in event, event['rank'] / (1 + event['reports'])))  # the quakes that did harm are never left out
+    days = {}
+    for group in groups:
+        days.setdefault(group['from'][:10], {}).setdefault('news', []).append(group)
+    alone = sorted((group for group in past.follow(days, 'news', family, news.FAR, 2) if enough(group)), key=lambda group: -group['reports'])
+
+    def goes_on(event):
+        """Whether an event is the beginning of one in current, which then starts with it."""
+        for one in current:
+            if (
+                alike(event, one) and event['kind'] != 'quake' and moment(one['from']) <= now and ('value' in event) == ('value' in one) and event['until'] >= iso(moment(one['from']) - HOLD)
+                and past.near(one, event, TOGETHER) and ('value' in event or event['reports'] <= 2 * one['reports'])  # or else the bigger news would be gone
+            ):
+                one['from'] = min(one['from'], event['from'])
+                return True
+        return False
+
+    return [event for event in whole if not goes_on(event)][:WERE] + [event for event in alone if not goes_on(event)][:WERE_ALONE]
+
+
+def shown(event):
+    """An event without what only this program needs."""
+    event = {key: value for key, value in event.items() if key not in ('rank', 'spots', 'kinds', 'sites') and (value or key not in ('did', 'led', 'also'))}
+    event['news'] = [{key: value for key, value in story.items() if key not in ('english', 'kinds')} for story in event['news']]
+    return event
+
+
+def likely(events):
+    """Those that may be worth a circle, if there is enough in the news about them."""
+    return [event | {'spots': event['spots'][::5]} for event in events if event['rank'] <= COMMON * 10]
 
 
 def load(path):
@@ -459,20 +706,24 @@ def load(path):
 
 def main(folder):
     folder, now = pathlib.Path(folder), dt.datetime.now(UTC)
-    work, before = load(folder / 'unusual-work.json'), load(folder / 'unusual.json').get('events', [])
+    began, work, before = time.monotonic(), load(folder / 'unusual-work.json'), load(folder / 'unusual.json')
+    before = before.get('events', []) + before.get('past', [])
     if work.get('version') != VERSION:
-        work = {'version': VERSION, 'found': {}, 'basis': {}, 'done': {}, 'volcanoes': [], 'stories': [], 'news': {}}
+        work = {'version': VERSION, 'found': {}, 'basis': {}, 'done': {}, 'volcanoes': [], 'ended': {}, 'quakes': {}, 'stories': [], 'news': {}, 'past': work.get('past', {}) if work.get('shape') == SHAPE else {}, 'shape': SHAPE}
 
     def write(name, what):
         (folder / name).write_text(json.dumps(what, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 
     def save():
-        shown = identify(join(together(event for some in work['found'].values() for event in some if moment(event['until']) > now), work['stories'], now), before)
+        now_or_soon = join(together(event for event in [*(event for some in work['found'].values() for event in some), *work['quakes'].values()] if moment(event['until']) > now), work['stories'], now, work.get('possible', {}))
+        over = bygone(work, now, now_or_soon)
+        events = [shown(event) for event in now_or_soon + over]
+        identify(events, before)
         looked = [work['done'][what] for what in ('forecast', 'fires', 'air') if what in work['done']]
         if looked:
-            write('unusual.json', {'updated': max(looked), 'since': normals.FIRST, 'events': shown})
+            write('unusual.json', {'updated': max(looked), 'since': normals.FIRST, 'events': events[:len(now_or_soon)], 'past': events[len(now_or_soon):]})
         write('unusual-work.json', work)
-        return shown
+        return events
 
     def look(what, updated, old, basis, find):
         """Find events again if there is something new to look at, but not in something old. If that goes wrong, those of before stay."""
@@ -480,7 +731,9 @@ def main(folder):
             if not updated or now - moment(updated) > old:
                 raise ValueError(f'what there is to look at is from {updated}')
             if work['basis'].get(what) != basis:
-                work['found'][what], work['basis'][what] = find(), basis
+                found, ended = find(), work['ended'].get(what, []) + work['found'].get(what, [])
+                work['ended'][what] = [event for event in ended if now - 2 * OLD < moment(event['until']) <= now]
+                work['found'][what], work['basis'][what] = found, basis
             work['done'][what] = iso(now)
         except Exception as error:
             failed(what, error)
@@ -503,14 +756,24 @@ def main(folder):
         work['volcanoes'] = erupting()
     except Exception as error:
         failed('the volcanoes', error)
+    try:
+        work['quakes'] = quakes(now, work['quakes'])
+    except Exception as error:
+        failed('the earthquakes', error)
     runs = {model: load(folder / model / 'index.json').get('updated') for model in (*MODELS, 'geos-cf')}
     today, burning = str(now.date()), load(folder / 'fires.json').get('updated')
     look('fires', burning, OLD, burning, lambda: fires(folder, work['volcanoes'], work['found'].get('fires', [])))
     look('air', runs['geos-cf'], STALE, [today, runs['geos-cf'], runs['geos-fp']], lambda: air(folder, now))
     save()
-    look('forecast', runs['gfs'], OLD, [today, *(runs[model] for model in MODELS)], lambda: forecast(moment(runs['gfs']), folder, now))
-    shown = save()
-    print(f"{len(shown)} events, {len(work['stories'])} stories, {len(work['news'].get('missed', []))} lists still to read, from {work['basis']}")
+    look('forecast', runs['gfs'], OLD, [today, *(runs[model] for model in MODELS)], lambda: forecast(moment(runs['gfs']), folder, now, work))
+    save()
+    fires_of = fires_of_week(work['volcanoes'])
+    past.fill(work['past'], now, {  # what the first two need is there before the day is over
+        'forecast': (0, lambda day: likely(weather_of(day, work['past'][str(day)]))), 'air': (0, lambda day: likely(air_of(day))),
+        'fires': (6, lambda day: likely(fires_of(day))), 'news': (1, lambda day: news_of(day)),
+    }, began + ENOUGH, lambda: write('unusual-work.json', work))
+    events = save()
+    print(f"{len(events)} events, {len(work['stories'])} stories, {len(work['news'].get('missed', []))} lists still to read, from {work['basis']}")
     late = [what for what in ('forecast', 'fires', 'air', 'news') if what not in work['done'] or now - moment(work['done'][what]) > OLD]
     if late:
         sys.exit(f"nothing from the {' and the '.join(late)} for a day or more")

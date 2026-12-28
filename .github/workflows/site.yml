@@ -28,7 +28,7 @@ jobs:
       - name: Start from the live files the site has now, in case a source is down
         run: |
           for file in fires cyclones stations monitors pilot-reports flight-warnings us-warnings us-watches clouds clouds-past unusual unusual-work; do
-            curl -sfL "${{ steps.pages.outputs.base_url }}/data/$file.json" -o "/tmp/$file.json" && mv "/tmp/$file.json" "site/data/$file.json" || true
+            curl -sfL --retry 3 --retry-all-errors "${{ steps.pages.outputs.base_url }}/data/$file.json" -o "/tmp/$file.json" && mv "/tmp/$file.json" "site/data/$file.json" || true
           done
       - name: Fetch new ones
         timeout-minutes: 6
@@ -138,9 +138,9 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: /tmp/python/bin/python tools/update_alerts.py site/data
-      - name: Look for unusual weather, fires and bad air, in the files from above and in the news
+      - name: Look for unusual weather, fires, bad air and earthquakes, in the files from above and in the news
         if: ${{ !cancelled() }}
-        timeout-minutes: 4
+        timeout-minutes: 5
         run: /tmp/python/bin/python tools/update_unusual.py site/data
       # From here on even if that failed: the site works with the last live files, or none.
       - uses: actions/upload-pages-artifact@v4
