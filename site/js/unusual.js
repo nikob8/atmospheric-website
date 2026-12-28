@@ -24,8 +24,8 @@ const depth = x => tidy(`${round(x)} cm (${round(x / INCH * 10)} in)`); // of sn
 const speed = x => tidy(`${round(x * KMH)} km/h (${round(x * MPH)} mph)`);
 const count = x => (x < 100 ? round(x) : round(x / 10) * 10).toLocaleString('en');
 const particles = x => tidy(`${round(x).toLocaleString('en')} µg/m³`);
-// What the United States call the air by its PM2.5 of a day. Under the first, nothing gets a circle.
 const time = minutes => tidy(minutes < 90 ? `${minutes} minutes` : `${(minutes / 60).toFixed(1).replace('.0', '')} hours`);
+// What the United States call the air by its PM2.5 of a day. Under the first, nothing gets a circle.
 const verdict = x => x < 55.5 ? 'unhealthy for sensitive people' : x < 125.5 ? 'unhealthy' : x < 225.5 ? 'very unhealthy' : 'hazardous';
 const heat = { than: 'More than ever', most: 'most', layer: 'fires', value: (x, normal) => `About ${count(x)} hot spots seen by each satellite all around there. ${count(normal) === '0' ? 'None' : `About ${count(normal)}`} would be normal`, record: count };
 const foul = {

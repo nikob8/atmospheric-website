@@ -4,7 +4,7 @@ The Federal Aviation Administration says at https://nasstatus.faa.gov which airp
 these have to wait on average. It has no archive, so what this saw is kept for the three weeks. Only delays that the weather causes
 count. They go on the card of the storm that they belong to. Where there is none, very long ones are an event of their own.
 
-Nobody else tells this for free, for any other part of the world.
+No free source like this is known for other parts of the world.
 """
 import datetime as dt
 import json
@@ -15,7 +15,7 @@ from update_weather import get
 
 STATUS = 'https://nasstatus.faa.gov/api/airport-events'
 LONG = 45  # minutes on average, to be on a card
-VERY_LONG = 120  # to be an event, which happens on some forty days a year
+VERY_LONG = 120  # to be an event
 NEAR = 300  # km from an airport to the weather that is to blame
 TOGETHER = 500  # km between two airports of one event
 KEEP = dt.timedelta(days=21)

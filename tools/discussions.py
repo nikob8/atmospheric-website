@@ -3,7 +3,8 @@
 With their forecasts, the 122 local offices of the US National Weather Service publish a discussion several times a day: what they
 expect, why, and how it compares with other years. Iowa State University keeps all of them (https://mesonet.agron.iastate.edu),
 which needs no key. This looks for the sentences that say that something is rare, or at or near a record, and leaves out those
-that say that it is not, or perhaps. What is kept of a sentence is always word for word.
+that say that it is not, or perhaps. What is kept of a sentence is always word for word. The national centers and those for tropical
+cyclones are read in the same way, and so are the weather services of some other countries: see abroad.py, and tongues.py for the words.
 """
 import datetime as dt
 import http.client

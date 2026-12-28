@@ -8,20 +8,25 @@ Needs no keys. The forecast is that of GFS, of the same run as the one the page 
 compared with what the weather has been at each place around that date since 1997: see normals.py and unusual.py. The
 other forecasts that the page has are asked whether they agree. The fires are what the page has of the last 24 hours, and
 the air is what GEOS-CF expects of it, the forecast of the page. Those records start in 2012 and in 2018. The news is from
-GDELT: see news.py. The earthquakes are from GDACS. If one of these fails, what was known from it stays while it is still true.
+GDELT: see news.py. The earthquakes are from GDACS. What forecasters write is from the weather services of several countries: see
+discussions.py. The delays of flights are from the FAA: see flights.py. If one of these fails, what was known from it stays while it is still true.
 If that goes on for a day, this ends with an error, but not before it has written what there is.
 
 Each day that is over is looked at again, with what is known by then: see past.py. That makes the events of the last three weeks.
 
 unusual.json    {updated, since, events, past}, the most unusual first. past has those that are over. updated is when the forecasts or the fires were last looked at. since is
                 only for pages from before December 2026 that are still open. Each event has
-                id, kind        a kind from unusual.py, or for the news from news.py. The id stays while the event does. Fires at a
+                id, kind        a kind from unusual.py, for the news from news.py, or for what only forecasters write about from discussions.py, or delay. The id stays while the event does. Fires at a
                                 volcano that erupts are of the kind volcano. Bad air is of the kind smoke or dust if it is mostly that
                 at, where       longitude and latitude, and the place in words
                 from, until     when it is. The days are those of UTC
                 news            up to three headlines: title, site, url, at
                 reports         on how many sites there are such headlines
                 did             what the weather did by those headlines, if it did: power, travel, crash. led is true if most are about the first of these
+                said            what a forecaster wrote about it: text, by, at, url, and lang if it is not in English
+                offices         how many offices wrote that it is out of the ordinary, if any did
+                flights         up to three airports where the weather holds up flights: airport, name, average and longest in minutes, why, and
+                                way, whether that is for those to or from there
                 and if it is not only in the news, also
                 peak            when it is at its most extreme. For fires, the end of the 24 hours that they were counted in
                 day             of bad air that lasts for several days, the worst one, which value is for
@@ -38,7 +43,7 @@ unusual.json    {updated, since, events, past}, the most unusual first. past has
                 alert           orange or red, if GDACS has one
 unusual-work.json
                 What this program needs the next time: what was found, the stories of the last day and a half, what news.py
-                has to remember, and where the weather is such that the news about snow, heat and cold can be true.
+                has to remember, what forecasters wrote, the delays of flights of the last three weeks, and where the weather is such that the news about snow, heat and cold can be true.
 """
 import base64
 import concurrent.futures
