@@ -55,7 +55,7 @@ def english():
                 rf"(?:break|set|tie|exceed|challeng|approach|near|threaten|rival|shatter|smash|at or above)\w* (?:\w+ ){{0,3}}records?\b|(?<![\d.])(?:[5-9]|1\d)(?:\.\d+)?\+? ?{spread}\b"),
             (1, rf"(?<![\d.])4(?:\.\d+)?\+? ?{spread}\b|exceptional\w*|extraordinar\w*|unusual\w*|unseasonabl\w*|(?:highly|extremely|very|incredibly) anomalous|remarkabl[ey]|99(?:\.\d+)?(?:th)? percentile|climatological max\w*|abnormal\w*"),
         )],
-        much=words(r"(?:heavy|heaviest|strong(?:er|est)?|powerful|significant|major|dangerous|widespread|intense|damaging|impactful|deep(?:en\w*)?|well (?:above|below)|much (?:above|below)|bitter\w*|feet of|blizzard|severe|extreme\w*)\b"),
+        much=words(r"(?:(?:heavy|widespread)(?! (?:\w+ )?(?:frost|dew|fog|surf)\b)|heaviest|strong(?:er|est)?|powerful|significant|major|dangerous|intense|damaging|impactful|deep(?:en\w*)?|well (?:above|below)|much (?:above|below)|bitter\w*|feet of|blizzard|severe|extreme\w*)\b"),
         kinds={kind: words(text) for kind, text in {
             'high': r"high pressure|surface high\b",
             'low': r"record low (?:value|pressure|mslp|height)s?|low pressure|central pressure|mslp|(?:low|cyclone) of this|bomb\w*|surface (?:low|cyclone)\b|cyclogenesis",
@@ -74,7 +74,7 @@ def english():
             r"^should\b|\bnear zero|\btaper|\bsubsid|\bdiminish|\bdropped to|\bTAFs?\b|\baviation\b|\bwarning in effect|\bnot\b(?! only| just)|n't\b|\bno\b(?! doubt)|\bnor\b|\bneither|\bunlikely|\bshy\b|\bshort of|\bbelow (?:\w+ )?record|\bout of reach|\brather than|\bless than|\bcannot|\blow(?:er)? (?:confidence|chance|probab)|\btoo (?:early|soon)|\bif\b|\bunless|"
             r"\bdegrees (?:off|from|below|shy|lower|away)|\bwithin (?:a |\d|one|two|three)|\bmiss(?:ed|ing)?\b|\bprevious|\bstanding record|\bdoubt|\bthis time in|\bafter record|\bfollowing (?:the )?(?:near.)?record|\bdone with|\bonly a\b|\bwould take|\bhistorically|\bin contrast|\bcompared to|"
             # it is over, it stays away, something is in the way, or nobody knows
-            r"\bweaken|\bexits\b|\bcom(?:e|es|ing) to an end|\breceding|\blight (?:snow|rain)\b(?! to)|\bwithout (?:any|a|the)\b|\bwake of (?:the )?(?:near.)?record|\bconfidence\b[^.;]{0,60} (?:is|are|remains?) (?:\w+ )?low\b|"
+            r"\bweaken|\b(?:decreas|eas|abat|relax)ing (?:winds?|gusts|rain|snow|precip)|\b(?:evaluat\w*|assess\w*) the need|\bneed for (?:an? |any )?(?:[\w ]+ )?(?:advisor|warning|watch|headline)|\bexits\b|\bcom(?:e|es|ing) to an end|\breceding|\blight (?:snow|rain)\b(?! to)|\bwithout (?:any|a|the)\b|\bwake of (?:the )?(?:near.)?record|\bconfidence\b[^.;]{0,60} (?:is|are|remains?) (?:\w+ )?low\b|"
             r"\b(?:threat|risk|potential)\b[^.;]{0,30} (?:is|remains?) (?:\w+ )?(?:low|minimal)\b|\brain.free|\bdry(?:ing)? out|\bsunny skies|\b(?:has|have) (?:\w+ )?(?:ended|passed|exited)|\bexiting|\bwan(?:e|es|ing)\b|\buncertain\w*|\brun.to.run|\black of|\blackluster|\bleast favou?rable|\bshaking confidence|\bkeep\w* [^.;]{0,60}\bfrom\b|"
             r"\b(?:limit(?:s|ed|ing)?(?! (?:the )?visib)|prevent\w*|inhibit\w*|preclud\w*|mitigat\w*|hinder\w*|suppress\w*)\b|\b(?:keep|stay|remain)\w* (?:\w+ ){0,8}(?:offshore|aloft|above the surface|(?:north|south|east|west)\w* of (?:the area|the region|our|us\b))|"
             r"\bconfined to (?:the )?(?:above|offshore|aloft)|"
@@ -83,7 +83,7 @@ def english():
             re.I),
         jargon=words(
             rf"(?:PWATs?|PWATS|PWs?|IVT|{spread}|sigmas|STDEVs?|STDs?|EFI|SOTs?|NAEFS|GEFS|ECENS|EPS|ENS|NBM|QPF|MSLP|LLJ|H[2578]5?0?|[2578][05]0 ?(?:mb|hpa)?|WAA|CAA|CWA|FA|mb|kts?|dam|heights?|hghts|climo\w*|anomal\w*|percentile|isentropic|advect\w*|\w*baric|shortwave|troughs?|"
-            r"CONUS|LREF|HREF|ARI|warm sector|ensembles?|guidance|synoptic\w*|jet|kinematic\w*|v-component|meridional|fetch|ridg\w*|FROPA|GFS|ECMWF|sounding\w*|progged|upstream|PoPs?|(?:the|some|in|few|of|many|most) members|(?:dynamic|evaporative|diabatic) cooling|"
+            r"CONUS|LREF|HREF|ARI|warm sector|ensembles?|guidance|synoptic\w*|jet|kinematic\w*|v-component|meridional|fetch|ridg\w*|FROPA|GFS|ECMWF|sounding\w*|progged|upstream|PoPs?|(?:the|some|in|few|of|many|most) members|(?:dynamic|evaporative|diabatic) cooling|[Ss]now.to.liquid|ratios?|SLRs?|"
             r"precipitable water|CAPE|J/kg|RAOBs?|lapse rates?|inversions?|deformation zone|stratiform)\b", 0),
         days='mon tue wed thu fri sat sun'.split(), months=months, feasts=feasts,
         soon=soon(

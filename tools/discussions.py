@@ -35,6 +35,7 @@ FEW = 20  # with fewer discussions than this in some hours, something is wrong w
 LONGEST = 330  # characters of a quote
 PLAIN_LETTERS = str.maketrans('áéíóú', 'aeiou')
 REACH = 350  # km from an office to an event it can have written about
+ACROSS = 200  # km from where another state begins, if it writes only about that
 # Those that write about more than their part of the US: the name of the product, and who it is.
 CENTRES = {
     'PMDSPD': 'Weather Prediction Center of the US', 'QPFHSD': 'Weather Prediction Center of the US', 'PMDEPD': 'Weather Prediction Center of the US',
@@ -221,12 +222,13 @@ def when(text, issued, east, tongue=ENGLISH):
     return start(min(days)), issued + DAY if happened else start(max(days) + dt.timedelta(days=1))
 
 
-def place(sentence, at, reach=REACH):
-    """Where the first town or county is that a sentence names, if that is not too far from an office. Otherwise the office."""
+def places(sentence, at):
+    """Where what an office writes about is, each as [longitude, latitude, how many km around that]: the first town or county that a sentence names, if that
+    is not too far from the office, or else other states, if it is only about those. Otherwise it is around the office."""
     if at[0] < -130 and at[1] > 55:  # Alaska, which is much larger than that
         for name, spot in regions.ALASKA.items():
             if name in sentence:
-                return spot
+                return [[*spot, REACH]]
     words = list(re.finditer(r"[^\W\d_][\w'’.-]*[^\W_]", sentence))
     for first, word in enumerate(words):
         if word[0][0].isupper():
@@ -234,9 +236,17 @@ def place(sentence, at, reach=REACH):
                 spots = regions.towns().get(sentence[word.start():words[last].end()])
                 if spots and (first or last):
                     away = news.apart(at, spots)
-                    if away.min() < reach:
-                        return [round(x, 1) for x in spots[int(away.argmin())]]
-    return at
+                    if away.min() < REACH:
+                        return [[*(round(x, 1) for x in spots[int(away.argmin())]), REACH]]
+    return [[*spot, ACROSS] for spot in regions.across(sentence, at)[:MANY]] or [[*at, REACH]]
+
+
+def still(found):
+    """What was kept earlier, by the words and the names of places that are known by now."""
+    for one in found:
+        text, office = one['text'], OFFICES.get(one.get('office'))
+        if 'lang' in one or text.endswith('…') or judge(text, known=one['kind'] if one['kind'] == 'cyclone' else None):
+            yield one | {'places': places(text, office)} if office else one
 
 
 def there(event, places):
@@ -297,7 +307,7 @@ def says(text, issued, at, events):
         for sentence, paragraph in sentences(HEAD.sub('\n\n', body)):
             one = weigh(sentence, (paragraph, title), written, hours * 15, near)
             if one:
-                sort(best, one | {'places': [[*place(sentence, at), REACH]], 'issued': iso(written)}, events)
+                sort(best, one | {'places': places(sentence, at), 'issued': iso(written)}, events)
     return list(best.values())
 
 

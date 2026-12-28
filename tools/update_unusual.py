@@ -637,7 +637,7 @@ def known_on(there):
 
 def spoken(work):
     """What forecasters wrote lately."""
-    return [one for found in work.get('said', {}).get('offices', {}).values() for one in found]
+    return list(discussions.still(one for found in work.get('said', {}).get('offices', {}).values() for one in found))
 
 
 def quoted(event, written):
@@ -715,7 +715,7 @@ def bygone(work, now, current):
                 return True
         return False
 
-    written = spoken(work) + work.get('said', {}).get('old', []) + [one for there in work['past'].values() if isinstance(there.get('said'), list) for one in there['said']]
+    written = spoken(work) + work.get('said', {}).get('old', []) + list(discussions.still(one for there in work['past'].values() if isinstance(there.get('said'), list) for one in there['said']))
     over = [quoted(event, written) for event in [event for event in whole if not goes_on(event)][:WERE] + [event for event in alone if not goes_on(event)][:WERE_ALONE]]
     return placed(flights.add(over, work.get('flights', []), lambda one: moment(one['until']) <= now and not any(flights.blamed(event, one) for event in current)))
 
