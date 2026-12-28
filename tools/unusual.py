@@ -1,6 +1,7 @@
-"""Finds weather that is extreme for the place and the time of year. For update_unusual.py and build_normals.py.
+"""Finds weather, fires and bad air that are extreme for the place and the time of year. For update_unusual.py and the two
+programs that make tools/normals.
 
-A cell of the map counts when its weather goes beyond everything there has been around that date since 1997, and is also
+A cell of the map counts when its weather goes beyond everything there has been around that date since the records start, and is also
 something to notice: a heat record of 12 °C in the Arctic is not heat. Cells that touch make one event. Its size is how
 far it goes beyond the record, added up over its area.
 """
@@ -26,6 +27,8 @@ KINDS = {
     'wind': {'measure': 'wind', 'area': 25e3, 'weight': .8},
     'low': {'measure': 'lowest', 'area': 50e3, 'weight': .8},
     'high': {'measure': 'highest', 'area': 150e3, 'weight': .25},
+    'fire': {'measure': 'fires', 'area': 0, 'weight': 2},
+    'air': {'measure': 'particles', 'area': 30e3, 'weight': 2},
 }
 
 
@@ -58,6 +61,8 @@ def beyond(kind, values, mean, most):
         'wind': lambda: near & (height < 1000) & (values >= np.where(land, 13, 18)),
         'low': lambda: near & (height < 800) & (values <= np.where(AWAY >= 45, -28, -10)),
         'high': lambda: near & (height < 800) & (values >= np.where(AWAY >= 45, 45, 35)),
+        'fire': lambda: near,
+        'air': lambda: land & (values >= 35.5),  # where the United States begin to call the air unhealthy, at first for sensitive people
     }[kind]()
     return notable & (far > 1), far
 

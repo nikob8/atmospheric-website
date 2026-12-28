@@ -2,7 +2,7 @@
 
 An interactive black Earth with the clouds of the past five hours as satellites see them, the rain and snow that
 radars saw in the past two hours, city lights at night, live cyclones, fires, weather stations, and US weather warnings and
-watches, red circles where the weather is [extreme for the place](#how-unusual-weather-is-found), a
+watches, red circles where the weather, fires or the air are [extreme for the place](#how-unusual-events-are-found), a
 five-day weather forecast, and forecasts of dust, smoke and air quality, with [what is measured on the ground](#how-measured-air-quality-is-compared-with-the-model) to compare, and of [turbulence and icing](#how-turbulence-and-icing-are-worked-out) for aircraft, with what pilots report. Cities and US counties appear as you zoom in.
 Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
 
@@ -36,7 +36,7 @@ On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 ## How it stays live
 
 `.github/workflows/site.yml` runs on GitHub. An outside timer starts it every 30 minutes, because GitHub's own schedule
-comes only every few hours. It fetches new clouds, fires, cyclones, reports of weather stations and pilots, measurements of air quality, warnings for aircraft, US warnings and watches, and news of unusual weather, and publishes the site to GitHub Pages. If a
+comes only every few hours. It fetches new clouds, fires, cyclones, reports of weather stations and pilots, measurements of air quality, warnings for aircraft, US warnings and watches, and news of unusual events, and publishes the site to GitHub Pages. If a
 source is down, the site keeps what it last said, and the menu shows how old it is. US warnings for tornadoes,
 thunderstorms, floods and snow squalls change by the minute, and there is a new radar picture every ten minutes, so
 the page looks for those itself, every three minutes, and for the list of tornado and severe thunderstorm watches
@@ -117,7 +117,7 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | Weather stations | [Aviation Weather Center](https://aviationweather.gov/) of the US National Weather Service, which collects the reports of airports all over the world (METAR) | Off until you switch it on. About 5,000 stations, drawn [as on the maps of weather services](#how-to-read-a-weather-station). The most important airports show first, and those between them appear as you zoom in, always with some room from one to the next. Where two are too close together even at the closest zoom, one has no room. Most report once an hour, and some every half hour or when the weather changes. The site gets them every 30 minutes, so a report is mostly 10 to 90 minutes old, and one older than three hours is not shown. The card has the report itself too. Over the colours of the weather forecast they show how good that is now, and with a forecast for more than two hours from now they are hidden. The pressure is that at sea level, or the altimeter setting where a station gives only that, which can be some mb off at high airports. |
 | Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/), VIIRS on NOAA-20 and NOAA-21 | Heat of any kind, so also volcanoes and gas flares. A few hours behind. Low-confidence detections are left out. A dot is a square of about a kilometre, and its card counts the detections in it. |
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
-| Unusual weather | Worked out by `tools/update_unusual.py` from GFS, with headlines from the [GDELT Project](https://www.gdeltproject.org/) | Red circles that pulse, faintly for what is more than a day and a half away. Where the forecast, from today to five days ahead, goes beyond all weather there around that date since 1997, or where at least six news sites call the weather out of the ordinary. Nobody checks the events or the headlines before they are on the site. See [how it is found](#how-unusual-weather-is-found). |
+| Unusual events | Worked out by `tools/update_unusual.py` from GFS, GEOS-CF and the fires of FIRMS, with headlines from the [GDELT Project](https://www.gdeltproject.org/) | Red circles that pulse, faintly for what is more than a day and a half away. Where the forecast, from today to five days ahead, goes beyond all weather there around that date since 1997, or beyond all fine particles in the air since 2018, where satellites see more fires than ever around the date since 2012, or where at least six news sites call something out of the ordinary. Nobody checks the events or the headlines before they are on the site. See [how it is found](#how-unusual-events-are-found). |
 | Night lights | [NASA Black Marble for 2025](https://doi.org/10.5067/VIIRS/VJ146A4.002), from the VIIRS instrument on NOAA-20, a point every 5 km, or 10 km on phones | Not live: a map of a year of clear nights, so a blackout of a few weeks hardly shows. Gas flares count as lights. Beyond 50° north and south the faintest lights are left out, because aurora looks the same there. Shown only where the sun is down now, and like the clouds, not under the colours of the weather or with a forecast for another time. |
 | US weather warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Solid lines: dangerous weather is there or on its way. Tornado in red, severe thunderstorm in yellow, hurricane, tropical storm and storm surge in purple, winter storm, cold and freeze in blue, wind on land and at sea in orange, flood in green, and heat and fire weather in pink. Where lines run together, the one shown is the more urgent, in that order. Tornado, thunderstorm, flash flood, flood and snow squall warnings, and those for the extreme wind of a hurricane, are for a small area each, and the page asks for them every three minutes. Without an answer they disappear after an hour. Those for a river say how high the flood is expected to be. The others go by county, and neighbouring ones of one colour are drawn as one area. Rivers and counties are as old as the last run of the job, and not shown from a file older than 12 hours. High surf, dust and short warnings at sea are left out. |
 | US weather watches | The same | Dashed lines in the same colours: dangerous weather is possible, hours or days from now. Drawn as the warnings by county are, but each tornado or thunderstorm watch by itself. A new one of those is the box that the Storm Prediction Center announced, until the next run of the job brings its counties. A watch that becomes a warning turns into a solid line. |
@@ -218,10 +218,10 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
   ice pellets fall
 - `tools/update_geos.py`: does the same for the forecasts of dust, smoke and air quality, and for the weather of GEOS-FP
 - `tools/update_aviation.py`: works out turbulence and icing from GFS
-- `tools/update_unusual.py`: looks for unusual weather. `tools/unusual.py` has the rules for what is extreme, `tools/normals.py` reads what is normal,
+- `tools/update_unusual.py`: looks for unusual weather, fires and bad air. `tools/unusual.py` has the rules for what is extreme, `tools/normals.py` reads what is normal,
   and `tools/news.py` finds the headlines
 - `tools/timer.gs`: the outside timer that starts all of these every 30 minutes, described above
-- `tools/build_normals.py`: rebuilds `tools/normals/`, which says what is normal, once a year
+- `tools/build_normals.py`: rebuilds `tools/normals/`, which says what is normal, once a year. `tools/build_air_normals.py` does so for fires and the air
 - `tools/build_night_lights.py`: rebuilds the night lights from the map of a year
 - `tools/build_outlines.py`: rebuilds the outlines, and the names of countries, US states and counties, from Natural Earth
 - `tools/build_cities.py`: rebuilds the names of cities, after that. `tools/city_lists.json` says which places to leave out, or to show although a larger city is close
@@ -273,7 +273,7 @@ GEOS-FP and AIGFS have the same weather fields as GFS, so a new one also has to 
 layers from several models are on, the time slider offers the hours that all of them have. A new field moves along with the storms between two maps
 only if `motion()` in `site/js/forecast.js` says with which level.
 
-## How unusual weather is found
+## How unusual events are found
 
 35 °C is nothing special in the Sahara, and hardly ever happens in Norway. So `tools/update_unusual.py` compares the forecast of GFS with the weather of each place itself: with every
 day since 1997 that is at most 15 days from that date in the calendar. That is about 930 days for each of the 65,000 cells of a map of one degree, which are up to 111 km wide. A cell
@@ -285,13 +285,22 @@ pressure, and `beyond()` in `tools/unusual.py` has the limits for each. Where mo
 - **What GFS gets wrong** at each place and time of year, on average and in how much it changes from day to day, was learned from its forecasts of the last two years, and is
   taken out first. Without that, about half of the heat would be false, most of it over rainforests.
 - **How extreme** an event is depends on how far it goes beyond the record, and over how large an area. The same rules were used on all days from 2017 to 2026, each compared with the other years. That gives
-  the number of such events in a year, by which the events are sorted, whatever their kind. Events at sea or in the far north, and those further ahead, count for less, and those in the news for more.
+  the number of such events in a year, by which the events are sorted, whatever their kind. Events at sea or in the far north, fires and bad air far from any town, and those further ahead, count for less, and those in the news for more.
 - **The other models** on the site, AIGFS and GEOS-FP, are asked whether they come at least nine tenths of the way from normal to the record, and the card says which do.
-- **The news** is from GDELT, which reads news sites in many languages. A headline counts if it names a kind of weather and says that it is out of the ordinary, in English, Spanish, Portuguese, French, German
-  or Italian. Headlines go with the event of the forecast near the place that the article is about. Where at least six sites have one and there is no such event, they make a circle of their own. The words are in
+- **Fires** are compared with what the satellite Suomi NPP saw since 2012: how many detections there were in a cell in 24 hours. The page has those of its two successors, which see about as many each, so the mean of the
+  two counts. A cell needs over 100 more than normal, and more than there ever were around that date in it or the eight around it. So the fires that farmers light every year get no circle, and neither
+  do gas flares. But a fire that does great harm in a few hours, or under thick smoke, can be too small on this count. Fires within 25 km of a volcano that NASA EONET has as active are called that.
+  The satellites pass at about 1:30 at night and in the afternoon, and what they saw arrives three or four hours later, so for some hours each day the count misses a pass. A fire that was found therefore stays for six hours.
+- **The air** is judged by its fine particles, PM2.5, as the mean of a day in the forecast of GEOS-CF. What was before is also from that model, not from measurements: since 2023 of the version that the
+  page has, and from 2018 to 2022 of the one before, which was first made to look like it, by comparing the two on every fourth day that both have, and in Africa also by bringing down what is before
+  a drop in April 2020 that only the model had. A cell needs at least 35.5 µg/m³, from where the US call the air
+  unhealthy for sensitive people. The event is called smoke or dust if GEOS-FP has a lot of that in the sky there, and else just bad air. The forecast of GEOS-CF is as high as the record on average, up
+  to four days ahead, so nothing is taken out.
+- **The news** is from GDELT, which reads news sites in many languages. A headline counts if it names a kind of weather, fires, bad air or a volcano and says that it is out of the ordinary, in English, Spanish, Portuguese, French, German
+  or Italian. Headlines go with the event of the forecast near the place that the article is about. Where at least six sites have one and there is no such event, they make a circle of their own. Next to a fire, bad air or a volcano that was found here, a headline only has to say that it does harm, but not that there is only a risk, or a trial. The words are in
   `tools/news.py`. Such a list of words makes mistakes: a headline can be about something else, or in the wrong place. GDELT said in December 2026 that one of its two addresses will no longer be kept up,
   so the program asks the other one first.
-- **When something fails**, what was known from the forecast or the news stays for as long as it is true. The menu shows when the forecast was last looked at. After a day without the one or the other the
+- **When something fails**, what was known from the forecasts, the fires or the news stays for as long as it is true. The menu shows when the forecasts or the fires were last looked at. After a day without one of them the
   job fails, so that GitHub sends an e-mail, but the site is still published.
 
 Tried on 143 old forecasts from January 2025 to December 2026, corrected with only the forecasts of the other of the two years, and with that year left out of the records. An event is right if ERA5
@@ -305,8 +314,12 @@ then had weather beyond the record there too, within a day:
 
 So three to five days ahead, a circle means that something extreme is likely, not that a record will fall. Snow at four or five days is the least certain, with 41% beyond the record.
 
-`tools/normals/` has all this in 12 MB, which is not part of the site. `tools/build_normals.py` makes it, and should run once a year, with later dates in it, and also some months after a new version of GFS,
-because that makes other mistakes. Of the site, the unusual weather takes up less than 0.2 MB.
+The air was tried in the same way on 87 forecasts of GEOS-CF, from August 2025 to November 2026. 85 events would have had a circle, and the record of the model then had more than ever around that date there too for 98% of those one or two days
+ahead, 88% at three days and 68% at four. That says how well the model forecasts its own record. It was not compared with measurements. Fires are not a forecast. In the years before, the same rules find the fires of Greece in 2021 and 2023, Los Angeles and South Korea in 2025, and the smoke over New
+York in June 2023, but not the fire on Maui in 2023, because satellites saw too little of it. From 2023 to 2025 there would have been a circle for fires or bad air of the day itself somewhere on about 60% of all days.
+
+`tools/normals/` has all this in 16 MB, which is not part of the site. `tools/build_normals.py` and `tools/build_air_normals.py` make it, and should run once a year, with later dates in them, the first one also some months after a new
+version of GFS, because that makes other mistakes, and the second one when NASA has changed GEOS-CF. Of the site, the unusual events take up less than 0.2 MB.
 
 ## How turbulence and icing are worked out
 
@@ -407,9 +420,11 @@ the time, against 86% for that of GFS, and they find 39% of the freezing rain an
   and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for
   Climate Simulation. GEOS-CF is described by [Keller et al. (2021)](https://doi.org/10.1029/2020MS002413) and
   [Knowland et al. (2022)](https://doi.org/10.1029/2021MS002852). NASA does not endorse this site.
-- Unusual weather: what is normal is made from ERA5, by [Hersbach et al. (2023)](https://doi.org/10.24381/cds.adbb2d47), Copernicus Climate Change Service (C3S) Climate Data Store,
+- Unusual events: what is normal weather is made from ERA5, by [Hersbach et al. (2023)](https://doi.org/10.24381/cds.adbb2d47), Copernicus Climate Change Service (C3S) Climate Data Store,
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), accessed through [WeatherBench 2](https://weatherbench2.readthedocs.io/) and [ARCO-ERA5](https://github.com/google-research/arco-era5). It contains
-  modified Copernicus Climate Change Service information, 2026. Neither the European Commission nor ECMWF is responsible for any use of it. The headlines are found with the [GDELT Project](https://www.gdeltproject.org/),
+  modified Copernicus Climate Change Service information, 2026. Neither the European Commission nor ECMWF is responsible for any use of it. What is normal for fires is
+  made from the yearly files of [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/country/), and for the air from the record of GEOS-CF, credited above. The volcanoes are from NASA EONET, which has them from the
+  [Global Volcanism Program](https://volcano.si.edu/) of the Smithsonian Institution. The headlines are found with the [GDELT Project](https://www.gdeltproject.org/),
   which must be credited with a link, and belong to the sites that they lead to.
 - Clouds: made from NOAA's Global Mosaic of Geostationary Satellite Imagery, public domain, accessed from
   https://registry.opendata.aws/noaa-gmgsi, and from GFS. NOAA does not endorse this site.

@@ -47,7 +47,7 @@ function start() {
   camera.rotation.order = 'YXZ';
 
   // The frame loop runs only while something changes, so a still globe costs nothing. While only the
-  // wind, the clouds, the radar or the rings of unusual weather move, stale is false, and half the frames are enough.
+  // wind, the clouds, the radar or the rings of unusual events move, stale is false, and half the frames are enough.
   let frame = 0, last = 0, drawn = 0, stale = true, menu = null;
   const again = () => { frame ||= requestAnimationFrame(draw); };
   const changed = () => { stale = true; again(); };
@@ -149,17 +149,25 @@ function start() {
     if (view.width < 700) { menu.show(false); $('card').focus({ preventScroll: true }); }
   }
 
-  /** Switch on the weather that an unusual event is about, at the hour when it is strongest, in the forecast that it was found in. */
+  /**
+   * Switch on the layer that an unusual event is about. If it is of a forecast, then the one that it was found in, at the hour when it is strongest.
+   * Fires are small, so go close enough to see them around the circle.
+   */
   function reveal(event) {
-    const box = $(`layer-${event.kind.layer}`);
-    if (event.kind.layer === 'wind') weather.land();
+    const { layer } = event.kind, box = $(`layer-${layer}`);
+    if (layer === 'wind') weather.land('wind', '');
+    if (layer === 'air') weather.land('air', 'pm25');
     if (!box.checked) box.click();
-    film().rest();
-    (used = weather.forecast).look('gfs', Date.parse(event.peak));
-    timebar.refresh();
-    if (view.width >= 700) return;
+    if (layer !== 'fires') {
+      film().rest();
+      (used = weather.forecast).look(layer === 'air' ? 'geos-cf' : 'gfs', Date.parse(event.peak));
+      timebar.refresh();
+    }
+    const wide = view.width >= 700, dist = layer === 'fires' ? Math.min(view.dist, 1 + view.focal * RAD / 180) : view.dist; // a degree is 180 pixels
+    if (wide && dist < view.dist) controls.bring(event, ($('card').getBoundingClientRect().right + view.width) / 2, view.height / 2, dist);
+    if (wide) return;
     card.show(null); // it leaves too little of the globe to see
-    controls.bring(event, view.width / 2, view.height / 2);
+    controls.bring(event, view.width / 2, view.height / 2, dist);
     canvas.focus({ preventScroll: true });
   }
 
@@ -171,8 +179,8 @@ function start() {
   menu = new Menu([
     { name: 'Special events', layers: [
       {
-        id: 'unusual', name: 'Unusual weather', on: true, set: on => { unusual.on = on; card.refresh(); },
-        note: () => `Red circles: extreme for the place and the time of year. ${unusual.feed.fresh ? `${unusual.list.length || 'None'} now or in the next days. ` : ''}${unusual.feed.note}`,
+        id: 'unusual', name: 'Unusual events', on: true, set: on => { unusual.on = on; card.refresh(); },
+        note: () => `Red circles: weather, fires or air that is extreme for the place and the time of year. ${unusual.feed.fresh ? `${unusual.list.length || 'None'} now or in the next days. ` : ''}${unusual.feed.note}`,
         list: () => unusual.rows.map(({ event, ...row }) => ({ ...row, go: () => travel(event, unusual.describer(event, reveal)) })),
       },
     ] },
