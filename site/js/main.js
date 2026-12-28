@@ -111,8 +111,10 @@ function start() {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
       const near = reach / view.scale, warning = warnings.tapped(p, view, reach);
       const event = unusual.at(p, view, reach), storm = cyclones.at(p, view, reach);
-      const [station] = [stations, monitors].map(layer => ({ layer, ...layer.at(p, view, reach) })).filter(({ item }) => item).sort((a, b) => a.away - b.away);
-      if (event && !(storm?.away < event.away + 3 || station?.away < event.away)) { travel(event.item, unusual.describer(event.item, reveal), true); return; }
+      const beside = ({ away }) => away > 8 && place && fires.about(place, 6 / view.scale); // not on its circle or its numbers, but on a fire
+      const [station] = [stations, monitors].map(layer => ({ layer, ...layer.at(p, view, reach) })).filter(found => found.item && !beside(found)).sort((a, b) => a.away - b.away);
+      // Within 12 pixels, the line under the pointer has named the event.
+      if (event && !(storm?.away < event.away + 3 || station?.away < event.away && event.away > 12)) { travel(event.item, unusual.describer(event.item, reveal), true); return; }
       card.show(storm ? cyclones.describer(storm.item) : station ? report(station.layer, station.item, warning) : place && about(place, near, warning));
       forget();
       if (!place || $('card').hidden) return;
@@ -346,7 +348,7 @@ function start() {
       menu.refresh();
       card.refresh();
     }
-    if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, stations, monitors, names]); }
+    if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, stations, monitors, names, monitors.numbers]); }
     renderer.render(scene, camera);
     if (outlines.ready) $('message').textContent = '';
     const words = read();

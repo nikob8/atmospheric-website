@@ -7,8 +7,9 @@
 import { Group } from 'three';
 import { clock } from './feed.js';
 import { Forecast, between } from './forecast.js';
-import { FONT, overlaps, write } from './overlay.js';
+import { shared } from './lines.js';
 import { memory } from './memory.js';
+import { FONT, overlaps, write } from './overlay.js';
 import { Streaks } from './streaks.js';
 import { wrap } from './view.js';
 import { AIR, HAZE, JET, KINDS, NUDGE, TEMPERATURE, VORTICITY, WIND, amount, contours, depth, draw, hazes, mixture, rate, scale, shade } from './weather-draw.js';
@@ -160,7 +161,7 @@ export class Weather {
     let fading = forecast.update(dt);
     for (const layer of Object.values(this.layers)) {
       if (layer.on && layer.showing !== layer.level && this.kinds(layer, layer.level).every(kind => forecast.settled(kind))
-        && (!forecast.shown || Object.keys(layer.meshes).some(kind => forecast.pair(kind + layer.level)))) { // all of it is here, or as much as there is
+        && (!forecast.shown || layer === this.layers.air && this.measured || Object.keys(layer.meshes).some(kind => forecast.pair(kind + layer.level)))) { // all of it is here, or as much as there is
         layer.showing = layer.level;
         this.need();
         this.turned();
@@ -175,7 +176,10 @@ export class Weather {
         if (!pair) continue;
         draw(mesh, pair, ground?.after, level?.height);
         if (kind === 'wind') scale(mesh, level.wind);
-        if (layer === this.layers.air) scale(mesh, AIR[layer.showing].ramp);
+        if (layer === this.layers.air) {
+          scale(mesh, AIR[layer.showing].ramp);
+          u.daylight = this.measured ? { value: 0 } : shared.daylight; // not darker at night, or the circles would not have the same colours
+        }
         if (kind === 'height') u.apart.value = level.apart;
         if (kind === 'height' || kind === 'thickness') u.cold.value = ((level.cold ?? FREEZING) - pair.after.from.zero) / u.apart.value; // counted from the field's zero
       }

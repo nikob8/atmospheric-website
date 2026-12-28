@@ -133,7 +133,8 @@ Tap one, and the card says it all in words.
 ## How measured air quality is compared with the model
 
 A circle has the colour that the model has for the same amount. So where the two agree, a circle nearly disappears in what is around it, and where it is darker or brighter, the model has too much or
-too little. The card has both numbers, and that of the model is for the same hour as the measurement, and not for the time on the bar. The menu has the average of all circles, and of the model at those places. When the forecast shows
+too little. The card has both numbers, and that of the model is for the same hour as the measurement, and not for the time on the bar. The menu has the average of each network, until when that has measured, and the average of the model at those places. While the circles show, Day and night does not darken
+the colours of the model, so that the two can be compared. When the forecast shows
 a time that is more than two hours from now, the circles are hidden.
 
 `tools/update_monitors.py` works that out, every 30 minutes:
@@ -141,7 +142,8 @@ a time that is more than two hours from now, the circles are hidden.
 - **AirNow** is taken as it is. Only codes for broken monitors and amounts that cannot be are left out. A little less than zero is normal in clean air, and the card says "under" for it.
 - **Sensor.Community** has sensors that are stuck, stand indoors by mistake or next to a chimney. Left out are those that say exactly 0, or 500 µg/m³ and more, which nearly always are broken ones, and those that are more than four times
   above or below the median of at least three others within 30 km, or ten times within 200 km. 2 µg/m³ are added to both before that, because in clean air small differences are many times. The rest are put together for each
-  point of the model, a quarter of a degree apart, and the median is shown, at the mean of where they are. Where there are too few others to check with, the card says so. The limits are a choice made here, not a published method.
+  point of the model, a quarter of a degree apart, and the median is shown, at the mean of where they are. Where there are too few others to check with, the card says so, and one of those that is more than 200 km from any town is left out, because it is
+  probably not where it says. The limits are a choice made here, not a published method.
 - **The model** is GEOS-CF, between the points and the maps around, as on the globe, at the middle of the hour that was measured.
 
 A point of the model is the mean of about 25 km, and a monitor is in one place, often in a city or at a road. So they never agree completely, least of all for nitrogen dioxide, sulfur dioxide and carbon monoxide, and for ozone at night,

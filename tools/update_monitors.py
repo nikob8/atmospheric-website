@@ -20,11 +20,13 @@ kinds           pm25, ozone, no2, so2 and co, each with the monitors that measur
 """
 import collections
 import datetime as dt
+import http.client
 import json
 import math
 import pathlib
 import re
 import sys
+import urllib.error
 
 import numpy as np
 
@@ -44,6 +46,7 @@ AIRNOW = 'https://files.airnowtech.org/airnow/'
 PLACES = AIRNOW + 'today/monitoring_site_locations.dat'
 NAMES = {'PM2.5': ('pm25', 'UG/M3', 1), 'OZONE': ('ozone', 'PPB', 1), 'NO2': ('no2', 'PPB', 1), 'SO2': ('so2', 'PPB', 1), 'CO': ('co', 'PPM', 1000)}
 ISO = 'US', 'CA', 'MX'  # the source has other codes for others than those of ISO
+OTHER = {'MM': 'US', 'N/A': 'US', 'MX': 'MX'}  # what it writes in place of a state for mobile and tribal monitors, and for one in Mexico, and the country
 EMBASSY, PROVINCE = re.compile(r'(U\.S\. Department of State) (.+) - .+'), re.compile(r'Canada-(.+?)\d*')
 
 CITIZENS = 'https://data.sensor.community/static/v2/data.1h.json'  # the means of the last hour, made anew every few minutes
@@ -53,6 +56,7 @@ FEW = 3  # sensors around one that are enough to check it with
 RINGS = (30, 4), (200, 10)  # within how many km those are looked for, first close by and then farther away, and within how many times their median it must be
 CLEAN = 2  # micrograms that are added to both for that, because next to nothing can be many times next to nothing
 CELL = .25  # degrees, as far apart as the points of the model
+NEAR, LOST = 50, 200  # km to the closest town. Farther than the first it is not called near, and farther than the second, a sensor that cannot be checked is probably in the wrong place
 
 
 def number(text):
@@ -71,23 +75,27 @@ def airnow(now, _):
             continue
         lat, lon = number(row[8]), number(row[9])
         if abs(lat) <= 90 and abs(lon) <= 180 and (lat or lon):
-            by, state = row[6].strip(), row[18].strip() if row[12] == 'US' else ''
+            by, country = row[6].strip(), row[12] if row[12] in ISO else ''
+            state = row[18].strip() if country == 'US' else ''
+            if state in OTHER:
+                state, country = '', OTHER[state]
             if embassy := EMBASSY.fullmatch(by):  # the name says which country it is in
                 by, where = embassy.groups()
             else:
                 if province := PROVINCE.fullmatch(by):
                     by, state = 'the province', province[1]
-                where = ', '.join(part for part in (state, row[12] if row[12] in ISO else '') if part)
+                where = ', '.join(part for part in (state, country) if part)
             places[row[0]] = {'name': row[3].strip(), 'place': where, 'by': by, 'lon': lon, 'lat': lat}
     found, top = {}, now.replace(minute=0, second=0, microsecond=0)
     for back in range(1, AGE + 1):  # the newest first. An hour is there about half an hour after its end, and late monitors are added to it for days
         hour = top - back * HOUR
         try:
             text = fetch(f'{AIRNOW}{hour:%Y/%Y%m%d}/HourlyData_{hour:%Y%m%d%H}.dat').decode('latin-1')
-        except OSError as error:
-            if back > 2:
-                failed(f'AirNow: {hour:%H} UTC', error)
-            continue
+        except (OSError, http.client.HTTPException) as error:
+            if isinstance(error, urllib.error.HTTPError) and error.code < 500:
+                continue  # it is not there yet
+            failed(f'AirNow: {hour:%H} UTC', error)
+            break  # or older hours could take the place of those that the last file has, and waiting for each could take too long
         for line in text.splitlines():
             row = line.split('|')
             if len(row) < 9 or row[5] not in NAMES or row[2] not in places:
@@ -133,10 +141,12 @@ def citizens(now, folder):
     ups, places, found = vectors(*(np.array([town[i] for town in towns]) for i in (1, 2))), {}, {}
     for (row, column), these in cells.items():
         x, y, some = float(lon[these].mean()), float(lat[these].mean()), len(these) > 1
-        alone = not checked[these].any()
-        id, near = f'{row * CELL:g} {column * CELL:g}', towns[away(ups, vectors(x, y)).argmin()][0]
+        alone, far = not checked[these].any(), away(ups, vectors(x, y))
+        if alone and far.min() > LOST:
+            continue
+        id, town = f'{row * CELL:g} {column * CELL:g}', towns[far.argmin()][0]
         places[id] = {
-            'name': f"{len(these)} sensor{'s' if some else ''} near {near}", 'place': collections.Counter(codes[i] for i in these).most_common(1)[0][0], 'lon': x, 'lat': y,
+            'name': f"{len(these)} sensor{'s' if some else ''} {'near' if far.min() < NEAR else f'{far.min():.0f} km from'} {town}", 'place': collections.Counter(codes[i] for i in these).most_common(1)[0][0], 'lon': x, 'lat': y,
             'by': f"volunteers{'. This is the median' if some else ''}{'. There are too few others nearby to check it against' if alone else ''}",
         }
         found[id, 'pm25'] = latest.replace(second=0) - HOUR, float(np.median(fine[these]))
@@ -258,6 +268,8 @@ def main(folder):
             all[kind].append((numbers[id], hour, value))
     if down == len(NETWORKS):
         sys.exit('no network answered')
+    if not monitors:
+        sys.exit(f"nothing recent from {' and '.join(gone)}")
     start = max(hour for rows in all.values() for _, hour, _ in rows)
     model, kinds = Model(folder), {}
     for kind, rows in all.items():
