@@ -110,11 +110,11 @@ const EXACT = `
  * Two moments of a field, blended, and smoothed between its points with a cubic B-spline, so that zooming in shows
  * no squares. Each moment is a part of the way from one map to another, and what is on them moves along: Moment in
  * forecast.js does the same. Places are longitudes and latitudes in radians. open() is 0 where the ground is higher
- * than `level` metres, and 1 elsewhere or when level is 0.
+ * than `level` metres, unless level is 0, and beyond the latitude where a model ends, up to which it fades out. It is 1 elsewhere.
  */
 const blend = smoothed => `
   uniform sampler2D before[3], after[3], ground; // the maps from and to, and how things move from the one to the other
-  uniform vec2 parts, lifts; // of the way, before and after, and how much stronger that makes precipitation
+  uniform vec2 parts, lifts, ends; // of the way, before and after, how much stronger that makes precipitation, and the latitudes where the models end
   uniform float mixed, shown, level;
   float raised; // how much stronger it is at the place that field() looked at
   ${smoothed}
@@ -141,15 +141,17 @@ const blend = smoothed => `
     return now;
   }
   float open(vec2 at) {
-    if (level <= 0.) return 1.;
+    vec2 inside = smoothstep(ends, ends + .05, at.yy);
+    float whole = mix(inside.x, inside.y, mixed);
+    if (level <= 0.) return whole;
     vec2 size = vec2(textureSize(ground, 0));
-    return 1. - smoothstep(level - 90., level + 90., texture2D(ground, point(at, size) / size).r);
+    return whole - whole * smoothstep(level - 90., level + 90., texture2D(ground, point(at, size) / size).r);
   }`;
 
 const NOTHING = new DataTexture(new Uint8Array(4), 1, 1); // for maps that are not needed, and where nothing moves
 NOTHING.needsUpdate = true;
 const uniforms = more => ({
-  before: { value: [NOTHING, NOTHING, NOTHING] }, after: { value: [NOTHING, NOTHING, NOTHING] }, parts: { value: new Vector2() }, lifts: { value: new Vector2() }, mixed: { value: 1 }, shown: { value: 0 },
+  before: { value: [NOTHING, NOTHING, NOTHING] }, after: { value: [NOTHING, NOTHING, NOTHING] }, parts: { value: new Vector2() }, lifts: { value: new Vector2() }, ends: { value: new Vector2() }, mixed: { value: 1 }, shown: { value: 0 },
   ground: { value: NOTHING }, level: { value: 0 }, ...more,
 });
 
@@ -159,6 +161,7 @@ export function draw({ material: { uniforms: u } }, { before, after, mixed }, gr
   u.parts.value.set(before.part, after.part);
   u.mixed.value = mixed;
   u.lifts.value.set(before.lift, after.lift);
+  u.ends.value.set(before.from.south, after.from.south);
   u.ground.value = ground?.from.map ?? NOTHING;
   u.level.value = ground ? level : 0;
 }

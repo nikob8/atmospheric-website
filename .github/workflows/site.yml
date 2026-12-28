@@ -83,6 +83,25 @@ jobs:
         with:
           path: site/data/aigfs
           key: aigfs-${{ hashFiles('site/data/aigfs/index.json') }}
+      # The same for the NGM of github.com/nikob8/NGM_Rebirth, which runs there every three hours. After GFS too, for the height of the ground.
+      - name: Start from the last forecast of the NGM
+        id: ngm
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@v5
+        with:
+          path: site/data/ngm
+          key: ngm-newest # no such key either
+          restore-keys: ngm-
+      - name: Fetch a new one, if there is one, of the NGM
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: timeout 3m /tmp/python/bin/python tools/update_ngm.py site/data/ngm || { rm -rf site/data/ngm/making; exit 1; }
+      - name: Keep that for the next time
+        if: ${{ !cancelled() && hashFiles('site/data/ngm/index.json') != '' && steps.ngm.outputs.cache-matched-key != format('ngm-{0}', hashFiles('site/data/ngm/index.json')) }}
+        uses: actions/cache/save@v5
+        with:
+          path: site/data/ngm
+          key: ngm-${{ hashFiles('site/data/ngm/index.json') }}
       # The same for NASA's forecasts: GEOS-FP comes twice a day with weather, dust and smoke, and GEOS-CF once with air quality.
       - name: Start from the last air forecasts
         id: air

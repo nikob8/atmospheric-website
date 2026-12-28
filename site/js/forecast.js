@@ -1,6 +1,6 @@
 // The forecast: which times it has, which one is showing, and the numbers for
 // it, from one weather model or from several at once. Each field is fetched when
-// it is first needed. The models have a map for every third hour. What is between
+// it is first needed. Most models have a map for every third hour. What is between
 // two of them is made here, for every hour, by moving both along the way the
 // weather goes. Weather stations have a table for every hour. weather.js draws all that, and timebar.js is the slider.
 
@@ -24,13 +24,14 @@ const LINES = /^(pressure|height|thickness)/; // calmer without raising their pe
 const TABLES = ['stations', 'sites']; // for weather stations, and not maps
 const NEXT = [-1, 1, 2, 3, 4, 5, 6, 7]; // the hours around the wanted one to have ready for the stations, whose tables are small. The card shows six of them, also after one step on
 
-// The models. id: the folder of their files, which tools/update_weather.py, update_aigfs.py, update_geos.py and update_aviation.py make and describe. kinds: the
-// fields that only they have. weather: whether they have all the others too, so that the reader can pick one of these models.
-// good: the hours after their start until a newer one is due.
+// The models. id: the folder of their files, which tools/update_weather.py, update_aigfs.py, update_geos.py, update_ngm.py and update_aviation.py make and describe. kinds: the
+// fields that only they have. weather: whether they have the others too, so that the reader can pick one of these models. NGM has only some of them, and only
+// north of the equator. good: the hours after their start until a newer one is due.
 const MODELS = [
   { id: 'gfs', name: 'GFS', kinds: [], weather: true, good: 14 },
   { id: 'aigfs', name: 'AIGFS', kinds: [], weather: true, good: 14 },
   { id: 'geos-fp', name: 'GEOS-FP', kinds: ['haze'], weather: true, good: 30 },
+  { id: 'ngm', name: 'NGM', kinds: [], weather: true, good: 8 },
   { id: 'geos-cf', name: 'GEOS-CF', kinds: ['pm25', 'ozone', 'no2', 'so2', 'co'], good: 38 },
   { id: 'aviation', name: 'GFS', kinds: ['', 10, 18, 24, 30, 34, 39].map(height => `turbulence${height}`).concat(['', 5, 10, 14, 18, 24].map(height => `icing${height}`), 'terrain'), good: 14 },
 ];
@@ -161,6 +162,9 @@ class Moment {
   }
 
   uses(field) { return [this.from, this.to, this.motion].includes(field); }
+
+  /** Whether the model has a latitude, in radians. */
+  covers(lat) { return lat >= this.from.south; }
 }
 
 /**
@@ -215,6 +219,7 @@ class Model {
 
 export class Forecast {
   kinds = new Set();   // the kinds of field now wanted
+  vital = [];          // those of them without which there is nothing to see. Where the picked model does not have them, another one stands in
   cache = new Map();   // by file name: a Field, or its state while there is none
   times = [];          // every hour that all the models in use have, in milliseconds
   first = 0;           // the time nearest now, and the last to offer
@@ -236,14 +241,17 @@ export class Forecast {
     this.source = this.weather;
   }
 
-  /** The model to take the weather from: the one that was picked, or another one when that has none. */
+  /** Whether a model has weather to show, and all that is vital now, as far as it is not from a model of its own. */
+  fits(model) { return model.able && this.vital.every(kind => model.index.fields[kind] || this.owner(kind, model) !== model); }
+
+  /** The model to take the weather from: the one that was picked, or another one when that has none, or not what is wanted now. */
   get weather() {
-    const { picked } = this;
-    return picked.able || !picked.index && !picked.feed.failed ? picked : this.choice.find(model => model.able) ?? picked;
+    const { picked, choice } = this;
+    return this.fits(picked) || !picked.index && !picked.feed.failed ? picked : choice.find(model => this.fits(model)) ?? (picked.able ? picked : choice.find(model => model.able) ?? picked);
   }
 
-  /** The model that a kind of field is from. */
-  owner(kind) { return this.models.find(model => model.kinds.includes(kind)) ?? this.weather; }
+  /** The model that a kind of field is from, when the weather is from the one that is given. */
+  owner(kind, weather = this.weather) { return this.models.find(model => model.kinds.includes(kind)) ?? weather; }
 
   /** Whether a model has something that is wanted. */
   used(model) { return [...this.kinds].some(kind => this.owner(kind) === model); }
@@ -251,11 +259,11 @@ export class Forecast {
   /** Whether some weather is wanted, and not only what one of the models has. */
   get weathered() { return [...this.kinds].some(kind => !this.models.some(model => model.kinds.includes(kind))); }
 
-  /** Take the weather from another model. What is showing stays until that is here. Without an id, from the next one that has any. */
+  /** Take the weather from another model. What is showing stays until that is here. Without an id, from the next one that has what is wanted now. */
   pick(id) {
     const { choice } = this, at = choice.indexOf(this.weather);
-    const next = id ? choice.find(model => model.id === id) : [...choice.slice(at + 1), ...choice.slice(0, at)].find(model => model.able);
-    if (!next?.able) return;
+    const next = id ? choice.find(model => model.id === id) : [...choice.slice(at + 1), ...choice.slice(0, at)].find(model => this.fits(model));
+    if (!next || !this.fits(next)) return;
     this.picked = next;
     memory.set('localStorage', 'globe.model', next.id);
     this.align();
@@ -394,8 +402,17 @@ export class Forecast {
   /** Whether a model in use has no map of its own for the wanted time, so that it is made from those before and after. */
   get filled() { return [...this.kinds].some(kind => kind !== 'sites' && this.owner(kind).usable && !this.owner(kind).made(kind, this.times[this.wanted])); }
 
-  /** Whether the last try to fetch the wanted time failed. A model without a forecast does not count: the menu says so, and the others go on. */
-  get failed() { return this.usable && [...this.kinds].some(kind => this.owner(kind).usable && this.broken(kind, this.times[this.wanted])); }
+  /**
+   * Whether the last try to fetch the wanted time failed. A model without a forecast does not count: the menu says so, and the others go on. Nor
+   * does what a model never has and the reader can do without.
+   */
+  get failed() {
+    const spare = kind => !this.vital.includes(kind) && !this.owner(kind).index.fields[kind];
+    return this.usable && [...this.kinds].some(kind => this.owner(kind).usable && !spare(kind) && this.broken(kind, this.times[this.wanted]));
+  }
+
+  /** How many hours it is from one map to the next, in the model in use that has the most of them. */
+  get stride() { return Math.min(...this.models.filter(model => this.used(model) && model.usable).map(({ index: { hours: [first, second] } }) => second - first)); }
 
   /** Whether nothing shows yet, and something may still arrive. */
   get coming() {
@@ -419,7 +436,7 @@ export class Forecast {
       if (isHere(had)) had.used = now;
       if (had && !(now > had.retry)) continue;
       const table = TABLES.includes(kind) && { width: model.index.stations.count, height: 1, table: true };
-      const shape = { ...model.index.fields[kind], ...table, sharp: !LINES.test(kind) && !['ground', 'terrain'].includes(kind), kinds: kind === 'precipitation' && NONE };
+      const shape = { ...model.index.fields[kind], ...table, south: (model.index.south ?? -90) * DEGREE, sharp: !LINES.test(kind) && !['ground', 'terrain'].includes(kind), kinds: kind === 'precipitation' && NONE };
       const loading = { failed: had?.failed, busy: time };
       const here = () => this.cache.get(name) === loading; // still wanted
       this.cache.set(name, loading);
@@ -455,7 +472,7 @@ export class Forecast {
     const settled = performance.now() - (this.moved ?? -1e9);
     if (settled >= SETTLE || this.playing) this.load(this.times[this.wanted]);
     else setTimeout(this.changed, SETTLE - settled + 1); // do not fetch every time the slider passes
-    if (this.playing) for (const ahead of [3, 6, 9]) this.load(this.times[Math.min(this.last, this.wanted + ahead)]);
+    if (this.playing) for (const ahead of [1, 2, 3]) this.load(this.times[Math.min(this.last, this.wanted + ahead * this.stride)]);
     if (this.kinds.has('stations') && (settled >= SETTLE || this.playing)) for (const by of NEXT) this.load(this.times[Math.min(this.last, Math.max(this.first, this.wanted + by))], ['stations']);
     const next = this.mixed < 1 ? this.mixed + dt / (this.playing ? PACE : FADE) : 1;
     this.mixed = Math.min(1, next);
@@ -555,20 +572,26 @@ export class Forecast {
       .filter((one, i, all) => one.weather || !all.some((other, k) => other.name === one.name && other.start === one.start && (other.weather || k < i))); // two may be from one run
   }
 
-  /** For the picker: the models to take the weather from, each as { id, name, able }, and which one it is. Or null without weather. */
-  get choices() { return this.weathered ? { options: this.choice.map(({ id, name, able }) => ({ id, name, able })), picked: this.weather.id } : null; }
+  /** For the picker: the models to take the weather from, each as { id, name, missing }, where missing says why it cannot be picked now, and which one it is. Or null without weather. */
+  get choices() {
+    const missing = model => this.fits(model) ? '' : model.able ? `${model.name} does not have this layer` : `${model.name} is not available right now`;
+    return this.weathered ? { options: this.choice.map(model => ({ id: model.id, name: model.name, missing: missing(model) })), picked: this.weather.id } : null;
+  }
+
+  /** The model that is showing something that it does not have at a place, because it ends before that, or undefined. */
+  beyond({ lat }) { return Object.values(this.shown?.fields ?? {}).find(moment => moment && !moment.covers(lat))?.from.model; }
 
   /** The values of a kind at a place, at the time showing. Or null. */
   at(kind, { lon, lat }) {
     const moment = this.shown?.fields[kind];
-    return moment ? Array.from({ length: moment.from.parts }, (_, i) => moment.at(lon, lat, i)) : null;
+    return moment?.covers(lat) ? Array.from({ length: moment.from.parts }, (_, i) => moment.at(lon, lat, i)) : null;
   }
 
   /** For the menu: how old the forecast with a kind of field is, while that is on. Without a kind, the one of the weather. */
   note(kind) {
     if (kind ? !this.kinds.has(kind) : !this.weathered) return '';
     const { name, index, feed, usable } = kind ? this.owner(kind) : this.weather;
-    if (!kind && this.weather !== this.picked) return `${this.picked.name} is not available right now. ${name} forecast from ${clock(feed.updated)}`;
+    if (!kind && this.weather !== this.picked) return `${this.picked.name} ${this.picked.able ? 'does not have all of this' : 'is not available right now'}. ${name} forecast from ${clock(feed.updated)}`;
     if (!index) return feed.failed ? 'Not available right now' : 'Loading';
     const made = clock(feed.updated);
     return usable ? `${feed.fresh ? '' : 'Older '}${name} forecast from ${made}` : `No current forecast. The last is from ${made}`;
