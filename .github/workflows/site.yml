@@ -17,7 +17,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 54
+    timeout-minutes: 57
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
@@ -27,7 +27,7 @@ jobs:
         id: pages
       - name: Start from the live files the site has now, in case a source is down
         run: |
-          for file in fires cyclones stations pilot-reports flight-warnings us-warnings us-watches clouds clouds-past unusual unusual-work; do
+          for file in fires cyclones stations monitors pilot-reports flight-warnings us-warnings us-watches clouds clouds-past unusual unusual-work; do
             curl -sfL "${{ steps.pages.outputs.base_url }}/data/$file.json" -o "/tmp/$file.json" && mv "/tmp/$file.json" "site/data/$file.json" || true
           done
       - name: Fetch new ones
@@ -106,6 +106,11 @@ jobs:
             site/data/geos-fp
             site/data/geos-cf
           key: geos-${{ hashFiles('site/data/geos-*/index.json') }}
+      # After NASA's forecasts, because the file also says what the model has where there is a monitor.
+      - name: Fetch what air quality monitors measure
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: /tmp/python/bin/python tools/update_monitors.py site/data
       # The same for turbulence and icing, which are worked out from each new forecast of GFS.
       - name: Start from the last turbulence and icing
         id: aviation

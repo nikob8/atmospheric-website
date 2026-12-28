@@ -26,7 +26,8 @@ export class Timebar {
 
   refresh() {
     const { forecast } = this.weather, show = this.weather.on && forecast.usable, slider = $('time-slider');
-    const key = (show ? this.weather.key : null) ?? this.radar.key, levels = show ? this.weather.levels : null, sources = show ? forecast.sources : [], models = show ? forecast.choices : null, was = this.layout;
+    const said = show || this.weather.measured; // the monitors of the air have a key and a picker without a forecast too
+    const key = (said ? this.weather.key : null) ?? this.radar.key, levels = said ? this.weather.levels : null, sources = show ? forecast.sources : [], models = show ? forecast.choices : null, was = this.layout;
     this.layout = JSON.stringify([show, key, levels, sources, models]);
     if (this.layout !== was) {
       $('time').hidden = !show;
