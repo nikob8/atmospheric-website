@@ -3,7 +3,7 @@
 An interactive black Earth with the clouds of the past five hours as satellites see them, the rain and snow that
 radars saw in the past two hours, city lights at night, live cyclones, fires, weather stations, and US weather warnings and
 watches, red circles where the weather is [extreme for the place](#how-unusual-weather-is-found), a
-five-day weather forecast, and forecasts of dust, smoke and air quality. Cities and US counties appear as you zoom in.
+five-day weather forecast, forecasts of dust, smoke and air quality, and [turbulence and icing](#how-turbulence-and-icing-are-worked-out) for aircraft, with what pilots report. Cities and US counties appear as you zoom in.
 Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
 
 Every visit and every refresh opens the same way: the whole globe, turning slowly, with the clouds, the radar and the red circles. Of what
@@ -14,9 +14,10 @@ browsers block modules opened from disk:
 
     python3 tools/update_events.py site/data
     python3 tools/update_stations.py site/data
+    python3 tools/update_pilots.py site/data
     python3 -m http.server --directory site
 
-Then open http://localhost:8000. For the clouds, the weather and air layers and all of the warnings and watches, also
+Then open http://localhost:8000. For the clouds, the weather and air layers, turbulence and icing, and all of the US warnings and watches, also
 fetch those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
 
     python3 -m venv .venv
@@ -25,6 +26,7 @@ fetch those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
     .venv/bin/python tools/update_weather.py site/data/gfs
     .venv/bin/python tools/update_aigfs.py site/data/aigfs
     .venv/bin/python tools/update_geos.py site/data
+    .venv/bin/python tools/update_aviation.py site/data/aviation
     .venv/bin/python tools/update_alerts.py site/data
     .venv/bin/python tools/update_unusual.py site/data
 
@@ -33,7 +35,7 @@ On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 ## How it stays live
 
 `.github/workflows/site.yml` runs on GitHub. An outside timer starts it every 30 minutes, because GitHub's own schedule
-comes only every few hours. It fetches new clouds, fires, cyclones, reports of weather stations, US warnings and watches, and news of unusual weather, and publishes the site to GitHub Pages. If a
+comes only every few hours. It fetches new clouds, fires, cyclones, reports of weather stations and pilots, warnings for aircraft, US warnings and watches, and news of unusual weather, and publishes the site to GitHub Pages. If a
 source is down, the site keeps what it last said, and the menu shows how old it is. US warnings for tornadoes,
 thunderstorms, floods and snow squalls change by the minute, and there is a new radar picture every ten minutes, so
 the page looks for those itself, every three minutes, and for the list of tornado and severe thunderstorm watches
@@ -60,7 +62,7 @@ on again, open Actions, choose Backup timer, and press Enable workflow.
 The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
 00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
 hour. The job downloads only the fields the globe shows, about 870 MB, and shrinks them to 113 MB. The
-site holds the last two forecasts of each model, about 720 MB with everything else, and GitHub Pages allows 1 GB. A map is
+site holds the last two forecasts of each model, about 770 MB with everything else, and GitHub Pages allows 1 GB. A map is
 90 to 450 kB for each layer, and the page fetches only those it needs: one, or for an hour in between the two around it. No server is needed for this. GitHub Pages is meant for up to
 100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
 
@@ -80,8 +82,11 @@ job downloads 1.1 to 1.3 GB and 230 MB, and shrinks them to about 110 and 32 MB.
 stay away for a day. The site then keeps the last one and says how old it is, and the job fails only when one is three days old.
 `MODELS` in `tools/update_geos.py` has the addresses.
 
+Turbulence and icing are worked out from each new forecast of GFS, from other files of it that have a point every half degree. The job downloads another 870 MB for them, which takes
+about half a minute with the rest of the work, and makes 23 MB of it.
+
 A new version of GFS is planned for late 2027, and NOAA has said that its folders and file names will
-change. `FILE` in `tools/update_weather.py` is what to change then. Until that is done, the site keeps
+change. `FILE` in `tools/update_weather.py` and in `tools/update_aviation.py` is what to change then. Until that is done, the site keeps
 the last forecast, says that it is old, and the job fails. The clouds need GFS
 too, to know how warm the ground is, and disappear after a day without it. AIGFS needs the run of GFS that started at the same
 time, for the height of the ground and the type of precipitation, and keeps its last forecast until there is one.
@@ -98,6 +103,10 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | Thickness | The same, the height of 500 mb less that of 1000 mb | A dashed line every 60 m, numbered in tens of metres (dam). The colder the air, the thinner the layer: near sea level, rain often turns into snow around 540, the last blue line. Over high land, 1000 mb is far under the ground and the model makes up the air down there, so the lines are smoothed more. |
 | Dust and smoke | [NASA GEOS-FP](https://gmao.gsfc.nasa.gov/gmao-products/geos-fp/), a point every 25 to 35 km | Every hour, up to 5 days ahead, but only 4 for some hours each day. Every third hour is a map of the model, and those between are blended. An experimental forecast. Optical depth counts all the dust or smoke from the ground up: 0.1 is a thin veil, and 1 takes 63% out of the direct light of a sun overhead. So it can be high up, with clean air at the ground. Smoke is what the model calls brown carbon, from fires. The soot and haze of cities are not in it. |
 | Air quality | [NASA GEOS-CF](https://gmao.gsfc.nasa.gov/gmao-products/geos-cf/), a point every 28 km | Every hour, 3.5 to 4.5 days ahead. Every third hour is a map of the model, and those between are blended. An experimental forecast of the lowest 130 m of the air, at that moment. A point is the mean of a whole area, so a busy street is worse. PM2.5 is all particles under 2.5 micrometres, and that includes desert dust and sea salt. NASA found PM2.5 about 15% too high on average, more so in winter, and the ozone peaks over the US [about 10 ppb too high](https://gmao.gsfc.nasa.gov/science-snapshots/improved-atmospheric-composition-forecasting-in-geos-cf-version-2/). The card gives the [US standard](https://www.epa.gov/criteria-air-pollutants/naaqs-table) for scale, which is for an average over hours or a day and not for one moment. |
+| Turbulence | Worked out by `tools/update_aviation.py` from [NOAA GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/), a point every 56 km | The whole world, every hour, from now to 5 days ahead, at six heights from 10,000 to 39,000 ft (3 to 12 km), which are marked in thousands of feet (kft), or the most at any height between those. This is turbulence near jet streams, fronts and mountains. That in and close to thunderstorms is not included, and neither are the bumps near the ground on a sunny or windy day. Light, moderate and severe are as a midsize airliner feels it. A small aircraft feels more. See [how it is worked out, and how good it is](#how-turbulence-and-icing-are-worked-out). |
+| Icing | The same | How likely it is that ice forms on an aircraft, at five heights from 5,000 to 24,000 ft (1.5 to 7 km), or the most at any height up to 27,000 ft. It does not say how much ice: that depends on drops that the model does not have. |
+| Reported turbulence | [Aviation Weather Center](https://aviationweather.gov/data/pirep/) of the US National Weather Service: what pilots report (PIREP and AIREP) | Comes on with Turbulence. The last three hours, nearly all over the US and on flights over the North Atlantic: the source has few from elsewhere. One peak is light, one with two feet is moderate, and two are severe. One foot is between two of those, and a small ring is no turbulence. Reports from more than 4,000 ft above or below the map on the globe are faint, and from close by the height is beside them, in thousands of feet. With a forecast for more than two hours from now they are hidden. The card has the report itself too, and the type of the aircraft. |
+| Warnings for aircraft | The same: the SIGMETs that the weather offices of the world issue | Severe turbulence in red and severe icing in light blue, each until it ends, which is after four hours at most. Those for thunderstorms, volcanic ash and tropical cyclones are left out. When a warning also says where the turbulence or ice will be later, only the place for now is shown. |
 | Clouds | [NOAA GMGSI](https://registry.opendata.aws/noaa-gmgsi/), all the weather satellites over the equator in one infrared picture, a point every 8 km | One an hour, about 40 minutes after the hour. Works by day and night. Clouds are what looks colder than the ground should be by GFS, so low cloud and fog, which are nearly as warm, show faintly or not at all. Nothing is seen near the poles. A picture older than a day is not shown. |
 | Moving clouds | The same, the last five hours in a loop | The pictures are an hour apart. In between, the page moves the clouds the way they went from one picture to the next, so those moments are filled in, not seen. A cloud that grows or fades on the spot does so gradually. About 4 MB to fetch, once an hour. |
 | Radar | [RainViewer](https://www.rainviewer.com/api.html), which joins the public weather radars of the world into one picture every 10 minutes | Where there are no radars, as in most of Africa, on the oceans and near the poles, rain does not show. The faintly lighter areas are the ones with radars, from a map that RainViewer does not update often. A point every 10 to 20 km on the whole globe, and down to 1 km from close by. In dBZ, the strength of the echo: birds, hills and wind farms can echo too. RainViewer tells snow from rain, and what lies between is taken for a mixture. While Radar is on, the night lights are hidden. |
@@ -152,11 +161,12 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
   warnings and watches share: their colours, their outlines and what the card says
 - `site/js/unusual.js`: the red circles and what their cards say. `pulses.js` draws the circles
 - `site/js/stations.js`: the weather stations. `station-draw.js` draws one, and puts the letters of a METAR into words
+- `site/js/pilots.js`: what pilots report about turbulence. `flight-warnings.js` has the warnings for aircraft, and `flight-draw.js` the signs of both
 - `site/js/radar.js`: the radar layer. `radar-tiles.js` fetches its pictures and turns their colours back into numbers
 - `site/js/clouds.js`, `nightlights.js`: pictures of the whole Earth, drawn with `picture.js`
 - `site/js/player.js`: the player of the radar, with its bar and buttons
 - `site/js/film.js`: the clock of a loop of the past hours, which the clouds and the radar have, and how to stop it
-- `site/js/weather.js`: the weather and air layers and their levels. `weather-draw.js` has their colours and lines,
+- `site/js/weather.js`: the weather and air layers, turbulence and icing, and their levels. `weather-draw.js` has their colours and lines,
   `forecast.js` their data, from which model it is, the time that is showing, and what is between two maps, `field-build.js` unpacks a file, `ramp.js` holds a
   colour scale, `streaks.js` draws the moving wind, and `timebar.js` is the time slider with the picker for
   the model and the start of each run, the key to the colours and the picker for a level
@@ -164,12 +174,14 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
 - `tools/update_stations.py`: fetches the reports of the weather stations, and says from which zoom each shows
+- `tools/update_pilots.py`: fetches the reports of pilots and the warnings for aircraft
 - `tools/update_alerts.py`: fetches the counties and rivers of the US weather warnings and watches, and joins them
 - `tools/update_clouds.py`: fetches the satellite pictures of the last hours, and finds the clouds in them and how they move
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it. `tools/motion.py` finds how the weather moves from one map to the next
 - `tools/update_aigfs.py`: does the same for the weather of AIGFS, and makes a map halfway between every two that it has. `tools/precipitation_type.py` works out for it whether rain, snow, freezing rain or
   ice pellets fall
 - `tools/update_geos.py`: does the same for the forecasts of dust, smoke and air quality, and for the weather of GEOS-FP
+- `tools/update_aviation.py`: works out turbulence and icing from GFS
 - `tools/update_unusual.py`: looks for unusual weather. `tools/unusual.py` has the rules for what is extreme, `tools/normals.py` reads what is normal,
   and `tools/news.py` finds the headlines
 - `tools/timer.gs`: the outside timer that starts all of these every 30 minutes, described above
@@ -192,7 +204,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 Call `changed()` whenever something should be drawn again. Nothing is drawn while nothing changes.
 
 Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 daylight, 1.5 clouds, 1.7 radar, 2 to 4 fields, 5 grid,
-9 to 13 outlines, 20 points, just above 20 watches and then warnings, 21 storm tracks, 22 the red circles. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
+9 to 13 outlines, 20 points, just above 20 the warnings for aircraft, watches and then warnings, 21 storm tracks, 22 the red circles. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
 
 - **A field on a latitude and longitude grid**, such as a weather model, is a `surface()` with the
   data as a texture. Its shader gets the point on the Earth for every pixel, poles included.
@@ -260,13 +272,50 @@ So three to five days ahead, a circle means that something extreme is likely, no
 `tools/normals/` has all this in 12 MB, which is not part of the site. `tools/build_normals.py` makes it, and should run once a year, with later dates in it, and also some months after a new version of GFS,
 because that makes other mistakes. Of the site, the unusual weather takes up less than 0.2 MB.
 
+## How turbulence and icing are worked out
+
+The World Area Forecast Centres in London and Washington make worldwide maps of turbulence and icing, but only for airlines and weather services that are approved for them. NOAA's own maps are open, but only for the US and its surroundings. So
+`tools/update_aviation.py` works both out from GFS, for the whole world.
+
+**Turbulence** that shakes an aircraft is far too small for GFS, but the places where it comes from are not. The way is that of NOAA's
+[Graphical Turbulence Guidance](https://doi.org/10.1175/JAMC-D-16-0205.1). Four signs of it are taken from the wind, the temperature and the height of 13 pressure levels: how much the wind differs from place to place, by itself and
+where the wind also changes quickly with height, how much the air spreads or gathers there, and how far the wind is from its balance with the pressure. Each is counted from what is usual on the whole globe, in units
+of how much it varies, and their mean is given the spread of what aircraft have measured. That makes it an eddy dissipation rate (EDR), the international measure of turbulence, which does not depend on the aircraft. For a midsize airliner,
+light begins at 0.15, moderate at 0.22 and severe at 0.34 ([Sharman and others, 2014](https://doi.org/10.1175/JAMC-D-13-0329.1)).
+
+**Icing** needs drops of water that are colder than 0 °C and not yet frozen. So the likelihood is highest from −6 to −16 °C, and falls to nothing at 1.5 °C and at −40 °C. It also needs air that is close to saturated, and rising
+air makes it up to twice as likely as sinking air. This is a simpler form of the way that NOAA has for GFS, with limits that fit the reports of pilots better.
+
+The signs and limits were chosen with 44,000 reports of pilots from 48 days of 2025 and 2026. The test is with 24 other days, the 13th of every month, at 18 UTC. The number is how often, of a pair of reports, the map has more
+of it at the place of the one with it than at the place of the one without: 100% is always, and 50% is chance.
+
+| Hours ahead | 6 | 30 | 54 | 78 | 102 | 126 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Moderate turbulence or none, above 20,000 ft, 2,107 reports | 81% | 79% | 78% | 72% | 69% | 67% |
+| The same from 9,000 to 20,000 ft, 829 reports | 77% | 77% | 77% | 77% | 73% | 73% |
+| Ice or none, under 27,000 ft, 2,099 reports | 78% | 75% | 75% | 72% | 70% | 66% |
+
+And this is what pilots above 20,000 ft said about turbulence on those 24 days, by the colour of the map for 6 hours ahead. Pilots tell of rough air more often than of smooth air, so there is less turbulence than this in all:
+
+| On the map | Reports | Smooth | Light | Moderate or more |
+| --- | --- | --- | --- | --- |
+| Black | 2,663 | 36% | 50% | 13% |
+| The darkest colour | 1,024 | 15% | 58% | 27% |
+| Light | 411 | 10% | 51% | 39% |
+| Moderate or severe | 92 | 1% | 41% | 58% |
+
+So the map shows where turbulence is more likely, not where it is. On one more day, 27 December 2026, it was compared with NOAA's maps for the US, which have a point every 3 km. For turbulence the two were
+about equally good: 81% here and 78% there above 20,000 ft with 843 reports, and 69% for both below. For icing NOAA's map was better: 73% against 68%. One day is little, and nearly all of the reports are from the US, so how good the maps are elsewhere is not known.
+
+More detail does not help: with the points of GFS that are twice as close, the signs were no better at telling rough air from smooth.
+
 ## How the hours in between are made
 
 Mixing two maps shows a storm twice and half as strong, at the place that it left and at the one that it goes to. So the maps are moved first. `tools/motion.py`
 follows the vorticity at 850, 700, 500 and 300 mb from each map to the next, and writes how far things move, a point every 3 degrees and up to 5 kB for each
 level. For an hour in between, the page moves the map before along by its part of the way, moves the map after back by the rest, and mixes the two. Pressure, thickness
 and precipitation go with 850 mb, and the wind at 200 mb with 300. The wind near the ground goes with 850 mb too, but only at sea: at a coast, the strong wind of the open water would
-move onto the land. Temperature near the ground, dust, smoke and air quality are mixed without moving, because the ground does not move. While the forecast plays, the weather moves on in the same way, and does not jump from hour to hour.
+move onto the land. Turbulence and icing go with 700 mb up to 10,000 ft, with 500 mb up to 24,000 ft and with 300 mb above. Temperature near the ground, dust, smoke and air quality are mixed without moving, because the ground does not move. While the forecast plays, the weather moves on in the same way, and does not jump from hour to hour.
 
 GFS has real maps for every hour, so this can be checked. For four such hours, two of them about 2 days ahead and two 4 days ahead, the page is off by:
 
@@ -332,7 +381,8 @@ the time, against 86% for that of GFS, and they find 39% of the freezing rain an
   Linear Lat Lon Grid", version 2, NASA VIIRS Land Science Investigator-led Processing System, from the
   LAADS archive centre, https://doi.org/10.5067/VIIRS/VJ146A4.002, open data, resized and with its
   brightness changed. NASA does not endorse this site.
-- Weather stations: reports collected by the Aviation Weather Center of NOAA's National Weather Service, public domain, accessed from
+- Turbulence and icing: worked out from NOAA's Global Forecast System. The way is that of [Sharman and Pearson (2017)](https://doi.org/10.1175/JAMC-D-16-0205.1) and of NOAA's icing potential for GFS.
+- Weather stations, reports of pilots and warnings for aircraft: collected by the Aviation Weather Center of NOAA's National Weather Service, public domain, accessed from
   https://aviationweather.gov/data/api/. NOAA does not endorse this site.
 - Radar: weather data by [RainViewer](https://www.rainviewer.com/). Its free service is for personal and educational use,
   must be credited with a link, and may stop at any time. A site that earns money needs an agreement with them, or another

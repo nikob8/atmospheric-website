@@ -67,6 +67,7 @@ export class Timebar {
       bar.style.background = css;
       return [bar, make('span', name ?? key.unit)];
     });
+    $('key').classList.toggle('wordy', !!key.wordy);
     $('key').replaceChildren(...rows, marks, make('span', named ? key.unit : ''));
     if (key.credit) $('key').append(make('a', key.credit.text, { href: key.credit.url, target: '_blank', rel: 'noopener' }));
   }

@@ -27,7 +27,7 @@ jobs:
         id: pages
       - name: Start from the live files the site has now, in case a source is down
         run: |
-          for file in fires cyclones stations us-warnings us-watches clouds clouds-past unusual unusual-work; do
+          for file in fires cyclones stations pilot-reports flight-warnings us-warnings us-watches clouds clouds-past unusual unusual-work; do
             curl -sfL "${{ steps.pages.outputs.base_url }}/data/$file.json" -o "/tmp/$file.json" && mv "/tmp/$file.json" "site/data/$file.json" || true
           done
       - name: Fetch new ones
@@ -37,6 +37,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 3
         run: python3 tools/update_stations.py site/data
+      - name: Fetch the reports of pilots and the warnings for aircraft
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: python3 tools/update_pilots.py site/data
       # A weather forecast takes a while to make and lasts six hours, so it is kept between runs.
       - name: Start from the last weather forecast
         id: weather
@@ -102,6 +106,25 @@ jobs:
             site/data/geos-fp
             site/data/geos-cf
           key: geos-${{ hashFiles('site/data/geos-*/index.json') }}
+      # The same for turbulence and icing, which are worked out from each new forecast of GFS.
+      - name: Start from the last turbulence and icing
+        id: aviation
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@v5
+        with:
+          path: site/data/aviation
+          key: aviation-newest # no such key either
+          restore-keys: aviation-
+      - name: Work out new ones, if there is a new forecast
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: timeout 4m /tmp/python/bin/python tools/update_aviation.py site/data/aviation || { rm -rf site/data/aviation/making; exit 1; }
+      - name: Keep these for the next time
+        if: ${{ !cancelled() && hashFiles('site/data/aviation/index.json') != '' && steps.aviation.outputs.cache-matched-key != format('aviation-{0}', hashFiles('site/data/aviation/index.json')) }}
+        uses: actions/cache/save@v5
+        with:
+          path: site/data/aviation
+          key: aviation-${{ hashFiles('site/data/aviation/index.json') }}
       - name: Fetch the newest clouds
         if: ${{ !cancelled() }}
         timeout-minutes: 3

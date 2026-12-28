@@ -8,7 +8,7 @@ const INK = '#dfe5ea';
 const COLORS = { rain: '#92cc68', snow: '#b2dafa', ice: '#f66896', pellets: '#ba9cf8', thunder: '#ffd14d', tornado: '#ff5257', dim: '#b3ab97' };
 
 /** Draw twice: a black edge first, and then the lines themselves. */
-function twice(pen, color, width, draw) {
+export function twice(pen, color, width, draw) {
   for (const [ink, wide] of [['#000', width + EDGE], [color, width]]) {
     pen.strokeStyle = pen.fillStyle = ink;
     pen.lineWidth = wide;
