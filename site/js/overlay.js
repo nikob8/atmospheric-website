@@ -33,11 +33,11 @@ export class Overlay {
   }
 }
 
-/** The item drawn nearest to a screen position, within reach pixels of it. Items have a lon and lat. */
+/** The item drawn nearest to a screen position, within reach pixels of it: { item, away }, or undefined. Items have a lon and lat. */
 export const nearest = (items, [x, y], view, reach) => items
   .map(item => ({ item, at: view.project(item.lon, item.lat) })).filter(({ at }) => at.facing > .05)
   .map(({ item, at }) => ({ item, away: Math.hypot(at.x - x, at.y - y) })).filter(o => o.away < reach + 6)
-  .sort((a, b) => a.away - b.away)[0]?.item;
+  .sort((a, b) => a.away - b.away)[0];
 
 /** Text with a black edge, so that lines beneath it do not run through the letters. */
 export function write(pen, text, x, y, color) {

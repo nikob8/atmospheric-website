@@ -117,6 +117,14 @@ export class Weather {
     this.changed();
   }
 
+  /** Go to the wind near the ground, if it is at another level. That is not remembered for the next visit. */
+  land() {
+    const { wind } = this.layers;
+    wind.level = '';
+    if (!wind.on) wind.showing = '';
+    this.need();
+  }
+
   /** What a layer says in the menu about its level. */
   where(id) { return about(this.layers[id].level); }
 

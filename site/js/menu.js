@@ -2,6 +2,8 @@
 // Everything shown here is set as text, never as markup, because part of it
 // comes from other people's feeds.
 
+import { ago } from './feed.js';
+
 const $ = id => document.getElementById(id);
 const make = (tag, text = '', props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
 
@@ -108,7 +110,10 @@ export class Card {
     });
   }
 
-  /** ask: a function that returns { title, lines, link }, or null when there is nothing (more) to say. Or null, to close. */
+  /**
+   * ask: a function that returns { title, lines, link }, or null when there is nothing (more) to say. Or null, to close. It may
+   * also have links, a list of { text, by, at, url } to read more, and action, { text, go }, for a button.
+   */
   show(ask) {
     this.ask = ask;
     this.shown = null;
@@ -117,14 +122,27 @@ export class Card {
 
   /** Ask again, so that an open card never shows something that is over. */
   refresh() {
-    const about = this.ask?.(), key = JSON.stringify(about ?? null);
-    if (key === this.shown || !about && $('card').hidden) return;
+    const about = this.ask?.(), key = JSON.stringify(about ?? null), read = (about?.links ?? []).filter(({ url }) => /^https?:\/\//.test(url));
+    if (about?.action) $('card-action').onclick = about.action.go;
+    if (key === this.shown) { // keep keyboard focus where it is
+      if (about) $('card-lines').querySelectorAll('small').forEach((age, i) => { age.textContent = `${read[i].by}, ${ago(read[i].at)}`; });
+      return;
+    }
+    if (!about && $('card').hidden) return;
     this.shown = key;
     $('card').hidden = !about;
     if (about) {
       $('card-title').textContent = about.title;
-      $('card-lines').replaceChildren(...about.lines.map(line => make('p', line)));
       const safe = about.link?.url.startsWith('https://');
+      $('card-lines').replaceChildren(...about.lines.map(line => make('p', line)), ...read.map(({ text, by, at, url }) => {
+        const item = make('p', '', { className: 'news' }), age = make('small', `${by}, ${ago(at)}`);
+        age.setAttribute('aria-live', 'off'); // it changes every minute
+        item.append(make('a', text, { href: url, target: '_blank', rel: 'noopener' }), age);
+        return item;
+      }));
+      $('card-lines').classList.toggle('report', !!about.links);
+      $('card-action').hidden = !about.action;
+      if (about.action) $('card-action').textContent = about.action.text;
       $('card-link').hidden = !safe;
       if (safe) { $('card-link').textContent = about.link.text; $('card-link').href = about.link.url; }
     }

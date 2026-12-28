@@ -8,7 +8,8 @@ import { ClampToEdgeWrapping, DataTexture, HalfFloatType, LinearFilter, RGBAForm
 import { Feed, clock } from './feed.js';
 import { memory } from './memory.js';
 
-const HOUR = 3600000, AHEAD = 120 * HOUR, DEGREE = Math.PI / 180;
+const HOUR = 3600000, DEGREE = Math.PI / 180;
+export const AHEAD = 120 * HOUR; // how far the slider goes
 const FADE = .25;  // seconds from one time to the next
 const PACE = .15;  // the same while playing
 const KEEP = 120;  // megabytes of fields to keep ready, more than one moment of anything needs while playing
@@ -234,6 +235,14 @@ export class Forecast {
     this.align();
     this.expect();
     this.changed();
+  }
+
+  /** Go to a time of a model, now or when that arrives. The model is not remembered for the next visit. */
+  look(id, time) {
+    this.picked = this.choice.find(model => model.id === id);
+    this.asked = time;
+    this.align();
+    if (this.times.length && (this.picked.able || this.weather !== this.picked)) this.go(this.nearest(time)); // or else align() does, once it is here
   }
 
   /** A model has its first forecast, or again a newer one. What is showing stays until that can take over. */

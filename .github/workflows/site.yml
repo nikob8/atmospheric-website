@@ -17,7 +17,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 38
+    timeout-minutes: 42
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
@@ -27,7 +27,7 @@ jobs:
         id: pages
       - name: Start from the live files the site has now, in case a source is down
         run: |
-          for file in fires cyclones us-warnings us-watches clouds clouds-past; do
+          for file in fires cyclones us-warnings us-watches clouds clouds-past unusual unusual-work; do
             curl -sfL "${{ steps.pages.outputs.base_url }}/data/$file.json" -o "/tmp/$file.json" && mv "/tmp/$file.json" "site/data/$file.json" || true
           done
       - name: Fetch new ones
@@ -106,6 +106,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: /tmp/python/bin/python tools/update_alerts.py site/data
+      - name: Look for unusual weather, in the forecasts from above and in the news
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: /tmp/python/bin/python tools/update_unusual.py site/data
       # From here on even if that failed: the site works with the last live files, or none.
       - uses: actions/upload-pages-artifact@v4
         if: ${{ !cancelled() }}

@@ -16,6 +16,7 @@ import { Player } from './player.js';
 import { Radar } from './radar.js';
 import { body } from './surface.js';
 import { Timebar } from './timebar.js';
+import { Unusual } from './unusual.js';
 import { View } from './view.js';
 import { Warnings } from './warnings.js';
 import { Watches } from './watches.js';
@@ -42,7 +43,7 @@ function start() {
   camera.rotation.order = 'YXZ';
 
   // The frame loop runs only while something changes, so a still globe costs nothing. While only the
-  // wind, the clouds or the radar move, stale is false, and half the frames are enough.
+  // wind, the clouds, the radar or the rings of unusual weather move, stale is false, and half the frames are enough.
   let frame = 0, last = 0, drawn = 0, stale = true, menu = null;
   const again = () => { frame ||= requestAnimationFrame(draw); };
   const changed = () => { stale = true; again(); };
@@ -52,11 +53,11 @@ function start() {
 
   const overlay = new Overlay($('names'));
   const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);
-  const fires = new Fires(arrived), cyclones = new Cyclones(arrived), warnings = new Warnings(arrived), watches = new Watches(arrived);
+  const fires = new Fires(arrived), cyclones = new Cyclones(arrived), warnings = new Warnings(arrived), watches = new Watches(arrived), unusual = new Unusual(arrived);
   const weather = new Weather(arrived, () => card.refresh());
   const radar = new Radar(arrived);
   const clouds = new Clouds(arrived), lights = new NightLights(COARSE || renderer.capabilities.maxTextureSize < 8192, arrived);
-  scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, radar.mesh, weather.group, grid.group, outlines.group, fires.group, watches.group, warnings.group, cyclones.group);
+  scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, radar.mesh, weather.group, grid.group, outlines.group, fires.group, watches.group, warnings.group, cyclones.group, unusual.group);
 
   const card = new Card(() => { measure(); changed(); }), timebar = new Timebar(weather, radar, () => { measure(); changed(); });
   /**
@@ -91,7 +92,9 @@ function start() {
     tapped(p) {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
       const near = reach / view.scale;
-      card.show(cyclones.about(p, view, reach) ?? (place && about(place, near, warnings.tapped(p, view, reach))));
+      const event = unusual.at(p, view, reach), storm = cyclones.at(p, view, reach);
+      if (event && !(storm?.away < event.away + 3)) { travel(event.item, unusual.describer(event.item, reveal), true); return; }
+      card.show(storm ? cyclones.describer(storm.item) : (place && about(place, near, warnings.tapped(p, view, reach))));
       forget();
       if (!place || $('card').hidden) return;
       const box = $('card').getBoundingClientRect();
@@ -103,12 +106,51 @@ function start() {
     },
   });
 
+  /**
+   * Show a card about a place, and turn the globe to it and closer, so that it is beside the card. When it was tapped, only after a moment,
+   * because that may be the first half of a double click, which must reach the globe and not a link on the card.
+   */
+  function travel(place, ask, tapped = false) {
+    settle();
+    card.show(ask);
+    const box = $('card').getBoundingClientRect(), beside = box.top < view.height / 2 + 30 && box.right > view.width / 2 - 30;
+    const over = beside && view.width - box.right < 120; // a phone has no room beside the card, but above it
+    const closer = 1 + (view.fitDist - 1) / Math.max(3, Math.min(view.zoom, 8)), dist = tapped ? Math.min(view.dist, closer) : closer;
+    const go = () => { settle(); controls.bring(place, over || !beside ? view.width / 2 : (box.right + view.width) / 2, over ? box.top / 2 : view.height / 2, dist); };
+    if (tapped) {
+      $('card').style.pointerEvents = 'none';
+      moving = setTimeout(go, 300);
+    } else go();
+    if (view.width < 700) { menu.show(false); $('card').focus({ preventScroll: true }); }
+  }
+
+  /** Switch on the weather that an unusual event is about, at the hour when it is strongest, in the forecast that it was found in. */
+  function reveal(event) {
+    const box = $(`layer-${event.kind.layer}`);
+    if (event.kind.layer === 'wind') weather.land();
+    if (!box.checked) box.click();
+    film().rest();
+    (used = weather.forecast).look('gfs', Date.parse(event.peak));
+    timebar.refresh();
+    if (view.width >= 700) return;
+    card.show(null); // it leaves too little of the globe to see
+    controls.bring(event, view.width / 2, view.height / 2);
+    canvas.focus({ preventScroll: true });
+  }
+
   // Layers, as the menu shows them. menu.js says what each may hold.
 
   const show = kinds => on => { for (const kind of kinds) outlines.hidden[on ? 'delete' : 'add'](kind); };
   const forecast = (id, name, note, more) => ({ id, name, note, on: false, set: on => { weather.set(id, on); timebar.refresh(); card.refresh(); }, ...more });
   const aloft = id => { const where = weather.where(id); return `${where[0].toUpperCase()}${where.slice(1)}`; };
   menu = new Menu([
+    { name: 'Special events', layers: [
+      {
+        id: 'unusual', name: 'Unusual weather', on: true, set: on => { unusual.on = on; card.refresh(); },
+        note: () => `Red circles: extreme for the place and the time of year. ${unusual.feed.fresh ? `${unusual.list.length || 'None'} now or in the next days. ` : ''}${unusual.feed.note}`,
+        list: () => unusual.rows.map(({ event, ...row }) => ({ ...row, go: () => travel(event, unusual.describer(event, reveal)) })),
+      },
+    ] },
     { name: 'Weather', note: () => weather.forecast.note(), layers: [
       forecast('temperature', 'Temperature', '2 m above the ground', { not: ['radar', 'precipitation', 'wind', 'upper'] }),
       forecast('precipitation', 'Precipitation', () => `Rain, snow, freezing rain or ice pellets. ${weather.estimate}Comes with pressure and thickness`, { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
@@ -132,12 +174,7 @@ function start() {
         note: () => `Hurricanes, typhoons and tropical storms. ${cyclones.feed.fresh && !cyclones.list.length ? 'None active. ' : ''}${cyclones.feed.note}`,
         list: () => cyclones.list.map(c => ({
           name: c.name, detail: c.speed, at: c.at,
-          go: () => {
-            card.show(cyclones.describer(c));
-            const box = $('card').getBoundingClientRect(), beside = box.top < view.height / 2 + 30 && box.right > view.width / 2 - 30;
-            controls.bring(c, beside ? (box.right + view.width) / 2 : view.width / 2, view.height / 2, 1 + (view.fitDist - 1) / Math.max(3, Math.min(view.zoom, 8)));
-            if (view.width < 700) { menu.show(false); $('card').focus({ preventScroll: true }); }
-          },
+          go: () => travel(c, cyclones.describer(c)),
         })),
       },
       {
@@ -232,6 +269,9 @@ function start() {
     return `${coordinate(lat, 'N', 'S', digits)}, ${coordinate(lon, 'E', 'W', digits)}`;
   }
   function read() {
+    const event = pointer && unusual.at(pointer, view, 6);
+    canvas.classList.toggle('over', !!event);
+    if (event) return unusual.title(event.item);
     const place = pointer && view.unproject(...pointer);
     return place ? [where(place), radar.read(place), weather.read(place)].filter(Boolean).join(' · ') : hint;
   }
@@ -265,6 +305,7 @@ function start() {
     moving = daylight.update(dt) || moving;
     grid.update(view);
     fires.update(view);
+    unusual.update(view, now);
     moving = weather.update(view, dt, now, moving) || moving;
     radar.look(view);
     for (const [layer, time] of [[radar, radar.time], [clouds, clouds.time], [lights, Date.now()]]) { // after the weather, which decides
@@ -290,7 +331,7 @@ function start() {
     }
     if (shifted) measure();
     drawn = now;
-    const alive = weather.blowing || film().playing;
+    const alive = weather.blowing || film().playing || unusual.alive;
     last = moving || alive ? now : 0;
     stale = false;
     if (moving || shifted) changed(); // the names keep clear of a line that came or went
@@ -322,7 +363,7 @@ function start() {
   new ResizeObserver(resize).observe(canvas);
   canvas.addEventListener('webglcontextrestored', changed);
   setInterval(() => { // the sun moves, warnings run out, and storms end
-    const over = [warnings, watches, cyclones].map(layer => layer.expire()).includes(true);
+    const over = [warnings, watches, cyclones, unusual].map(layer => layer.expire()).includes(true);
     if (over || daylight.on || lights.on || clouds.wanted || radar.wanted) changed();
     lights.check();
     clouds.check();
