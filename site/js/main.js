@@ -8,6 +8,7 @@ import { Fires } from './fires.js';
 import { Grid } from './grid.js';
 import { shared } from './lines.js';
 import { Card, Menu } from './menu.js';
+import { KEY as MONITOR_KEY, Monitors } from './monitors.js';
 import { Names } from './names.js';
 import { NightLights } from './nightlights.js';
 import { Outlines } from './outlines.js';
@@ -56,7 +57,7 @@ function start() {
   const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);
   const fires = new Fires(arrived), cyclones = new Cyclones(arrived), warnings = new Warnings(arrived), watches = new Watches(arrived), unusual = new Unusual(arrived);
   const weather = new Weather(arrived, () => card.refresh());
-  const radar = new Radar(arrived), stations = new Stations(arrived);
+  const radar = new Radar(arrived), stations = new Stations(arrived), monitors = new Monitors(() => weather.layers.air.showing, arrived);
   const clouds = new Clouds(arrived), lights = new NightLights(COARSE || renderer.capabilities.maxTextureSize < 8192, arrived);
   scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, radar.mesh, weather.group, grid.group, outlines.group, fires.group, watches.group, warnings.group, cyclones.group, unusual.group);
 
@@ -78,16 +79,16 @@ function start() {
     };
   };
   /**
-   * What a weather station reports, with the first of the warnings and watches there, what the radars see and the weather of
-   * the forecast. An urgent warning there, or the one that was tapped beside it, goes before all that.
+   * What a weather station or an air quality monitor says, with the first of the warnings and watches there, what the radars see and the weather of
+   * the forecast. An urgent warning there, or the one that was tapped beside it, goes before all that. layer: stations or monitors.
    */
-  const report = (station, tapped) => {
+  const report = (layer, station, tapped) => {
     let gone = false; // once the station is hidden, its card does not come back with it
     return () => {
-      const said = !gone && stations.about(station);
+      const said = !gone && layer.about(station);
       gone = !said;
       if (gone) return null;
-      const alert = describe([...warnings.at(station, tapped), ...watches.at(station)]), more = weather.lines(station), when = more.pop();
+      const alert = describe([...warnings.at(station, tapped), ...watches.at(station)]), more = weather.lines(station, layer === monitors), when = more.pop();
       const echo = onRadar(radar.about(station)), rest = [...echo, ...when ? [`${when}:`, ...more] : []]; // said first, or it could be taken for what the station reports
       if (alert?.urgent) return { ...alert, lines: [...alert.lines, `${said.title}:`, ...said.lines, ...rest] };
       return { ...said, lines: [...alert ? [`${alert.title}. ${alert.when}`] : [], ...said.lines, ...rest] };
@@ -109,9 +110,10 @@ function start() {
     tapped(p) {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
       const near = reach / view.scale, warning = warnings.tapped(p, view, reach);
-      const event = unusual.at(p, view, reach), storm = cyclones.at(p, view, reach), station = stations.at(p, view, reach);
+      const event = unusual.at(p, view, reach), storm = cyclones.at(p, view, reach);
+      const [station] = [stations, monitors].map(layer => ({ layer, ...layer.at(p, view, reach) })).filter(({ item }) => item).sort((a, b) => a.away - b.away);
       if (event && !(storm?.away < event.away + 3 || station?.away < event.away)) { travel(event.item, unusual.describer(event.item, reveal), true); return; }
-      card.show(storm ? cyclones.describer(storm.item) : station ? report(station.item, warning) : place && about(place, near, warning));
+      card.show(storm ? cyclones.describer(storm.item) : station ? report(station.layer, station.item, warning) : place && about(place, near, warning));
       forget();
       if (!place || $('card').hidden) return;
       const box = $('card').getBoundingClientRect();
@@ -179,6 +181,10 @@ function start() {
     { name: 'Air', layers: [
       forecast('haze', 'Dust and smoke', () => `From the ground up to space. ${weather.forecast.note('haze')}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper'] }),
       forecast('air', 'Air quality', () => `${weather.air}, near the ground. ${weather.forecast.note(weather.layers.air.level)}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze'] }),
+      {
+        id: 'monitors', name: 'Measured air quality', note: () => monitors.note, key: MONITOR_KEY, on: false, set: on => { monitors.on = weather.measured = on; timebar.refresh(); card.refresh(); },
+        not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze'], with: ['air'],
+      },
     ] },
     { name: 'Live', layers: [
       { id: 'radar', name: 'Radar', note: () => radar.note, on: true, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },
@@ -290,6 +296,8 @@ function start() {
     const event = pointer && unusual.at(pointer, view, 6);
     canvas.classList.toggle('over', !!event);
     if (event) return unusual.title(event.item);
+    const monitor = pointer && monitors.at(pointer, view, 0);
+    if (monitor) return monitors.read(monitor.item);
     const place = pointer && view.unproject(...pointer);
     return place ? [where(place), radar.read(place), weather.read(place)].filter(Boolean).join(' · ') : hint;
   }
@@ -333,12 +341,12 @@ function start() {
       if (layer.hidden !== before) { menu.refresh(); card.refresh(); }
     }
     if (stations.hidden !== elsewhen(Date.now())) { // what they report is over the colours of the weather now, to compare
-      stations.hidden = !stations.hidden;
+      stations.hidden = monitors.hidden = !stations.hidden;
       stale = true;
       menu.refresh();
       card.refresh();
     }
-    if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, stations, names]); }
+    if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, stations, monitors, names]); }
     renderer.render(scene, camera);
     if (outlines.ready) $('message').textContent = '';
     const words = read();
@@ -386,7 +394,7 @@ function start() {
   new ResizeObserver(resize).observe(canvas);
   canvas.addEventListener('webglcontextrestored', changed);
   setInterval(() => { // the sun moves, warnings run out, and storms end
-    const over = [warnings, watches, cyclones, unusual, stations].map(layer => layer.expire()).includes(true);
+    const over = [warnings, watches, cyclones, unusual, stations, monitors].map(layer => layer.expire()).includes(true);
     if (over || daylight.on || lights.on || clouds.wanted || radar.wanted) changed();
     lights.check();
     clouds.check();

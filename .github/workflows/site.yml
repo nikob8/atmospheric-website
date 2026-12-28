@@ -27,7 +27,7 @@ jobs:
         id: pages
       - name: Start from the live files the site has now, in case a source is down
         run: |
-          for file in fires cyclones stations us-warnings us-watches clouds clouds-past unusual unusual-work; do
+          for file in fires cyclones stations monitors us-warnings us-watches clouds clouds-past unusual unusual-work; do
             curl -sfL "${{ steps.pages.outputs.base_url }}/data/$file.json" -o "/tmp/$file.json" && mv "/tmp/$file.json" "site/data/$file.json" || true
           done
       - name: Fetch new ones
@@ -102,6 +102,11 @@ jobs:
             site/data/geos-fp
             site/data/geos-cf
           key: geos-${{ hashFiles('site/data/geos-*/index.json') }}
+      # After NASA's forecasts, because the file also says what the model has where there is a monitor.
+      - name: Fetch what air quality monitors measure
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: /tmp/python/bin/python tools/update_monitors.py site/data
       - name: Fetch the newest clouds
         if: ${{ !cancelled() }}
         timeout-minutes: 3
