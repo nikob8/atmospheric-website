@@ -79,6 +79,7 @@ CLOCK = re.compile(r'\b(\d{1,2}[0-5]\d [AP]M) \w{3,4} \w{3} (\w{3} \d{1,2} 20\d\
 HEAD = re.compile(rf'(?:issued|updated)(?: at)? {CLOCK.pattern}', re.I)
 AS_OF = re.compile(r'\s*As of (\d{1,2}):?([0-5]\d)? ?([AP]M)(?: \w{3,4})?,? ((?:mon|tues|wednes|thurs|fri|satur|sun)day)\b[.,]*', re.I)
 VAGUE = re.compile('currently|now|overnight|aktuell|derzeit|momentan|momenteel|actueel|actualmente', re.I)  # today, unless there is a day that is later
+GOING = re.compile(r'(?<!to )(?<!will )\bcontinu(?:es|ing)\b(?! to\b)|\bongoing\b|\bunderway\b', re.I)  # now, and nobody says until when
 THROUGH = re.compile(r'(?:\b(?:through|thru|into|to|by|until|till|and|or|bis|und|tot|en|t/m|hasta|al?|y)|[-/–])\s*(?:\w+ )?$', re.I)  # what comes before the last day of several
 # What an event of its own is called.
 ALONE = {'warmth': 'warmth', 'cold': 'cold', 'rain': 'rain', 'snow': 'snow', 'wind': 'wind', 'low': 'low', 'high': 'high', 'storm': 'storm', 'flood': 'flood', 'drought': 'drought', 'ice': 'ice', 'dust': 'dust', 'cyclone': 'storm'}
@@ -254,8 +255,10 @@ def weigh(sentence, contexts, issued, east, near, tongue=ENGLISH, known=None):
     points, kind = judge(sentence, tongue, known) or (0, None)
     if not kind or not points and kind not in near:
         return None
-    own = when(sentence, issued, east, tongue)
-    days = own or (None if tongue.long.search(sentence) else next(filter(None, (when(text, issued, east, tongue) for text in contexts)), None))
+    own, long = when(sentence, issued, east, tongue), tongue.long.search(sentence)
+    if points and not own and not long and GOING.search(sentence):
+        own = when('today', issued, east)[0], issued + DAY
+    days = own or (None if long else next(filter(None, (when(text, issued, east, tongue) for text in contexts)), None))
     if days and not own and days[0] > issued and tongue.past.search(sentence) and not tongue.coming.search(sentence):
         days = None  # it has happened, and the paragraph is about what comes
     if not points and not (days and (own or days[1] - days[0] <= CLEAR)):

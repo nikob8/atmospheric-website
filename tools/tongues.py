@@ -83,7 +83,7 @@ def english():
             re.I),
         jargon=words(
             rf"(?:PWATs?|PWATS|PWs?|IVT|{spread}|sigmas|STDEVs?|STDs?|EFI|SOTs?|NAEFS|GEFS|ECENS|EPS|ENS|NBM|QPF|MSLP|LLJ|H[2578]5?0?|[2578][05]0 ?(?:mb|hpa)?|WAA|CAA|CWA|FA|mb|kts?|dam|heights?|hghts|climo\w*|anomal\w*|percentile|isentropic|advect\w*|\w*baric|shortwave|troughs?|"
-            r"CONUS|LREF|HREF|ARI|warm sector|ensembles?|guidance|synoptic\w*|jet|kinematic\w*|v-component|meridional|fetch|ridg\w*|FROPA|GFS|ECMWF|sounding\w*|progged|upstream|PoPs?|"
+            r"CONUS|LREF|HREF|ARI|warm sector|ensembles?|guidance|synoptic\w*|jet|kinematic\w*|v-component|meridional|fetch|ridg\w*|FROPA|GFS|ECMWF|sounding\w*|progged|upstream|PoPs?|(?:the|some|in|few|of|many|most) members|(?:dynamic|evaporative|diabatic) cooling|"
             r"precipitable water|CAPE|J/kg|RAOBs?|lapse rates?|inversions?|deformation zone|stratiform)\b", 0),
         days='mon tue wed thu fri sat sun'.split(), months=months, feasts=feasts,
         soon=soon(
