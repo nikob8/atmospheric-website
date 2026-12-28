@@ -9,6 +9,7 @@ import re
 
 import numpy as np
 
+import news
 import normals
 
 # What has no border: the middle, and how many km it reaches from there.
@@ -32,7 +33,15 @@ PARTS = {
 ALASKA = {name: [float(east), float(north)] for name, east, north in re.findall(r'([A-Z][\w ]+?) ([-+][\d.]+)([-+][\d.]+)', """
     Atka -174.2+52.2, Adak -176.6+51.9, Unalaska -166.5+53.9, Dutch Harbor -166.5+53.9, Cold Bay -162.7+55.2, Aleutian -172+53, Pribilof -170+57, Bering Sea -174+58, Bristol Bay -159+58, Alaska Peninsula -159+56,
     Kuskokwim Delta -163+60, Nunivak -166+60, Kodiak -153+57.6, Bethel -161.8+60.8, North Slope -154+70, Arctic Coast -154+70.5, Seward Peninsula -164+65""")}
-SHORT = {'AB': 'Alberta', 'SK': 'Saskatchewan', 'NWT': 'Northwest Territories', 'BC': 'British Columbia'}
+# What is short for a state or province. The first can only be that. The others are also words, an atmospheric river (AR), miles or Los Angeles,
+# and count only after a direction, as in: eastern PA.
+SHORT = {short: name for short, name in re.findall(r'([A-Z]+) ([^,]+),', 'AB Alberta, SK Saskatchewan, NWT Northwest Territories, BC British Columbia,'
+    'AZ Arizona, CA California, FL Florida, GA Georgia, IA Iowa, IL Illinois, KS Kansas, KY Kentucky, MD Maryland, MN Minnesota, MO Missouri, NC North Carolina, ND North Dakota, NH New Hampshire, NJ New Jersey, NV Nevada, NY New York,'
+    'OH Ohio, RI Rhode Island, SC South Carolina, TN Tennessee, TX Texas, UT Utah, VA Virginia, VT Vermont, WA Washington, WI Wisconsin, WY Wyoming,')}
+AFTER = {short: name for short, name in re.findall(r'([A-Z]+) ([^,]+),', 'AL Alabama, AR Arkansas, CO Colorado, CT Connecticut, DE Delaware, ID Idaho, IN Indiana, LA Louisiana, MA Massachusetts, ME Maine, MI Michigan, MS Mississippi,'
+    'MT Montana, NE Nebraska, NM New Mexico, OK Oklahoma, OR Oregon, PA Pennsylvania, SD South Dakota, WV West Virginia,')}
+TOWARDS = {'N': 'north', 'S': 'south', 'E': 'east', 'W': 'west', 'C': 'central', 'NE': 'northeast', 'NW': 'northwest', 'SE': 'southeast', 'SW': 'southwest'}
+BRIEFLY = re.compile(rf"\b(?:(?P<way>{'|'.join(sorted(TOWARDS, key=len, reverse=True))}|(?i:(?:north|south)(?:-?east|-?west)?|east|west|central)(?:ern)?) (?P<any>{'|'.join([*AFTER, *SHORT, *AFTER.values(), *SHORT.values()])})|(?P<sure>{'|'.join(SHORT)}))\b(?!/?\d)")
 # The same in other languages, where the capitals have to be the same. A ~ is any ending. What comes after the : is only a part of the country
 # of who writes, and does not count if there is something else in the sentence, as in: the north of Italy.
 ELSEWHERE = {
@@ -61,6 +70,11 @@ ELSEWHERE = {
         Mediterránea +0+39.5 400, Levante -0.5+39 200""",
 }
 FARTHEST = 700  # km, for something as big as Brazil
+HERE = 80  # km from a place to a state that it is in, or as good as
+OWN = 200  # km from an office to the part of another state that it writes about
+STATES = {*news.STATES.values()}
+# What stands before a state that the weather is not in.
+ONLY = re.compile(r"\b(?:lake|gulf of|(?:from|off|out of|towards?|leaving|exits|exiting)(?: the)?|(?:lows?|highs?|fronts?|troughs?|ridges?|systems?|cyclones?|jet|shortwaves?|energy|moisture|pressure)\b(?: [\w-]+){0,6} (?:in|into|over|across|through|near)(?: the)?) $", re.I)
 SIDE = r'(?:(?:far|extreme|interior|coastal|south-?central|north-?central|east-?central|west-?central) )*'
 WAYS = {'north': (0, 1), 'south': (0, -1), 'east': (1, 0), 'west': (-1, 0), 'northeast': (1, 1), 'northwest': (-1, 1), 'southeast': (1, -1), 'southwest': (-1, -1)}
 
@@ -94,19 +108,38 @@ WHOLE = {f'in {name}' for name in ('North Dakota, US', 'South Dakota, US', 'Nort
 @functools.lru_cache(1)
 def words():
     names = sorted({*cells(), *OTHERS}, key=len, reverse=True)
-    return re.compile(rf"\b(?:(?P<side>{SIDE})(?P<way>(?:north|south)(?:-?east|-?west)?|east|west|central)?(?:ern)? ?)?(?P<name>{'|'.join(map(re.escape, names))})\b(?!,? D\.? ?C\b)(?! (?:winds?|flow|swells?|gales?)\b)", re.I)
+    whole = '|'.join(name for name in names if re.match(r'(?:North|South|East|West)\w* \w', name))  # West Virginia is not the west of Virginia
+    return re.compile(rf"\b(?P<side>{SIDE})(?:(?!(?-i:{whole})\b)(?P<way>(?:north|south)(?:-?east|-?west)?|east|west|central)(?:ern)? )?(?P<name>{'|'.join(map(re.escape, names))})\b(?!,? D\.? ?C\b)(?! (?:winds?|flow|swells?|gales?|rivers?)\b)", re.I)
+
+
+def spelled(text):
+    """A text with the names of states and provinces in full: southeast Georgia, and not: SE GA."""
+    return BRIEFLY.sub(lambda one: SHORT[one['sure']] if one['sure'] else f"{TOWARDS.get(one['way'], one['way'])} {SHORT.get(one['any']) or AFTER.get(one['any'], one['any'])}", text)
+
+
+def part(name, side):
+    """The cells of a country or state, or the two fifths of them that are farthest to one side."""
+    spots, way = cells()[name], WAYS.get(side)
+    if way:
+        along = sum((spots[:, i] - spots[:, i].mean()) / max(spots[:, i].std(), .1) * way[i] for i in (0, 1))
+        spots = spots[along >= np.quantile(along, .6)]
+    return spots
+
+
+def named(text):
+    """The names of regions in a text, the side of each that it is about, and what stands before it."""
+    known = {name.lower(): name for name in (*cells(), *OTHERS)}
+    for one in words().finditer(text):
+        if not one['name'][0].islower():  # as in a cascade of effects
+            yield known[one['name'].lower()], (one['way'] or '').lower().replace('-', ''), text[:one.start()]
 
 
 def find(text, code='en'):
     """The regions that a text names, each as [longitude, latitude] of its middle and how many km it reaches from there. code: that of the language."""
     if code != 'en':
         return abroad(text, code)
-    known, found = {name.lower(): name for name in (*cells(), *OTHERS)}, []
-    for one in words().finditer(re.sub(r'\b(?:AB|SK|NWT|BC)\b', lambda one: SHORT[one[0]], text)):
-        name = known[one['name'].lower()]
-        if one['name'][0].islower():  # as in a cascade of effects
-            continue
-        side = (one['way'] or '').lower().replace('-', '')
+    found = []
+    for name, side, _ in named(re.sub(r'\b(?:AB|SK|NWT|BC)\b', lambda one: SHORT[one[0]], text)):
         way = WAYS.get(side)
         if f'{side} {name}' in PARTS:
             middle, reach = PARTS[f'{side} {name}']
@@ -115,13 +148,25 @@ def find(text, code='en'):
             if way:
                 middle, reach = [middle[0] + way[0] * reach / 180, middle[1] + way[1] * reach / 220], reach * .6
         else:
-            spots = cells()[name]
-            if way:  # the two fifths of it that are farthest that way
-                along = sum((spots[:, i] - spots[:, i].mean()) / max(spots[:, i].std(), .1) * way[i] for i in (0, 1))
-                spots = spots[along >= np.quantile(along, .6)]
+            spots = part(name, side)
             middle = [spots[:, 0].mean(), spots[:, 1].mean()]
             reach = 60 + 111 * max(spots[:, 1].std(), spots[:, 0].std() * np.cos(np.radians(middle[1]))) * 1.6
         found.append([*(round(float(x), 1) for x in middle), min(FARTHEST, round(float(reach)))])
+    return found
+
+
+def across(text, at):
+    """Where a text is about if somebody at a place writes only about other states than the one that is there: for each, where it is closest, as
+    [longitude, latitude]. A state where the weather only comes from, or where a low or a front is, does not count."""
+    found = []
+    for name, side, before in named(spelled(text)):
+        if name in STATES:
+            if news.apart(at, cells()[name]).min() < HERE:
+                return []
+            spots = part(name, side)
+            away = news.apart(at, spots)
+            if away.min() < OWN and not ONLY.search(before):
+                found.append([float(x) for x in spots[int(away.argmin())]])
     return found
 
 
