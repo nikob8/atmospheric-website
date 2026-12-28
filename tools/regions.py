@@ -21,8 +21,18 @@ OTHERS = {name: ([float(east), float(north)], int(reach)) for name, east, north,
     West Coast -122+41 800, Sierra Nevada -119.5+38 300, Sierra -119.5+38 300, Central Valley -120.5+37.5 300, East Coast -76+38 900, Eastern Seaboard -76+38 900, Panhandles -101.5+36 250,
     Prairies -106+52 700, Maritimes -64+46 400, Atlantic Canada -62+47 600, Baffin Island -70+68 700, High Arctic -85+77 700,
     Amazon Basin -64-5 1000, Altiplano -68-18 500, Patagonia -70-45 700, Pampas -62-35 450, Lesser Antilles -61.5+15 400, Greater Antilles -74+19.5 700, Yucatan -89+20 250,
+    Gulf of Mexico -90+25.5 700, Gulf of America -90+25.5 700, Gulf of California -111+27 500, Sierra Madre -105+25 600,
     Alps +10+46.5 350, Balkans +21+43 500, Scandinavia +15+63 800, Baltic States +25+57 300, Iberia -4+40 500
 """)}
+# Parts of countries that are not where the rule in find() puts them.
+PARTS = {
+    'south Brazil': ([-52, -27.5], 500), 'southeast Brazil': ([-44.5, -21], 500), 'northeast Brazil': ([-40, -8], 600), 'southeast Canada': ([-74, 46], 600), 'east Canada': ([-68, 48], 700),
+}
+# What the offices of Alaska write about that is far from them, or has the name of a town elsewhere.
+ALASKA = {name: [float(east), float(north)] for name, east, north in re.findall(r'([A-Z][\w ]+?) ([-+][\d.]+)([-+][\d.]+)', """
+    Atka -174.2+52.2, Adak -176.6+51.9, Unalaska -166.5+53.9, Dutch Harbor -166.5+53.9, Cold Bay -162.7+55.2, Aleutian -172+53, Pribilof -170+57, Bering Sea -174+58, Bristol Bay -159+58, Alaska Peninsula -159+56,
+    Kuskokwim Delta -163+60, Nunivak -166+60, Kodiak -153+57.6, Bethel -161.8+60.8, North Slope -154+70, Arctic Coast -154+70.5, Seward Peninsula -164+65""")}
+SHORT = {'AB': 'Alberta', 'SK': 'Saskatchewan', 'NWT': 'Northwest Territories', 'BC': 'British Columbia'}
 # The same in other languages, where the capitals have to be the same. A ~ is any ending. What comes after the : is only a part of the country
 # of who writes, and does not count if there is something else in the sentence, as in: the north of Italy.
 ELSEWHERE = {
@@ -84,7 +94,7 @@ WHOLE = {f'in {name}' for name in ('North Dakota, US', 'South Dakota, US', 'Nort
 @functools.lru_cache(1)
 def words():
     names = sorted({*cells(), *OTHERS}, key=len, reverse=True)
-    return re.compile(rf"\b(?:(?P<side>{SIDE})(?P<way>(?:north|south)(?:-?east|-?west)?|east|west|central)?(?:ern)? ?)?(?P<name>{'|'.join(map(re.escape, names))})\b", re.I)
+    return re.compile(rf"\b(?:(?P<side>{SIDE})(?P<way>(?:north|south)(?:-?east|-?west)?|east|west|central)?(?:ern)? ?)?(?P<name>{'|'.join(map(re.escape, names))})\b(?!,? D\.? ?C\b)(?! (?:winds?|flow|swells?|gales?)\b)", re.I)
 
 
 def find(text, code='en'):
@@ -92,18 +102,21 @@ def find(text, code='en'):
     if code != 'en':
         return abroad(text, code)
     known, found = {name.lower(): name for name in (*cells(), *OTHERS)}, []
-    for one in words().finditer(text):
+    for one in words().finditer(re.sub(r'\b(?:AB|SK|NWT|BC)\b', lambda one: SHORT[one[0]], text)):
         name = known[one['name'].lower()]
         if one['name'][0].islower():  # as in a cascade of effects
             continue
-        way = WAYS.get((one['way'] or '').lower().replace('-', ''))
-        if name in OTHERS:
+        side = (one['way'] or '').lower().replace('-', '')
+        way = WAYS.get(side)
+        if f'{side} {name}' in PARTS:
+            middle, reach = PARTS[f'{side} {name}']
+        elif name in OTHERS:
             middle, reach = OTHERS[name]
             if way:
                 middle, reach = [middle[0] + way[0] * reach / 180, middle[1] + way[1] * reach / 220], reach * .6
         else:
             spots = cells()[name]
-            if way:  # the third of it that is farthest that way
+            if way:  # the two fifths of it that are farthest that way
                 along = sum((spots[:, i] - spots[:, i].mean()) / max(spots[:, i].std(), .1) * way[i] for i in (0, 1))
                 spots = spots[along >= np.quantile(along, .6)]
             middle = [spots[:, 0].mean(), spots[:, 1].mean()]

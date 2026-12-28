@@ -7,11 +7,11 @@ Netherlands     KNMI (CC0, with KNMI as the source, which has no part in this an
 Spain           AEMET (with AEMET as the source), in Spanish, and only when something special is going on
 Canada          Environment and Climate Change Canada (its end-use licence), about the Prairies and the Arctic
 Hong Kong       Hong Kong Observatory (the terms of data.gov.hk)
-Oceans          National Hurricane Center and Joint Typhoon Warning Center of the US, which are free to use. The first one is with the other
-                discussions of the US
+Oceans          National Hurricane Center, Central Pacific Hurricane Center and Joint Typhoon Warning Center of the US, which are free to use. The
+                first two are with the other discussions of the US
 
-None of these needs a key. Each reader turns what a service sends into [when it was written, address for people, parts], and each part is a
-title, which may name days and regions, with the text below it.
+None of these needs a key. Each reader turns what a service sends into [when it was written, parts], and each part is a title, which may
+name days and regions, with the text below it. If a page is no longer as it was, that is an error.
 """
 import datetime as dt
 import html
@@ -74,7 +74,7 @@ def dutch(raw):
     when = re.search(r'Uitgifte: (\d\d?)/(\d\d?)/(\d{4}) (\d\d?)[.:](\d\d)', text)
     valid = re.search(r'[Gg]eldig (?:van|tot)[^\n]*', text)
     body = '\n\n'.join(part[1] for part in re.findall(r'# ([^\n]*)\n((?:(?!\n# |Uitgifte:|Paraaf).)*)', text, re.S) if not re.match('Guidance|Modelb|Zicht|Aandacht', part[0]))
-    return when and moment(*when.groups(), zoneinfo.ZoneInfo('Europe/Amsterdam')), [(valid[0] if valid else '', body)]
+    return moment(*when.groups(), zoneinfo.ZoneInfo('Europe/Amsterdam')), [(valid[0] if valid else '', body)]
 
 
 def spanish(raw):
@@ -124,8 +124,8 @@ def canadian(raw):
         if not re.match('ALERTS|SYNOP', title):
             title = re.sub(r'\b[A-Z]{2,3}\b', lambda one: PROVINCES.get(one[0], one[0]), title)
             title = 'Prairies' if 'PRAIRIES' in title and not regions.find(title.title()) else 'High Arctic' if title == 'ARCTIC' else title.title()
-            parts.append((title, calm(re.sub(r'\b([A-Z]{2,3})\b(?=[ ,.\n])', lambda one: PROVINCES[one[1]].upper() if one[1] in ('AB', 'SK', 'NWT', 'BC') else one[1], body), names)))
-    return when and year and month and moment(when[1], ENGLISH.months.index(month[1].lower()) + 1, year[1], when[2], when[3]), parts
+            parts.append((title, calm(body, names)))
+    return moment(when[1], ENGLISH.months.index(month[1].lower()) + 1, year[1], when[2], when[3]), parts
 
 
 CANADA = [-141, -60, 49, 84]
@@ -148,7 +148,7 @@ def chinese(raw):
 SERVICES = {
     'DWD': Service('Deutscher Wetterdienst, Germany', GERMAN, [10.4, 51.1, 450], {f'https://opendata.dwd.de/weather/text_forecasts/txt/SXDL{number}_DWAV_LATEST': '' for number in (31, 33)}, german),
     'KNMI': Service('KNMI, the Netherlands', DUTCH, [5.3, 52.2, 250], {f'https://www.knmi.nl/nederland-nu/weer/waarschuwingen-en-verwachtingen/extra/guidance-{name}': '' for name in ('modelbeoordeling', 'meerdaagse')}, dutch),
-    'AEMET': Service('AEMET, Spain', SPANISH, [-3.7, 40.3, 600], {f'https://www.aemet.es/es/eltiempo/prediccion/destacados/p5_t?tipo=p5{number}tesp1': '' for number in (1, 2, 3)}, spanish),
+    'AEMET': Service('© AEMET, Spain', SPANISH, [-3.7, 40.3, 600], {f'https://www.aemet.es/es/eltiempo/prediccion/destacados/p5_t?tipo=p5{number}tesp1': '' for number in (1, 2, 3)}, spanish),
     'CWWG': Service('Environment and Climate Change Canada', ENGLISH, None, {f'{RELAY}fo/focn45.cwwg..txt': ''}, canadian),
     'HKO': Service('Hong Kong Observatory', ENGLISH, [114.2, 22.3, 300], {
         f'https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType={kind}&lang=en': page for kind, page in (

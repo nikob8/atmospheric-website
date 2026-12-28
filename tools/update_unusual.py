@@ -10,11 +10,12 @@ other forecasts that the page has are asked whether they agree. The fires are wh
 the air is what GEOS-CF expects of it, the forecast of the page. Those records start in 2012 and in 2018. The news is from
 GDELT: see news.py. The earthquakes are from GDACS. What forecasters write is from the weather services of several countries: see
 discussions.py. The delays of flights are from the FAA: see flights.py. If one of these fails, what was known from it stays while it is still true.
-If that goes on for a day, this ends with an error, but not before it has written what there is.
+If that goes on for a day with the forecast, the fires, the air or the news, this ends with an error, but not before it has written
+what there is. If the others fail, only the log says so.
 
 Each day that is over is looked at again, with what is known by then: see past.py. That makes the events of the last three weeks.
 
-unusual.json    {updated, since, events, past}, the most unusual first. past has those that are over. updated is when the forecasts or the fires were last looked at. since is
+unusual.json    {updated, since, events, past}, the most unusual first. past has those that are over, but not those that only forecasters wrote about. updated is when the forecasts or the fires were last looked at. since is
                 only for pages from before December 2026 that are still open. Each event has
                 id, kind        a kind from unusual.py, for the news from news.py, or for what only forecasters write about from discussions.py, or delay. The id stays while the event does. Fires at a
                                 volcano that erupts are of the kind volcano. Bad air is of the kind smoke or dust if it is mostly that
@@ -25,8 +26,8 @@ unusual.json    {updated, since, events, past}, the most unusual first. past has
                 did             what the weather did by those headlines, if it did: power, travel, crash. led is true if most are about the first of these
                 said            what a forecaster wrote about it: text, by, at, url, and lang if it is not in English
                 offices         how many offices wrote that it is out of the ordinary, if any did
-                flights         up to three airports where the weather holds up flights: airport, name, average and longest in minutes, why, and
-                                way, whether that is for those to or from there
+                flights         up to three airports where the weather holds up flights: airport, name, average, longest and maybe least in minutes, why,
+                                and way, whether that is for those to or from there. With least, average is only the middle of the two
                 and if it is not only in the news, also
                 peak            when it is at its most extreme. For fires, the end of the 24 hours that they were counted in
                 day             of bad air that lasts for several days, the worst one, which value is for
@@ -714,9 +715,9 @@ def bygone(work, now, current):
                 return True
         return False
 
-    written = spoken(work) + [one for there in work['past'].values() if isinstance(there.get('said'), list) for one in there['said']]
+    written = spoken(work) + work.get('said', {}).get('old', []) + [one for there in work['past'].values() if isinstance(there.get('said'), list) for one in there['said']]
     over = [quoted(event, written) for event in [event for event in whole if not goes_on(event)][:WERE] + [event for event in alone if not goes_on(event)][:WERE_ALONE]]
-    return placed(flights.add(over, work.get('flights', []), lambda one: moment(one['until']) <= now))
+    return placed(flights.add(over, work.get('flights', []), lambda one: moment(one['until']) <= now and not any(flights.blamed(event, one) for event in current)))
 
 
 def shown(event):
@@ -746,7 +747,7 @@ def main(folder):
         work = {'version': VERSION, 'found': {}, 'basis': {}, 'done': {}, 'volcanoes': [], 'ended': {}, 'quakes': {}, 'stories': [], 'news': {}, 'past': work.get('past', {}) if work.get('shape') == SHAPE else {}, 'shape': SHAPE}
 
     def write(name, what):
-        (folder / name).write_text(json.dumps(what, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+        (folder / name).write_bytes(json.dumps(what, ensure_ascii=False, separators=(',', ':')).encode('utf-8', 'replace'))
 
     def save():
         now_or_soon = join(together(event for event in [*(event for some in work['found'].values() for event in some), *work['quakes'].values()] if moment(event['until']) > now), work['stories'], now, work.get('possible', {}), spoken(work))

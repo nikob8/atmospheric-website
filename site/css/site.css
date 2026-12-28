@@ -143,7 +143,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 #card .over b { color: var(--quiet); border-color: #5b646c; }
 #card .news a { display: inline; color: var(--ink); text-decoration-color: #5b646c; }
 #card :is(.news, .quote) small { display: block; margin-top: 2px; font-size: 14px; color: var(--quiet); }
-#card .quote { padding-left: 10px; border-left: 2px solid #5b646c; }
+#card .quote { padding-left: 10px; border-left: 2px solid #5b646c; overflow-wrap: anywhere; }
 #card .quote a { display: inline; color: inherit; }
 #card-action { min-height: 36px; margin-top: 10px; padding: 0 12px; color: var(--ink); background: none; border: 1px solid #5b646c; border-radius: 8px; }
 #card-action:hover { border-color: var(--ink); }

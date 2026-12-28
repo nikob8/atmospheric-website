@@ -1,5 +1,5 @@
 """The words by which discussions.py finds out what a forecaster writes about, for each language: what is out of the ordinary, what kind of
-weather it is, which day is meant, and what says that it will not be, or perhaps.
+weather it is, which day is meant, and what says that it will not be, or only if something else happens.
 
 No program that understands texts reads them, so these lists make mistakes, and the more so in languages other than English. To
 add one, copy another. Everything is a regular expression in which capitals do not matter, unless it says so.
@@ -18,7 +18,7 @@ class Tongue(NamedTuple):
     signs: list  # [points, words] of what says that something is out of the ordinary, and how much that counts, the most first
     much: re.Pattern  # what only says that it will be a lot. That is enough for a quote about an event that was found in another way
     kinds: dict  # what it is about. The first of two at the same place counts
-    no: re.Pattern  # what says that it will not be, or perhaps, or that it was in another year
+    no: re.Pattern  # what says that it will not be, that it is over, or only if something else happens, or that it was in another year
     jargon: re.Pattern  # what only those in the trade know. Another sentence is better
     soon: re.Pattern  # what names a day
     days: list  # the first three letters of the days, from Monday on, without accents
@@ -39,7 +39,8 @@ def soon(days, months, last, today, tomorrow, weekend, feasts, date, only='(?!)'
 
 def english():
     months = 'january february march april may june july august september october november december'.split()
-    month = '(?:' + '|'.join(months) + ')'
+    month = '(?-i:' + '|'.join(name.title() for name in months) + ')'  # or it may be the verb
+    most = '(?:warm|mild|hott|cold|chilli|wett|dri|snowi|raini|windi|stormi|strong|deep|heavi|larg|high|low)est'
     spread = r'(?:sigma|stdevs?|std\.?(?: devs?)?|sds?|standard dev\w*)'
     feasts = {'christmas eve': (12, 24), 'christmas day': (12, 25), 'christmas': (12, 25), "new year.?s eve": (12, 31), "new year.?s day": (1, 1)}
     return Tongue(
@@ -47,12 +48,12 @@ def english():
         signs=[(points, words(text)) for points, text in (
             (4, r"unprecedented|all.time (?:\w+ ){0,3}records?|(?:warm|mild|cold|wett|dri|strong|deep|heavi|high|low)est (?:\w+ ){0,4}(?:ever|of all time)\b|never (?:before )?(?:been )?(?:seen|observed|recorded|happened)|"
                 r"historic (?:\w+ )?(?:event|flood\w*|rain\w*|snow\w*|storm|blizzard|heat|cold|winds?|crests?|levels?|stretch|wave)"),
-            (3, rf"record (?:river )?(?:flood\w*|crests?|stages?)|(?:very|extremely|quite|exceedingly|exceptionally|incredibly) rare|once.in.a.\w+|(?:new |{month} )monthly records?|{month} (?:\w+ )?records?\b|records? (?:\w+ ){{0,2}}for (?:the (?:entire )?month\b|the (?:season|winter|summer)\b|{month}\b(?! \d))|"
-                rf"as \w+ as (?:i|we)(?:'ve| have) (?:ever )?seen|(?:50|100|200|500|1000).?(?:year|yr)\b(?! (?:flood ?plain|normal))|(?:\w+est) (?:\w+ ){{0,3}}(?:in|of|during) (?:the )?(?:entire )?(?:month of )?{month}\b(?! \d)|"
-                r"(?:warm|cold|wett|dri|snowi|strong|deep|windi|larg|heavi|high|low|mild|hott)est\b[^.;]{0,60}?\b(?:in (?:over |more than |nearly |at least |about )?(?:\d\d+ years|decades|(?:a|several|two|three|four) decades?)|(?:since|back to) (?:\w+ ){0,2}(?:1[89]\d\d|200\d|201\d))"),
+            (3, rf"record (?:river )?(?:flood\w*|crests?|stages?)|(?:very|extremely|quite|exceedingly|exceptionally|incredibly) rare|once.in.a.\w+|(?:new |{month} )monthly records?|{month} (?!on )(?:[a-z-]+ )?records?\b|records? (?:\w+ ){{0,2}}for (?:the (?:entire )?month\b|the (?:season|winter|summer)\b|{month}\b(?! \d))|"
+                rf"as \w+ as (?:i|we)(?:'ve| have) (?:ever )?seen|(?:50|100|200|500|1000).?(?:year|yr)\b(?! (?:flood ?plain|normal))|{most} (?:\w+ ){{0,3}}(?:in|of|during) (?:the )?(?:entire )?(?:month of )?{month}\b(?! \d)|"
+                rf"{most}\b[^.;]{{0,60}}?\b(?:in (?:over |more than |nearly |at least |about )?(?:\d\d+ years|decades|(?:a|several|two|three|four) decades?)|(?:since|back to) (?:\w+ ){{0,2}}(?:1[89]\d\d|200\d|201\d))"),
             (2, r"(?<!be )(?<!are )(?<!is )(?<!was )(?<!were )rare(?! (?:with|in|and|but|air|earth|to))\b|rare (?:for|event)|on record\b|(?:near.|at.or.near.)?record.(?:break|sett|shatter|challeng|warm|high|low|cold|heat|rain|snow|daily|max|min|pwat|precipit|moist|wind|temp|level|territor|value|pressure|mslp|dry)\w*|"
-                rf"(?:break|set|tie|exceed|challeng|approach|near|threaten|rival|shatter|smash|at or above)\w* (?:\w+ ){{0,3}}records?\b|(?:[5-9]|1\d)(?:\.\d+)?\+? ?{spread}\b"),
-            (1, rf"4(?:\.\d+)?\+? ?{spread}\b|exceptional\w*|extraordinar\w*|unusual\w*|unseasonabl\w*|(?:highly|extremely|very|incredibly) anomalous|remarkabl[ey]|99(?:\.\d+)?(?:th)? percentile|climatological max\w*|abnormal\w*"),
+                rf"(?:break|set|tie|exceed|challeng|approach|near|threaten|rival|shatter|smash|at or above)\w* (?:\w+ ){{0,3}}records?\b|(?<![\d.])(?:[5-9]|1\d)(?:\.\d+)?\+? ?{spread}\b"),
+            (1, rf"(?<![\d.])4(?:\.\d+)?\+? ?{spread}\b|exceptional\w*|extraordinar\w*|unusual\w*|unseasonabl\w*|(?:highly|extremely|very|incredibly) anomalous|remarkabl[ey]|99(?:\.\d+)?(?:th)? percentile|climatological max\w*|abnormal\w*"),
         )],
         much=words(r"(?:heavy|heaviest|strong(?:er|est)?|powerful|significant|major|dangerous|widespread|intense|damaging|impactful|deep(?:en\w*)?|well (?:above|below)|much (?:above|below)|bitter\w*|feet of|blizzard|severe|extreme\w*)\b"),
         kinds={kind: words(text) for kind, text in {
@@ -71,19 +72,29 @@ def english():
         }.items()},
         no=re.compile(
             r"^should\b|\bnear zero|\btaper|\bsubsid|\bdiminish|\bdropped to|\bTAFs?\b|\baviation\b|\bwarning in effect|\bnot\b(?! only| just)|n't\b|\bno\b(?! doubt)|\bnor\b|\bneither|\bunlikely|\bshy\b|\bshort of|\bbelow (?:\w+ )?record|\bout of reach|\brather than|\bless than|\bcannot|\blow(?:er)? (?:confidence|chance|probab)|\btoo (?:early|soon)|\bif\b|\bunless|"
-            r"\bdegrees (?:off|from|below|shy|lower|away)|\bwithin (?:a |\d|one|two|three)|\bmiss(?:ed|ing)?\b|\bprevious|\bstanding record|\bdoubt|\bthis time in|\bafter record|\bfollowing (?:the )?(?:near.)?record|\bdone with|\bonly a\b|\bwould take|\bhistorically|\bin contrast|\bcompared to",
+            r"\bdegrees (?:off|from|below|shy|lower|away)|\bwithin (?:a |\d|one|two|three)|\bmiss(?:ed|ing)?\b|\bprevious|\bstanding record|\bdoubt|\bthis time in|\bafter record|\bfollowing (?:the )?(?:near.)?record|\bdone with|\bonly a\b|\bwould take|\bhistorically|\bin contrast|\bcompared to|"
+            # it is over, it stays away, something is in the way, or nobody knows
+            r"\bweaken|\brain.free|\bdry(?:ing)? out|\bsunny skies|\b(?:has|have) (?:\w+ )?(?:ended|passed|exited)|\bexiting|\bwan(?:e|es|ing)\b|\buncertain\w*|\brun.to.run|\black of|\blackluster|\bleast favou?rable|\bshaking confidence|\bkeep\w* [^.;]{0,60}\bfrom\b|"
+            r"\b(?:limit(?:s|ed|ing)?(?! (?:the )?visib)|prevent\w*|inhibit\w*|preclud\w*|mitigat\w*|hinder\w*|suppress\w*)\b|\b(?:keep|stay|remain)\w* (?:\w+ ){0,8}(?:offshore|aloft|above the surface|(?:north|south|east|west)\w* of (?:the area|the region|our|us\b))|"
+            r"\bconfined to (?:the )?(?:above|offshore|aloft)|"
+            # a table, or only what the record is
+            r"\.{4,}(?!\.*$)|^(?:for reference, )?(?:the |[\w ]+'s )?(?:current |daily )?record (?:highs?|lows?|max\w*|min\w*)\b(?!.*\b(?:broken|reach|jeopardy|likely|threaten\w*|possible)\b)[^.;]* (?:is|are|was|were) [\d/]+",
             re.I),
         jargon=words(
-            rf"(?:PWATs?|PWs?|IVT|{spread}|EFI|SOTs?|NAEFS|GEFS|ECENS|EPS|ENS|NBM|QPF|MSLP|LLJ|H[2578]5?0?|[2578][05]0 ?(?:mb|hpa)?|WAA|CAA|CWA|FA|mb|kts?|dam|heights?|hghts|climo\w*|anomal\w*|percentile|isentropic|advect\w*|\w*baric|shortwave|troughs?|"
-            r"CONUS|LREF|HREF|ARI|warm sector|ensembles?|guidance|synoptic\w*|jet|kinematic\w*|v-component|meridional|fetch|ridg\w*|FROPA|GFS|ECMWF|sounding\w*|progged|upstream|PoPs?)\b", 0),
+            rf"(?:PWATs?|PWATS|PWs?|IVT|{spread}|sigmas|STDEVs?|STDs?|EFI|SOTs?|NAEFS|GEFS|ECENS|EPS|ENS|NBM|QPF|MSLP|LLJ|H[2578]5?0?|[2578][05]0 ?(?:mb|hpa)?|WAA|CAA|CWA|FA|mb|kts?|dam|heights?|hghts|climo\w*|anomal\w*|percentile|isentropic|advect\w*|\w*baric|shortwave|troughs?|"
+            r"CONUS|LREF|HREF|ARI|warm sector|ensembles?|guidance|synoptic\w*|jet|kinematic\w*|v-component|meridional|fetch|ridg\w*|FROPA|GFS|ECMWF|sounding\w*|progged|upstream|PoPs?|"
+            r"precipitable water|CAPE|J/kg|RAOBs?|lapse rates?|inversions?|deformation zone|stratiform)\b", 0),
         days='mon tue wed thu fri sat sun'.split(), months=months, feasts=feasts,
         soon=soon(
-            r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thurs?|fri|sat|sun)s?\b", '|'.join([*months, *(month[:3] for month in months)]),
+            r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thurs?|fri|(?-i:Sat|Sun|SAT|SUN))s?\b", '|'.join([*months, *(month[:3] for month in months)]),
             'last|past|since|yesterday', r'today|this (?:morning|afternoon|evening)|tonight|overnight|currently|now', 'tomorrow', r'(?:next |this |upcoming )?weekend', feasts,
-            r"(?P<month>{months})\.? (?P<date>\d\d?)(?:st|nd|rd|th)?\b(?!%|°|\s*(?:degrees|inch|mph))", r"the \d\d?(?:st|nd|rd|th)\b(?! (?:percentile|perc|century))"),
-        past=words(r"(?:was|were|has been|have been|had|broke|set|tied|reached|saw|fell|exceeded|climbed|observed|recorded)\b"),
-        coming=words(r"(?:will|would|could|may|might|can|should|expect\w*|forecast\w*|likely|possib\w*|potential\w*|probab\w*|chances?|looks?|continues?|to (?:be|reach|break|set))\b"),
-        long=words(rf"(?:winter|summer|spring|autumn|season\b|year.to.date|(?:month|year) so far|{month}s on record|(?:warm|cold|wett|dri|snowi)est {month}|top.(?:\d+|five|ten|three) )"),
+            r"(?P<month>{months})\.? (?P<date>\d\d?)(?:st|nd|rd|th)?\b(?!%|°|\s*(?:degrees|inch|mph))", r"the \d\d?(?:st|nd|rd|th)\b(?!(?:[- ]|(?: and | to |-)\d\d?th )(?:perc|century)| \w+est\b| (?:consecutive|straight|time|year|record|concern))"),
+        past=words(r"(?:was|were|had|broke|set(?! to\b)|tied|reached|saw|fell|exceeded|climbed|observed|recorded)\b"),
+        coming=words(r"(?:will|would|could|may|might|can|should|expect\w*|forecast\w*|likely|possib\w*|potential\w*|probab\w*|chances?|looks?|continues?|set to|through (?:\w+ )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|to (?:be|reach|break|set))\b"),
+        long=words(
+            r"(?:(?:winter|summer|spring|autumn)\b(?!.(?:storms?|weather|systems?|impacts?|precip\w*|driving|feel|conditions|headlines?|events?|mix|threats?|hazards?|travel)\b)|season\b|year.to.date|"
+            rf"(?:month|year) so far|{month}s on record|{most} {month}|top.(?:\d+|five|ten|three) )"),
+        short=r'\b(?:St|Ste|Mt|Mts|Ft|Pt|Dr|vs|approx)',
     )
 
 
@@ -117,7 +128,7 @@ def german():
             'dust': r"\w*staub\w*",
             'drought': r"trocken\w*|dürre\w*",
         }.items()},
-        no=words(r"nicht\b(?! nur)|kein\w*|ohne\b|kaum\b|weder\b|unterhalb|unwahrscheinlich\w*|(?:geringe?|niedrige?)\w* (?:\w+ )?\w*(?:wahrscheinlichkeit\w*|gefahr\w*|risik\w*)|fraglich\w*|falls\b|wenn\b|sofern\b|weniger als|nur (?:noch )?(?:leicht|schwach|gering|vereinzelt)\w*|im gegensatz|damals\b|abnehmend\w*|nachlassend\w*|gering wahrscheinlich|(?:etwas|wenig) (?:regen|schnee)|leicht\w* \w*(?:regen|niederschl|schnee)\w*|(?:auf dem |der )?brocken\b"),
+        no=words(r"nicht\b(?! nur)|kein\w*|ohne\b|kaum\b|weder\b|unterhalb|unwahrscheinlich\w*|(?:geringe?|niedrige?)\w* (?:\w+ )?\w*(?:wahrscheinlichkeit\w*|gefahr\w*|risik\w*)|fraglich\w*|falls\b|wenn\b|sofern\b|weniger als|nur (?:noch )?(?:leicht|schwach|gering|vereinzelt)\w*|im gegensatz|damals\b|abnehmend\w*|nachlassend\w*|gering wahrscheinlich|(?:etwas|wenig) (?:regen|schnee)|leicht\w* \w*(?:regen|niederschl|schnee)\w*|(?:auf dem |der )?brocken\b|(?:beschrieben|genannt|erwähnt|besagt)\w*|siehe\b|unsicher\w*"),
         jargon=words(
             r"\w*(?:advektion|geopoten[tz]\w*|trog\w*|keil\w*|zyklon\w*)\b|(?:PVA|WLA|KLA|hPa|T[58][05]0|Bft|EFI|SOT|ENS|EPS|IFS|ICON|GFS|UKMO|CAPE|PPW|Hebung\w*|Höhen\w+|Jet\w*|Modell\w*|Member\w*|Cluster\w*|\w*[Gg]radient\w*|Frontalzone\w*|progressiv\w*|\w*[Tt]rogung|"
             r"amplifizier\w*|okklu\w*|labil\w*|Labil\w*|Scherung\w*|Absinken\w*|diabatisch\w*|baroklin\w*|konvektiv\w*|präfrontal\w*|postfrontal\w*|rückseitig\w*)\b", 0),
