@@ -333,7 +333,7 @@ ahead, 88% at three days and 68% at four. That says how well the model forecasts
 York in June 2023, but not the fire on Maui in 2023, because satellites saw too little of it. From 2023 to 2025 there would have been a circle for fires or bad air of the day itself somewhere on about 60% of all days.
 
 `tools/normals/` has all this in 16 MB, which is not part of the site. `tools/build_normals.py` and `tools/build_air_normals.py` make it, and should run once a year, with later dates in them, the first one also some months after a new
-version of GFS, because that makes other mistakes, and the second one when NASA has changed GEOS-CF. Of the site, the unusual events take up less than 0.2 MB.
+version of GFS, because that makes other mistakes, and the second one when NASA has changed GEOS-CF. Of the site, the unusual events take up about 0.7 MB, most of it what the program keeps of the past three weeks. The page itself loads 0.06 MB.
 
 ## How turbulence and icing are worked out
 
