@@ -1,8 +1,9 @@
-"""Headlines about unusual weather from all over the world, for update_unusual.py.
+"""Headlines about unusual weather, fires and bad air from all over the world, for update_unusual.py.
 
 GDELT (https://www.gdeltproject.org) reads the news of the world, and every 15 minutes publishes a list of what it has read,
 with the title, the topics and the places of each article. That needs no key. What counts here is the title: it has to name
-a kind of weather and say that it is out of the ordinary, in one of six languages.
+a kind of weather and say that it is out of the ordinary, in one of six languages. For a fire, bad air or a volcano it is
+enough that it does harm, but then the story only counts next to one that was found in another way.
 """
 import concurrent.futures
 import datetime as dt
@@ -39,6 +40,9 @@ WEATHER = {
     'wind': r"(?:high|strong|damaging|fierce|gale.force|hurricane.force|record) winds?|gales?|windstorm|tornado(?:es)?|tornados|vendaval|vientos|ventos|vents? violents?|orkan\w*|sturmböen",
     'storm': r"storms?|thunderstorms?|hailstorms?|hail|cyclones?|typhoons?|hurricanes?|(?:extreme|severe|wild) weather|tormentas?|temporal|temporais|tempestades?|ciclón|ciclone|tempête|orages?|unwetter\w*|sturm\w*|maltempo|tempesta",
     'drought': r"droughts?|sequías?|secas?|sécheresse|dürre\w*|siccità",
+    'fire': r"(?:wild|bush|forest|brush|grass|scrub)[ -]?fires?(?! (?:risk|danger|season|prevention|warning))|incendios? (?:forestal(?:es)?|de vegetación)|inc[êe]ndios? floresta(?:l|is)|queimadas?|(?:feux?|incendies?) de (?:forêts?|brousse|végétation)|waldbr[äa]nde?n?|buschfeuer|buschbr[äa]nde?n?|incendi?o? boschiv[io]",
+    'air': r"air quality|air pollution|smog|(?:toxic|hazardous|unhealthy) air|(?:toxic|hazardous|unhealthy|thick) haze|(?:wild|bush|forest)?fire smoke|smoke from|(?:dust|sand) ?storms?|saharan dust|aqi|pm ?2[.,]?5|calima|polvo (?:del sahara|sahariano)|(?:calidad|contaminación) del aire|qualidade do ar|poluição do ar|(?:qualité|pollution) de l.air|pollution atmosphérique|feinstaub\w*|luftqualität|luftverschmutzung|saharastaub|qualità dell.aria|inquinamento (?:dell.aria|atmosferico)|polveri sottili",
+    'volcano': r"volcano(?:es)?|volcán|volcanes|vulcão|volcans?|vulkan\w*|vulcano|erupts?|erupción|erupção|éruption|eruzione",
 }
 UNUSUAL = (
     r"record(?!ed|ing|er)(?:.breaking|s)?|unprecedented|historic|rare|rarest|unusual(?:ly)?|unseasonal(?:ly)?|unseasonabl[ey]|once.in|worst|heaviest|hottest|coldest|wettest|warmest|strongest|deadliest|deadly|"
@@ -47,6 +51,12 @@ UNUSUAL = (
     r"historique|exceptionnel(?:le|les|s)?|sans précédent|inédite?s?|extrême|alerte rouge|vigilance rouge|depuis \d+ ans|rekord\w*|historisch\w*|beispiellos\w*|außergewöhnlich\w*|ungewöhnlich\w*|höchste warnstufe|extrem\w*|seit \d+ jahren|"
     r"storic[oa]|eccezional[ei]|senza precedenti|estrem[oa]|allerta rossa|da \d+ anni"
 )
+# What makes a fire, bad air or a volcano worth a headline here.
+HARM = (
+    r"evacuat\w*|destroy\w*|kill\w*|dead|deaths?|dies|injur\w*|threat\w*|rag(?:es|ing)|out of control|burn(?:s|ed|ing)|erupt\w*|homes|houses|hectares|acres|smoke|hazardous|toxic|(?:very )?unhealthy|very poor|"
+    r"alerts?|schools?|warnings?|evacua\w+|arrasa\w*|consum\w+|hectáreas|muert\w+|viviendas|alerta|emergencia|fumaça|emergência|hectares|mort\w*|casas|évacu\w+|détrui\w+|maisons|fumées?|ravag\w+|"
+    r"evakuier\w*|zerstör\w*|tote|hektar|häuser|rauch|evacuat[aei]|distrutt\w+|ettari|fumo|mort[ei]"
+)
 # Titles about something else, or about another time.
 OTHER = (
     r"review|recap|look back|year in|of the year|of 2\d{3}|ago|anniversary|remember\w*|nostradamus|vanga|horoscope|film|movie|album|season tickets|match|cricket|football|nfl|nba|stocks?|shares|markets?|price|prices|recipes?|poll|election|trump|top \d+|"
@@ -54,19 +64,29 @@ OTHER = (
 )
 SPAN = r"(?<!\w)(?:{})(?!\w)"
 WEATHER = {kind: re.compile(SPAN.format(words), re.I) for kind, words in WEATHER.items()}
-UNUSUAL, OTHER = re.compile(SPAN.format(UNUSUAL), re.I), re.compile(SPAN.format(OTHER), re.I)
-WARM = {'heat', 'drought'}  # what goes together. Everything else goes with everything else
+UNUSUAL, HARM, OTHER = (re.compile(SPAN.format(words), re.I) for words in (UNUSUAL, HARM, OTHER))
+FAMILIES = {'fire', 'air'}, {'volcano'}, {'heat', 'drought'}  # what goes together. Everything else goes with everything else
+HARMFUL = {'fire', 'air', 'volcano'}
 VAST = {'US', 'CA', 'RS', 'CH', 'BR', 'AS', 'IN', 'AR', 'MX', 'KZ', 'ID', 'CG', 'AG', 'SU'}  # countries, by their FIPS code, that are too big for a name alone to be a place
-TOPIC = re.compile(r'NATURAL_DISASTER|WEATHER|HEATWAVE|SNOW')
+# The country that a site is from, by the end of its address. Also with FIPS codes.
+HOME = dict(pair.split(':') for pair in (
+    'ar:AR at:AU au:AS bo:BL br:BR ca:CA ch:SZ cl:CI co:CO cr:CS de:GM do:DR ec:EC es:SP fr:FR gt:GT hn:HO ie:EI in:IN it:IT mx:MX ni:NU nz:NZ pa:PM pe:PE pt:PO py:PA sv:ES uk:UK uy:UY ve:VE za:SF'
+).split())
+TOPIC = re.compile(r'NATURAL_DISASTER|WEATHER|HEATWAVE|SNOW|FIRE|POLLUTION|SMOG|VOLCANO')
 
 
 def kinds(title, english=False):
-    """The kinds of weather that a title calls unusual."""
+    """The kinds of weather that a title calls unusual, and the fires, bad air and volcanoes that it says are unusual or do harm."""
     if english:
         title = re.sub(r'\bnevadas?\b', '', title, flags=re.I)  # which is snow in Spanish, and here the state
-    if not UNUSUAL.search(title) or OTHER.search(title):
+    unusual = UNUSUAL.search(title)
+    if not (unusual or HARM.search(title)) or OTHER.search(title):
         return []
-    return [kind for kind, words in WEATHER.items() if words.search(title)]
+    return [kind for kind, words in WEATHER.items() if (unusual or kind in HARMFUL) and words.search(title)]
+
+
+def family(story):
+    return next((number for number, some in enumerate(FAMILIES) if some & set(story['kinds'])), None)
 
 
 def plain(text):
@@ -74,9 +94,10 @@ def plain(text):
     return ''.join(c for c in unicodedata.normalize('NFKD', text.lower()) if not unicodedata.combining(c))
 
 
-def place(places, title, english):
+def place(places, title, english, site=''):
     """Where an article is mostly about: latitude and longitude, or None. A place in the title counts most, and after
-    that the one the text names most often."""
+    that the one the text names most often. When that is only a country, and not the one that the site is from, it has to
+    be in the title, because small places are easily taken for another country."""
     spots, title = {}, plain(title)
     for number, one in enumerate(places.split(';')):
         part = one.split('#')
@@ -85,7 +106,8 @@ def place(places, title, english):
         level, name, country, region = part[0], plain(part[1].split(',')[0]), part[2], part[3]
         if region == 'USNV' and not english and re.search(r'\bnevad', title):  # which is snow in Spanish
             continue
-        spot = spots.setdefault(region if level != '1' else country, {'count': 0, 'names': {}, 'vague': level == '1' and country in VAST})
+        home = HOME.get(site.rsplit('.', 1)[-1], country if english else None)
+        spot = spots.setdefault(region if level != '1' else country, {'count': 0, 'names': {}, 'vague': level == '1' and (country in VAST or country != home and name not in title)})
         weight = 1 + 8 * (len(name) > 3 and name in title) + .5 * (number == 0)
         spot['count'] += weight * (.6 if level == '1' else 1)
         at = float(part[5]), float(part[6])
@@ -115,10 +137,10 @@ def story(title, when, site, url, places, english):
     title = re.sub(r'\s+', ' ', title).strip()
     title = re.sub(r'\s+[|–—-]\s+[^|–—-]{2,40}$', '', title)  # the name of the site
     what = kinds(title, english)
-    at = what and 20 <= len(title) <= 220 and re.match(r'https?://', url) and place(places, title, english)
+    at = what and 20 <= len(title) <= 220 and re.match(r'https?://', url) and place(places, title, english, site)
     if not at:
         return None
-    return {'at': f'{when[:4]}-{when[4:6]}-{when[6:8]}T{when[8:10]}:{when[10:12]}:00Z', 'site': site, 'url': url, 'title': title, 'english': english, 'kinds': what, 'place': [round(at[1], 2), round(at[0], 2)]}
+    return {'at': f'{when[:4]}-{when[4:6]}-{when[6:8]}T{when[8:10]}:{when[10:12]}:00Z', 'site': site, 'url': url, 'title': title, 'english': english, 'kinds': what, 'unusual': bool(UNUSUAL.search(title)), 'place': [round(at[1], 2), round(at[0], 2)]}
 
 
 def ask(url):
@@ -201,11 +223,12 @@ def spread(some):
 
 
 def groups(some):
-    """The stories that belong together, because they are about the same sort of weather at places near each other. The biggest first."""
-    left, found = list(some), []
+    """The stories that belong together, because they are about the same sort of thing at places near each other. The biggest first."""
+    left, found = [one for one in some if one['unusual']], []
     while left:
         spots = [one['place'] for one in left]
-        near = [np.flatnonzero((apart(one['place'], spots) < FAR) & [bool(WARM & set(one['kinds'])) == bool(WARM & set(o['kinds'])) for o in left]) for one in left]
+        sorts = np.array([-1 if family(one) is None else family(one) for one in left])
+        near = [np.flatnonzero((apart(one['place'], spots) < FAR) & (sorts == sort)) for one, sort in zip(left, sorts)]
         most = max(near, key=lambda members: spread([left[i] for i in members]))
         members = [left[i] for i in most]
         found.append(members)

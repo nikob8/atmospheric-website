@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Make the files in tools/normals, which say what is normal and what is extreme for every place and time of year.
+"""Make the files in tools/normals, which say what is normal and what is extreme for every place and time of year. Those about
+fires and the air are from build_air_normals.py.
 
     pip install -r tools/requirements.txt numcodecs==0.18.0
     python3 tools/build_normals.py /tmp/normals
@@ -29,7 +30,7 @@ import numpy as np
 import normals
 import unusual
 import update_unusual
-from normals import AROUND, FIRST, LAT, MEASURES, WINDOWS
+from normals import AROUND, FIRST, LAT, MEASURES, WEATHER, WINDOWS
 from update_weather import get
 
 BENCH = 'https://storage.googleapis.com/weatherbench2/datasets/era5/1959-2023_01_10-6h-360x181_equiangular_with_poles_conservative.zarr/'
@@ -41,7 +42,7 @@ RUNS = [dt.date(2025, 1, 3) + dt.timedelta(days=5 * i) for i in range(138)]  # t
 AHEAD = 5  # days of each
 OFTEN = range(2017, 2027)  # the years to count events in
 HOURS = 0, 6, 12, 18
-FINE = {name: 10 if name in ('rain', 'snow') else 100 for name in MEASURES}  # steps in one unit, in the files of single days
+FINE = {name: 10 if name in ('rain', 'snow') else 100 for name in WEATHER}  # steps in one unit, in the files of single days
 MISSING = -32768
 SPLIT = 'United States of America', 'Canada', 'Australia', 'Brazil', 'Russia', 'China', 'India', 'Argentina', 'Mexico'  # say which state
 
@@ -85,7 +86,7 @@ def snow(day):
 
 def some_days(folder, make, numbers):
     """Fetch some days that are still missing."""
-    names = ['snow'] if make is snow else [name for name in MEASURES if name != 'snow']
+    names = ['snow'] if make is snow else [name for name in WEATHER if name != 'snow']
     tables = {name: table(folder, name, 'r+') for name in names}
     missing = [n for n in numbers if any(t[n, 90, 180] == MISSING for t in tables.values())]
     with concurrent.futures.ThreadPoolExecutor(16) as pool:
@@ -95,15 +96,15 @@ def some_days(folder, make, numbers):
 
 
 def fetch(folder, make):
-    for name in MEASURES:
+    for name in WEATHER:
         table(folder, name)
     everyone(functools.partial(some_days, folder, make), [range(i, min(DAYS, i + 32)) for i in range(0, DAYS, 32)])
 
 
-def everyone(do, jobs):
+def everyone(do, jobs, workers=None):
     """Share out the work, and say how far it is."""
     found = []
-    with concurrent.futures.ProcessPoolExecutor() as pool:
+    with concurrent.futures.ProcessPoolExecutor(workers) as pool:
         for result in pool.map(do, jobs):
             found.append(result)
             print(f'\r{len(found)} of {len(jobs)}', end='', flush=True)
@@ -111,26 +112,25 @@ def everyone(do, jobs):
     return found
 
 
-def best(folder, name, window):
-    """For one window: the mean, then the most extreme value and the year of that day. And then, for often(), the most extreme one of
+def best(days, start, sign, window):
+    """For one window of a table of days: the mean, then the most extreme value and the year of that day. And then, for often(), the most extreme one of
     all other winters or summers, and which one is left out for that: the year of the middle of the window."""
-    days, sign = table(folder, name), MEASURES[name]['sign']
     years, peaks, dates, total, count = [], [], [], 0, 0
-    for year in range(FIRST, END.year + 2):
-        number = (normals.middle(year, window) - START).days
+    for year in range(start.year, (start + dt.timedelta(days=len(days))).year + 2):
+        number = (normals.middle(year, window) - start).days
         first = max(0, number - AROUND)
-        some = np.asarray(days[first:min(DAYS, max(0, number + AROUND + 1))]).astype(np.int32)
+        some = np.asarray(days[first:min(len(days), max(0, number + AROUND + 1))]).astype(np.int32)
         if len(some) < AROUND:  # half a window at the start or the end is enough
             continue
         if (some == MISSING).any():
-            raise ValueError(f'{name}: days are missing')
+            raise ValueError('days are missing')
         years.append(year)
         peaks.append((some * sign).max(0))
-        dates.append(np.array([(START + dt.timedelta(days=first + i)).year for i in range(len(some))])[(some * sign).argmax(0)])
+        dates.append(np.array([(start + dt.timedelta(days=first + i)).year for i in range(len(some))])[(some * sign).argmax(0)])
         total, count = total + some.sum(0), count + len(some)
     order = np.argsort(peaks, 0, kind='stable')[-2:]
     second, most = np.take_along_axis(np.array(peaks), order, 0) * sign
-    return total / count / FINE[name], most / FINE[name], np.take_along_axis(np.array(dates), order[1:], 0)[0], second / FINE[name], np.array(years)[order[1]]
+    return total / count, most, np.take_along_axis(np.array(dates), order[1:], 0)[0], second, np.array(years)[order[1]]
 
 
 def where(name):
@@ -140,18 +140,20 @@ def where(name):
 
 
 def records(folder):
-    jobs = [(name, window) for name in MEASURES for window in range(WINDOWS)]
+    jobs = [(name, window) for name in WEATHER for window in range(WINDOWS)]
     with concurrent.futures.ThreadPoolExecutor() as pool:
-        found = dict(zip(jobs, pool.map(lambda job: best(folder, *job), jobs)))
+        found = dict(zip(jobs, pool.map(lambda job: best(table(folder, job[0]), START, MEASURES[job[0]]['sign'], job[1]), jobs)))
     second = {}
     for window in range(WINDOWS):
         arrays = {}
-        for name, about in MEASURES.items():
+        for name in WEATHER:
+            step = MEASURES[name]['step'] * FINE[name]
             mean, most, year, other, season = (np.where(where(name), values, 0) for values in found[name, window])
-            arrays |= {f'{name}-mean': np.rint(mean / about['step']), f'{name}-most': np.rint(most / about['step']), f'{name}-year': np.maximum(year - FIRST, 0)}
-            second |= {f'{name}-{window}': np.rint(other / about['step']), f'{name}-{window}-left': season}
+            arrays |= {f'{name}-mean': np.rint(mean / step), f'{name}-most': np.rint(most / step), f'{name}-year': np.maximum(year - FIRST, 0)}
+            second |= {f'{name}-{window}': np.rint(other / step), f'{name}-{window}-left': season}
         normals.store(normals.FOLDER / f'{window:02d}.npz', arrays)
     normals.store(folder / 'second.npz', second)
+    say(**{'from': str(START), 'to': str(END)})
 
 
 def forecast(folder, run):
@@ -165,7 +167,7 @@ def forecast(folder, run):
     except urllib.error.HTTPError as error:  # some old runs are not there any more
         print(f'\n{run}: {error}')
         return
-    np.savez(path, **{name: np.stack([day[name] for day in days]).astype(np.float32) for name in MEASURES})
+    np.savez(path, **{name: np.stack([day[name] for day in days]).astype(np.float32) for name in WEATHER})
 
 
 def forecasts(folder):
@@ -198,7 +200,7 @@ def learn(found, month):
 
 def corrections(folder):
     arrays = {}
-    for name in MEASURES:
+    for name in WEATHER:
         if name not in ('rain', 'snow'):  # it does not help there
             found = differences(folder, name, RUNS)
             off, swing = zip(*(learn(found, month) for month in range(1, 13)))
@@ -299,7 +301,8 @@ def map_(folder):
                     continue
                 put(row, column, f'in {name}' if not where else f'in {where}ern {name}' if plain else f'in the {where} of {name}')
     on_land = np.argwhere(groups > 0)
-    points = lambda rows, columns: np.stack([np.cos(np.radians(LAT[rows])) * np.cos(np.radians(columns)), np.cos(np.radians(LAT[rows])) * np.sin(np.radians(columns)), np.sin(np.radians(LAT[rows]))], -1)
+    aim = lambda lat, lon: np.stack([np.cos(np.radians(lat)) * np.cos(np.radians(lon)), np.cos(np.radians(lat)) * np.sin(np.radians(lon)), np.sin(np.radians(lat))], -1)
+    points = lambda rows, columns: aim(LAT[rows], columns)
     solid = points(*on_land.T)
     for row, column in np.argwhere(groups == 0):
         name = seas[sea[row, column] - 1]['properties'] if sea[row, column] else None
@@ -310,7 +313,12 @@ def map_(folder):
             name = name['name_en'] or name['name']
             text = f"over {'' if re.search(' (Bay|Sound|Inlet)$', name) else 'the '}{name}"
         put(row, column, text)
-    normals.store(normals.FOLDER / 'map.npz', {'land': np.rint(land * 100), 'height': np.rint(height), 'place': place})
+    towns = np.array([(*f['geometry']['coordinates'], f['properties']['pop_max']) for f in natural('populated_places_simple')])
+    towns = towns[towns[:, 2] > 0]
+    there = points(*np.indices((181, 360)).reshape(2, -1)) @ aim(towns[:, 1], towns[:, 0]).T > np.cos(100 / 6371)
+    people = (there @ towns[:, 2]).reshape(181, 360) / 1000
+    arrays = {'land': np.rint(land * 100), 'height': np.rint(height), 'place': place, 'people': np.minimum(np.ceil(people), 32000)}
+    normals.store(normals.FOLDER / 'map.npz', arrays)
     return names
 
 
@@ -324,48 +332,56 @@ def bench_still(name):
     return np.frombuffer(numcodecs.Blosc().decode(get(f'{BENCH}{name}/0.0')), '<f4').reshape(360, 181).T[::-1]
 
 
-def events_of(folder, job):
-    """The events of one kind in one year, each day compared with all years but its own."""
+def without(second, name, day):
+    """What is normal, as normals.normal() has it, but with the record of all years other than that of the day."""
+    mean, most, _ = normals.normal(name, day)
+    season, window = normals.window(day)
+    return mean, np.where(second[f'{name}-{window}-left'] == season, second[f'{name}-{window}'] * np.float32(MEASURES[name]['step']), most)
+
+
+def sizes(kind, year, end, second, values):
+    """The size of each event of one kind in one year. values: what gives the measure of a day."""
+    found, day = [], dt.date(year, 1, 1)
+    while day.year == year and day <= end:
+        found.append(unusual.on_day(kind, values(day), *without(second, unusual.KINDS[kind]['measure'], day)))
+        day += dt.timedelta(days=1)
+    return [max(event['size'] for _, event in one) for one in unusual.over_days(found)]
+
+
+def sizes_of(folder, job):
     kind, year = job
     name = unusual.KINDS[kind]['measure']
-    days, snows, second = table(folder, name), table(folder, 'snow'), normals.load(folder / 'second.npz')
-    found, day = [], dt.date(year, 1, 1)
-    while day.year == year and day <= END:
-        mean, most, _ = normals.normal(name, day)
-        season, window = normals.window(day)
-        most = np.where(second[f'{name}-{window}-left'] == season, second[f'{name}-{window}'] * np.float32(MEASURES[name]['step']), most)
-        values = days[(day - START).days] / np.float32(FINE[name])
-        if kind == 'rain':
-            values = unusual.fluid(values, snows[(day - START).days] / np.float32(FINE['snow']))
-        found.append(unusual.on_day(kind, values, mean, most))
-        day += dt.timedelta(days=1)
-    return kind, [max(event['size'] for _, event in one) for one in unusual.over_days(found)]
+    days, snows = table(folder, name), table(folder, 'snow')
+
+    def values(day):
+        found = days[(day - START).days] / np.float32(FINE[name])
+        return unusual.fluid(found, snows[(day - START).days] / np.float32(FINE['snow'])) if kind == 'rain' else found
+
+    return sizes(kind, year, END, normals.load(folder / 'second.npz'), values)
 
 
-def often(folder):
-    """How many events of each size there are in a year."""
-    sizes = {kind: [] for kind in unusual.KINDS}
-    for kind, some in everyone(functools.partial(events_of, folder), [(kind, year) for kind in unusual.KINDS for year in OFTEN]):
-        sizes[kind] += some
-    table = {}
-    for kind, all_ in sizes.items():
-        all_.sort(reverse=True)
+def often(find, kinds, years):
+    """How many events of each size there are in a year. find: what gives the sizes for a kind and a year."""
+    jobs = [(kind, year) for kind in kinds for year in years]
+    found, table = everyone(find, jobs), normals.about().get('often', {})
+    for kind in kinds:
+        all_ = sorted((size for job, some in zip(jobs, found) if job[0] == kind for size in some), reverse=True)
         ranks = [rank for rank in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000) if rank < len(all_)] + [len(all_)]
-        table[kind] = [[round(all_[rank - 1]), rank / len(OFTEN)] for rank in ranks]
+        table[kind] = [[round(all_[rank - 1]), rank / len(years)] for rank in ranks]
         print(kind, table[kind])
-    return table
+    say(often=table)
 
 
 def say(**new):
     """Change some of about.json."""
     path = normals.FOLDER / 'about.json'
     about = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
-    path.write_text(json.dumps(about | {'from': str(START), 'to': str(END)} | new, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    path.write_text(json.dumps(about | new, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 
 
 STEPS = {
     'weather': lambda folder: fetch(folder, weather), 'snow': lambda folder: fetch(folder, snow), 'map': lambda folder: say(names=map_(folder)), 'records': records,
-    'forecasts': forecasts, 'corrections': corrections, 'often': lambda folder: say(often=often(folder)),
+    'forecasts': forecasts, 'corrections': corrections, 'often': lambda folder: often(functools.partial(sizes_of, folder), [kind for kind, about in unusual.KINDS.items() if about['measure'] in WEATHER], OFTEN),
 }
 
 
