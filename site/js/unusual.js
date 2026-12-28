@@ -166,6 +166,12 @@ export class Unusual {
   /** The same for those that are over, the latest first. */
   get pastRows() { return this.past.slice(0, PAST_ROWS).map(event => ({ event, name: `${event.kind.short}${place(event)}`, detail: since(-ahead(end(event))) })); }
 
+  /** The one after the event that was opened last, in the order of the menu, and after the last one the first. What is past is left out. Or null. */
+  get next() {
+    const { list } = this;
+    return this.group.visible && list[(list.findIndex(({ id }) => id === this.opened) + 1) % list.length] || null;
+  }
+
   /**
    * The event at a screen position: { item, away, over }, or null. reach and away are in pixels, and over says whether it is past. Those of now and the next days
    * go first if they are as close. Where several are at the same place, each tap opens the next one. */
