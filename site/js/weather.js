@@ -48,6 +48,8 @@ const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest'
 const round = x => Math.round(x) || 0; // never minus zero
 const minus = text => text.replaceAll('-', '−');
 const digits = x => x < 9.95 ? x.toFixed(1) : `${round(x)}`;
+/** For which time a forecast is. filled: whether that is made from the maps before and after. */
+export const until = (time, filled) => `forecast for ${clock(time)}${filled ? ', interpolated' : ''}`;
 const parts = (x, under) => x < under ? `under ${under}` : x < 9.95 ? x.toFixed(1) : round(x).toLocaleString('en');
 
 export class Weather {
@@ -72,6 +74,7 @@ export class Weather {
       upper: layer({ vorticity: shade(VORTICITY, `f.r * clamp(p.y / ${EQUATOR}, -1., 1.)`), height: contours(60, 2, { split: true, rim: true }), wind: null }, ['850', '700', '500', '300'], '500', 'ground'),
       pressure: layer({ pressure: contours(4, 5) }),
       thickness: layer({ thickness: contours(60, 2, { split: true, dashed: true }) }),
+      metar: layer({ stations: null, sites: null }), // what the model has at the weather stations, which station-forecast.js draws
       haze: layer({ haze: hazes() }),
       air: layer({ '': shade(AIR.pm25.ramp, 'f.r') }, Object.keys(AIR), 'pm25'),
       turbulence: layer({ turbulence: steps(TURBULENCE.ramp, 'log(max(f.r, .001))') }, FLYING.turbulence.heights, FLYING.turbulence.first, 'terrain'),
@@ -294,14 +297,16 @@ export class Weather {
   /** Vorticity counted so that more than 0 turns the way storms do there. */
   cyclonic(vorticity, { lat }) { return lat < 0 ? -vorticity : vorticity; }
 
-  /** The same with more to say, for the card: pairs of the main words and the rest. measured: whether the card compares the air with a monitor already. */
-  words(place, measured = false) {
-    const { temperature, falls, wind, height, vorticity, pressure, thickness, buried, haze, air, turbulence, icing } = this.values(place), words = [], level = this.levelled?.showing;
+  /** The same with more to say, for the card: pairs of the main words and the rest. said: the names of the values that the card has already, where wind is that near the ground. */
+  words(place, said = []) {
+    const values = this.values(place), words = [], level = this.levelled?.showing;
+    for (const name of said) if (name !== 'wind' || !level) delete values[name];
+    const { temperature, falls, wind, height, vorticity, pressure, thickness, buried, haze, air, turbulence, icing } = values;
     if (haze) {
       const there = this.hazy(haze);
       words.push(...there.length ? there.map(({ name, much, taken }) => [`${name} with an optical depth of ${much}`, `taking ${taken} out of the direct light of a high sun`]) : [['Little dust or smoke', '']]);
     }
-    if (air !== undefined && !measured) {
+    if (air !== undefined) {
       const { words: name, unit, limit, under } = AIR[this.layers.air.showing];
       words.push([`${name} ${parts(air, under)} ${unit}`, `against a US limit of ${limit}`]);
     }
@@ -332,8 +337,8 @@ export class Weather {
   }
 
   /** The weather at a place as lines, to add to a card about something else there. */
-  lines(place, measured) {
-    const words = this.words(place, measured).map(([main, rest]) => `${main} ${rest}`.trim());
+  lines(place, said) {
+    const words = this.words(place, said).map(([main, rest]) => `${main} ${rest}`.trim());
     return words.length ? [...words, this.when] : [];
   }
 
@@ -347,7 +352,7 @@ export class Weather {
 
   get when() {
     const { names, shown, filling } = this.forecast;
-    return `${names.join(' and ')} forecast for ${clock(shown.time)}${filling ? ', interpolated' : ''}`;
+    return `${names.join(' and ')} ${until(shown.time, filling)}`;
   }
 
   // Highs and lows, and the numbers on the height and thickness lines, on the flat canvas

@@ -17,7 +17,8 @@ GFS that started at the same time: see rhythm().
 Its precipitation is not that of a moment but the mean of six hours: `over` in index.json says so. On the map it is in
 the middle of them. So here it is the other way round: the hours in between have its own numbers, and those for the others
 are made from two of them. AIGFS does not say what falls. precipitation_type.py works that out, with a little help from GFS.
-The height of the ground is from GFS too.
+The height of the ground is from GFS too. For the stations there is no dew point either, so it is worked out from the humidity at the
+levels closest to the ground. Clouds and gusts are left out.
 """
 import concurrent.futures
 import datetime as dt
@@ -31,8 +32,9 @@ import time
 import urllib.error
 
 import motion
+import station_forecast
 import update_weather as weather
-from precipitation_type import kind
+from precipitation_type import at_ground, kind
 from update_geos import spin
 from update_weather import HOURS, JET, KINDS, LEVELS, UTC, WIND, get, held, read, renew
 
@@ -178,6 +180,13 @@ class Hour:
             raise ValueError(f'precipitation out of range: {rate.min()} to {rate.max()}')
         return rate
 
+    @once
+    def damp(self):
+        """The specific humidity near the ground, and the pressure there."""
+        import numpy as np
+        pressure, humidity = at_ground(LOW, *(np.stack([self(f'{part}:{level} mb') for level in LOW]) for part in ('HGT', 'SPFH')), self.gfs(GROUND))
+        return humidity, pressure
+
     @property
     def air(self):
         """The temperatures, humidities and heights, as precipitation_type.py wants them."""
@@ -199,7 +208,7 @@ def own(hours, hour):
         'celsius': now(HEAT) - 273.15, 'pressure': now(PRESSURE) / 100, 'ground': ground,
         'winds': {'': [now(f'{part}:10 m above ground') for part in WIND]} | {level: [now.soft(f'{part}:{level} mb') for part in WIND] for level in (*LEVELS, JET)},
         'heights': {level: now.soft(f'HGT:{level} mb') for level in (1000, *LEVELS)}, 'spins': {level: now.spin(level) for level in LEVELS},
-        'rate': rate, 'kind': kind([last.air, now.air, next.air], (2 / 3, 1, 4 / 3), ground, rate >= .1, KINDS),
+        'rate': rate, 'kind': kind([last.air, now.air, next.air], (2 / 3, 1, 4 / 3), ground, rate >= .1, KINDS), 'dew': station_forecast.dew_point(*now.damp()),
     }
 
 
@@ -235,6 +244,7 @@ def between(hours, hour):
         'heights': {level: along(Hour.soft, f'HGT:{level} mb', level) for level in (1000, *LEVELS)},
         'spins': {level: halfway(before.spin(level), after.spin(level), level) for level in LEVELS},
         'rate': rate, 'kind': kind([before.air, after.air], (1 / 6, 1 / 2, 5 / 6), ground, rate >= .1, KINDS),
+        'dew': station_forecast.dew_point(*((a + b) / 2 for a, b in zip(before.damp(), after.damp()))),
     }
 
 
@@ -268,6 +278,7 @@ def shapes():
 
 def build(run, helper, folder):
     """Make every file of a run in a folder, and return its index."""
+    station_forecast.prepare(folder)
     with concurrent.futures.ProcessPoolExecutor(min(HELPERS, os.cpu_count() or 1)) as pool, concurrent.futures.ThreadPoolExecutor(6) as fetchers:
         parts = {hour: fetchers.submit(download, run, hour, helper) for hour in range(0, OWN[-1] + 1, HOURS.step)}
         try:
@@ -284,8 +295,9 @@ def build(run, helper, folder):
             fetchers.shutdown(cancel_futures=True)
             pool.shutdown(cancel_futures=True)
             raise
-    weather.tidy(folder)
     index = {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(HOURS), 'own': [hour for hour in OWN if hour in HOURS]}
+    index['stations'] = station_forecast.finish(folder, HOURS, OWN)
+    weather.tidy(folder)
     return index | {'fields': shapes(), 'centres': found}
 
 

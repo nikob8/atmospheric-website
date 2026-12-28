@@ -5,17 +5,18 @@
     python3 tools/update_weather.py site/data/gfs
 
 Needs no keys. Does nothing when the folder already has the newest complete run,
-which takes a second to find out. A new run is about 870 MB to download and 113 MB
+which takes a second to find out. A new run is about 1.8 GB to download and 118 MB
 once shrunk. The folder changes only when the whole of a new run is ready, so if
 anything goes wrong the last forecast stays, with its own time on it.
 
-index.json      {updated, folder, hours, fields, centres}: updated is when the run
+index.json      {updated, folder, hours, fields, centres, stations}: updated is when the run
                 started, and hours are the forecast times, counted from then.
                 fields says how each field was stored: its width and height, the
                 size of one step, its zero, and how many parts it has. centres
                 lists the highs and lows for each of the hours as
                 [longitude, latitude, hPa, 1 for a high or 0 for a low], the most
-                pronounced first.
+                pronounced first. stations is for the files that station_forecast.py
+                describes, which say for every hour what the model has at airports.
 <run>/<field>-<hour>.bin
                 One field, with rows from the north pole to the south pole, and
                 columns east from 0°. pack() says how the numbers are written. The
@@ -63,6 +64,7 @@ import urllib.request
 import zlib
 
 import motion
+import station_forecast
 
 UTC = dt.timezone.utc
 SOURCES = (  # two public copies of NOAA's files, laid out the same way
@@ -71,6 +73,7 @@ SOURCES = (  # two public copies of NOAA's files, laid out the same way
 )
 FILE = 'gfs.{0:%Y%m%d}/{0:%H}/atmos/gfs.t{0:%H}z.pgrb2.0p25.f{1:03d}'
 HOURS = range(3, 133, 3)  # a run is at least 3 hours old when it arrives, and this leaves 5 days after the next is due
+HOURLY = 120  # up to there GFS has every hour, which the stations show
 WIDTH, HEIGHT = 1440, 721  # a quarter of a degree
 # Pressures in hPa, which is the same as mb, each with its height in the tropics. That is where counting starts,
 # because the heights there change so little that the page needs their fractions to draw a line.
@@ -78,10 +81,13 @@ LEVELS = {850: 1500, 700: 3120, 500: 5880, 300: 9600}
 JET = 200  # and one more for the wind alone
 KINDS = {'CRAIN': 1, 'CSNOW': 2, 'CFRZR': 3, 'CICEP': 4}  # rain, snow, freezing rain, ice pellets
 WIND = 'UGRD', 'VGRD'
-MESSAGES = [
+NEAR = [
     'TMP:2 m above ground', 'PRMSL:mean sea level', 'HGT:surface', *(f'{part}:10 m above ground' for part in WIND),
     'PRATE:surface', *(f'{kind}:surface' for kind in KINDS),
-    *(f'{part}:{level} mb' for level in LEVELS for part in (*WIND, 'HGT', 'ABSV')), *(f'{part}:{JET} mb' for part in WIND), 'HGT:1000 mb',
+    'DPT:2 m above ground', 'GUST:surface', 'LCDC:low cloud layer', 'MCDC:middle cloud layer', 'HGT:cloud ceiling',  # these for the stations alone
+]
+MESSAGES = [
+    *NEAR, *(f'{part}:{level} mb' for level in LEVELS for part in (*WIND, 'HGT', 'ABSV')), *(f'{part}:{JET} mb' for part in WIND), 'HGT:1000 mb',
 ]
 # every: keep one point in so many. step and zero: how values become whole numbers. low, high: anything beyond is a
 # mistake, so well clear of real values. Sea-level pressure under Tibet passes 1110 hPa in some winters.
@@ -295,11 +301,12 @@ def open_sea(ground):
     return broad((broad((np.abs(ground) > 1).astype(float), 12) < 1e-6).astype(float), 4)
 
 
-def write(folder, hour, first, celsius, pressure, ground, winds, heights, spins, rate, kind):
+def write(folder, hour, first, celsius, pressure, ground, winds, heights, spins, rate, kind, **more):
     """Write the files of one hour, from fields on the grid and in the units above, and return its highs and lows. winds,
     heights and spins, the vorticity, are by level. winds has '' too, near the ground, and heights 1000. Leaves what
-    moves() needs."""
+    moves() and the stations need. more: what only those have, as station_forecast.sample() takes it."""
     import numpy as np
+    station_forecast.sample(folder, hour, ground, celsius, more.pop('dew'), winds[''], pressure, rate, kind, **more)
     wet = rate >= .1  # less than that counts as dry
     beside = blur(wet.astype(float), 1) > 1e-6  # but next to a wet point it is kept, so that the page finds the edge in between
     fields = {'temperature': [celsius], 'pressure': [calm(pressure, 1)], 'precipitation': [amount(np.where(beside, rate, 0)), kind * wet]}
@@ -329,25 +336,50 @@ def moves(folder, hours):
 
 
 def tidy(folder):
-    """Clear away what write() left for moves()."""
+    """Clear away what write() left for moves() and the stations."""
     for file in folder.glob('*.npy'):
         file.unlink()
 
 
-def make(source, run, hour, folder):
-    """Read one hour, write its files, and return its highs and lows."""
+def load(source, run, hour, wanted):
+    """The wanted messages of one hour, as numbers."""
     url, valid = source + FILE.format(run, hour), run + dt.timedelta(hours=hour)
     try:
-        values = {name: read(message, valid) for name, message in messages(url, MESSAGES).items()}
+        return {name: read(message, valid) for name, message in messages(url, wanted).items()}
     except urllib.error.HTTPError as error:  # which cannot travel from one process to another
         raise ValueError(f'{url}: {error}') from None
-    celsius = values['TMP:2 m above ground'] - 273.15
+
+
+def near(values):
+    """What there is near the ground, in the units that write() and station_forecast.sample() take."""
+    import numpy as np
+    celsius, ceiling = values['TMP:2 m above ground'] - 273.15, values['HGT:cloud ceiling']
+    return {
+        'ground': values['HGT:surface'], 'celsius': celsius, 'pressure': values['PRMSL:mean sea level'] / 100,
+        'rate': values['PRATE:surface'] * 3600, 'kind': kinds({name: values[f'{name}:surface'] for name in KINDS}, celsius),
+        'dew': values['DPT:2 m above ground'] - 273.15, 'gust': values['GUST:surface'], 'clouds': [values[name] / 100 for name in ('LCDC:low cloud layer', 'MCDC:middle cloud layer')],
+        'ceiling': np.where(ceiling < 10000, ceiling, np.nan),  # 20 km stands for none, and high clouds are not reported
+    }
+
+
+def make(source, run, hour, folder):
+    """Read one hour, write its files, and return its highs and lows."""
+    values = load(source, run, hour, MESSAGES)
     return write(
-        folder, hour, hour == HOURS[0], celsius, values['PRMSL:mean sea level'] / 100, values['HGT:surface'],
+        folder, hour, hour == HOURS[0], **near(values),
         winds={level: [values[f'{part}:{where}'] for part in WIND] for level, where in {'': '10 m above ground', **{level: f'{level} mb' for level in (*LEVELS, JET)}}.items()},
         heights={level: values[f'HGT:{level} mb'] for level in (1000, *LEVELS)}, spins={level: spin(values[f'ABSV:{level} mb']) for level in LEVELS},
-        rate=values['PRATE:surface'] * 3600, kind=kinds({name: values[f'{name}:surface'] for name in KINDS}, celsius),
     )
+
+
+def make_stations(source, run, folder, hour):
+    """The same for an hour that has no maps, but only the stations."""
+    try:
+        values = load(source, run, hour, NEAR)
+    except (OSError, ValueError, http.client.HTTPException) as error:  # it will be made from the hours before and after
+        print(f'weather: stations: {error!r}', file=sys.stderr)
+        return
+    station_forecast.sample(folder, hour, wind=[values[f'{part}:10 m above ground'] for part in WIND], **near(values))
 
 
 def shapes():
@@ -356,26 +388,30 @@ def shapes():
     return {
         name: {'width': size(WIDTH, f), 'height': size(HEIGHT, f), 'step': f['step'], 'zero': f['zero'], 'parts': PARTS[name]} | ({'still': True} if name == 'ground' else {})
         for name, f in FIELDS.items()
-    }
+    } | station_forecast.SHAPES
 
 
 def files(hours=HOURS):
     """The names of all files of a run."""
-    return {'ground.bin'} | {f'{name}-{hour}.bin' for name in FIELDS if name != 'ground' for hour in (hours[1:] if name.startswith('motion') else hours)}
+    return {'ground.bin'} | {f'{name}-{hour}.bin' for name in FIELDS if name != 'ground' for hour in (hours[1:] if name.startswith('motion') else hours)} | station_forecast.files(hours)
 
 
 def build(source, run, folder):
     """Make every file of a run in a folder, and return its index."""
+    station_forecast.prepare(folder)
     with concurrent.futures.ProcessPoolExecutor() as pool:
         jobs = [pool.submit(make, source, run, hour, folder) for hour in HOURS]
         try:
             found = [job.result() for job in jobs]
-            list(pool.map(functools.partial(moves, folder), itertools.pairwise(HOURS)))
+            more = [hour for hour in station_forecast.span(HOURS) if hour < HOURLY and hour not in HOURS]
+            for work, items in (functools.partial(moves, folder), itertools.pairwise(HOURS)), (functools.partial(make_stations, source, run, folder), more):
+                list(pool.map(work, items))
         except Exception:
             pool.shutdown(cancel_futures=True)
             raise
+    stations = station_forecast.finish(folder, HOURS)
     tidy(folder)
-    return {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(HOURS), 'fields': shapes(), 'centres': found}
+    return {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(HOURS), 'fields': shapes(), 'centres': found, 'stations': stations}
 
 
 def held(path, fits=lambda last, run: last['hours'] == list(HOURS) and last['fields'] == shapes() and files()):

@@ -93,9 +93,9 @@ function apart(whole, width, height, none) {
  * one part after the other, and texels, the same for drawing: 16-bit floats in the field's own unit, still
  * counted from its zero, with the parts of each point side by side. sharp: whether peaks keep their height.
  * kinds: the first part is an amount up to 255 and the second says what of, 1 to 4 or 0. texels then is from apart(), and kinds is the byte for none.
- * It is true from a page that was open before there was such a byte, and that one counts from 0.
+ * It is true from a page that was open before there was such a byte, and that one counts from 0. table: nothing is drawn from it, so there are no texels.
  */
-export async function build(url, { width, height, step, parts, sharp, kinds }) {
+export async function build(url, { width, height, step, parts, sharp, kinds, table }) {
   const answer = await fetch(url, { signal: AbortSignal.timeout(60000) });
   if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
   const bytes = new Uint8Array(await new Response(answer.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
@@ -113,6 +113,7 @@ export async function build(url, { width, height, step, parts, sharp, kinds }) {
       }
     }
   }
+  if (table) return { whole, texels: new Uint16Array(0) };
   if (kinds) return { whole: Uint8Array.from(whole), texels: apart(whole, width, height, kinds === true ? 0 : kinds) };
   const texels = new Uint16Array(n), numbers = new Float32Array(size);
   for (let part = 0; part < parts; part++) {
