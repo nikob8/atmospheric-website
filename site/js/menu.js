@@ -146,13 +146,27 @@ export class Card {
   /**
    * ask: a function that returns { title, lines, link }, or null when there is nothing (more) to say. Or null, to close. It may
    * also have timing, { stage, name, text }, to say first whether it is now, coming or over, links, a list of { text, by, at, url } to
-   * read more, quote, one of these with what somebody wrote, and lang and tongue, the code and the name of the language if that is not English, and action, { text, go }, for a button.
+   * read more, quote, one of these with what somebody wrote, and lang and tongue, the code and the name of the language if that is not English, hours, a list of rows
+   * of words that go in columns, with rest, the lines after those, and coming, whether some of them have yet to arrive, and action, { text, go }, for a button.
    */
   show(ask) {
     this.ask = ask;
     this.shown = null;
     this.refresh();
     $('card-lines').scrollTop = 0;
+  }
+
+  /** Rows of words in columns. */
+  table(rows) {
+    if (!rows?.length) return [];
+    const table = make('table'), body = make('tbody');
+    body.append(...rows.map(([head, ...words]) => {
+      const row = make('tr');
+      row.append(make('th', head, { scope: 'row' }), ...words.map(word => make('td', word)));
+      return row;
+    }));
+    table.append(make('caption', 'The next hours, UTC'), body);
+    return [table];
   }
 
   /** Ask again, so that an open card never shows something that is over. */
@@ -166,12 +180,13 @@ export class Card {
     if (!about && $('card').hidden) return;
     this.shown = key;
     $('card').hidden = !about;
+    $('card').setAttribute('aria-busy', !!about?.coming); // or it would be read aloud again with each hour that arrives
     if (about) {
       $('card-title').textContent = about.title;
       const safe = about.link?.url.startsWith('https://');
       const time = about.timing && make('p', '', { className: `timing ${about.timing.stage}` });
       time?.append(make('b', about.timing.name), ` ${about.timing.text}`);
-      $('card-lines').replaceChildren(...time ? [time] : [], ...about.lines.map(line => make('p', line)), ...read.map(one => {
+      $('card-lines').replaceChildren(...time ? [time] : [], ...about.lines.map(line => make('p', line)), ...this.table(about.hours), ...(about.rest ?? []).map(line => make('p', line)), ...read.map(one => {
         const { text, by, at, url } = one, own = one === about.quote; // the link of a quote is who wrote it
         const item = make('p', '', { className: own ? 'quote' : 'news' }), from = make('small', ''), age = make('time', ago(at)), link = make('a', own ? by : text, { href: url, target: '_blank', rel: 'noopener' });
         age.setAttribute('aria-live', 'off'); // it changes every minute

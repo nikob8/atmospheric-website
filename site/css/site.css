@@ -136,6 +136,14 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 #card h2 { margin: 0 0 4px; font: inherit; font-size: 20px; line-height: 1.2; }
 #card p { margin: 0; color: #b9c1c8; }
 #card a { display: inline-block; margin-top: 8px; }
+#card-lines:has(table) { margin-right: -32px; } /* below the button, there is room for the columns */
+#card table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 14px; line-height: 1.25; color: #b9c1c8; font-variant-numeric: tabular-nums; }
+#card caption { padding-bottom: 2px; text-align: left; color: var(--quiet); }
+#card :is(th, td) { padding: 2px 8px 2px 0; text-align: left; font-weight: inherit; vertical-align: baseline; white-space: nowrap; }
+#card th { color: var(--quiet); }
+#card td:first-of-type { text-align: right; }
+#card td:last-child { width: 100%; padding-right: 0; white-space: normal; }
+#card table + p { margin-top: 10px; }
 #card .report p { margin-top: 6px; line-height: 1.3; }
 #card .report :is(.news, .quote) { margin-top: 12px; }
 #card .timing b { display: inline-block; margin-right: 4px; padding: 0 8px; border: 1px solid #ff6a5f; border-radius: 10px; font-weight: inherit; color: #ff8f86; } /* like the marks on the globe: full, hollow or pale */
@@ -210,7 +218,7 @@ main:has(#globe:focus-visible)::after {
 @media (min-width: 700px) and (min-height: 421px) { #menu { max-height: calc(100% - 2 * var(--edge) - 132px); } }
 @media (min-width: 1240px) { #film { margin: -10px 0 -20px -2px; gap: 6px; } .player { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } #past:has(~ #time:not([hidden])) { bottom: 84px; } #readout { max-width: calc(50vw - var(--edge) - 240px); white-space: normal; } }
 @media (max-height: 420px) and (max-width: 1239px) { #card:not([hidden]) ~ #key:has(~ #past:not([hidden])) { display: none; } } /* the card says it in words */
-@media (max-width: 699px) and (min-height: 421px) { #card:has(.report) { max-height: 48vh; } } /* so that the globe stays in sight. The lines scroll */
+@media (max-width: 699px) and (min-height: 421px) { #card:has(.report, table) { max-height: 48vh; } } /* so that the globe stays in sight. The lines scroll */
 @media (max-width: 440px), (max-height: 420px) and (max-width: 520px) { #past > p { grid-column: 1 / -1; } #past > div { grid-row: 2; } }
 @media (max-width: 440px) { #film, #readout { font-size: 14px; } #readout { white-space: normal; margin-right: -16px; } .player:not([hidden]) ~ #readout { min-height: 2.8em; } }
 @media (max-width: 360px) { .player p, #film, #readout, #levels { font-size: 14px; } #levels label { min-width: 32px; padding: 0 4px; } #card { padding-right: 16px; } #card h2 { margin-right: 32px; } }

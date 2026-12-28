@@ -2,10 +2,11 @@
 // They are drawn as on the maps of weather services, by station-draw.js: the temperature with the dew
 // point under it, the sky, the wind and the weather, and from close by the pressure. The farther
 // you zoom in, the more stations show. tools/update_stations.py makes the file, and says from which zoom each does.
+// station-forecast.js draws and describes what a model has at the same stations in the same way.
 
 import { Feed, ago } from './feed.js';
 import { FONT, around, nearest, overlaps, write } from './overlay.js';
-import { barb, mark, sign, sky, words } from './station-draw.js';
+import { INK, barb, mark, sign, sky, words } from './station-draw.js';
 import { MIN_DIST, toVector } from './view.js';
 
 const RAD = Math.PI / 180, KMH = 1.852, MPH = 1.15078, KM = 1.609344, FOOT = .3048;
@@ -21,46 +22,54 @@ const SHORT = { Arpt: 'Airport', Intl: 'International', Muni: 'Municipal', Cnty:
 const round = x => Math.round(x) || 0; // never minus zero
 const recent = s => Date.now() - s.time < LAST;
 
-export class Stations {
-  hidden = false; // because the weather on the globe is that of another time, for the menu
-  all = [];
+/** What an airport is called, without the shorthand of the list of stations. */
+export const called = ({ name }) => name.replaceAll('/', ', ').replace(/\w+/g, word => SHORT[word] ?? word);
+
+/** Its id, state and country. */
+export const where = ({ id, state, country }) => [id, state, country && countries.of(country)].filter(Boolean).join(', ');
+
+/** What it is like at a station, in words: the temperature, the wind, the weather, the sky and the pressure, as lines, of which those that are not known are missing. clear: what to say of a sky without clouds. */
+export function lines(s, clear = COVER[0]) {
+  return [
+    s.temperature !== null && minus(`${round(s.temperature)} °C (${round(s.temperature * 1.8 + 32)} °F)${s.dew === null ? '' : `, dew point ${round(s.dew)} °C`}`),
+    wind(s),
+    words(s.weather),
+    s.cover !== null && (s.cover ? COVER[s.cover] : clear) + (s.base === null || !s.cover ? '' : `${['', ', lowest at', ', lowest at', ', ceiling at', ', ceiling at', ' above'][s.cover]} ${(Math.round(s.base * FOOT / 10) * 10).toLocaleString('en')} m (${s.base.toLocaleString('en')} ft)`),
+    sight(s),
+    s.pressure !== null && `${Math.round(s.pressure)} mb at sea level`,
+  ].filter(Boolean);
+}
+
+export function wind({ speed, direction, gust }) {
+  if (speed === null) return '';
+  if (!speed) return 'No wind';
+  const from = direction === null ? 'from varying directions' : `from the ${COMPASS[Math.round(direction / 45) % 8]}`;
+  return `Wind ${Math.round(speed * KMH)} km/h ${from} (${speed} kt, ${Math.round(speed * MPH)} mph)${gust ? `, gusts of ${Math.round(gust * KMH)} km/h` : ''}`;
+}
+
+function sight({ visibility = null }) {
+  if (visibility === null) return '';
+  const miles = parseFloat(visibility), km = miles * KM, more = `${visibility}`.endsWith('+') ? ' or more' : '';
+  const near = km < .025 ? 'under 50 m' : km < .975 ? `${Math.round(km * 20) * 50} m` : `${km < 5 ? km.toFixed(1) : Math.round(km)} km`; // fog is reported in steps of 50 m
+  return `Visibility ${near}${more} (${miles < 3 ? Math.round(miles * 100) / 100 : Math.round(miles)} mi)`;
+}
+
+/** Draws stations, wherever their numbers are from. Those have a list, sorted by when they appear, and visible(). */
+export class StationMap {
   list = [];
   drawn = [];
+  ink = INK; // of the circle and the staff
 
-  constructor(changed) {
-    this.feed = new Feed('../data/stations.json', data => this.take(data), changed, 10, LAST / 60000);
-  }
-
-  set on(on) { this.feed.on = on; }
-
-  /** The file is described in tools/update_stations.py. */
-  take({ updated, stations }) {
-    const made = Date.parse(updated);
-    this.all = stations.map(([id, name, state, country, lon, lat, from, before, temperature, dew, direction, speed, gust, visibility, pressure, cover, base, weather, report]) => ({
-      id, name, state, country, lon: lon * RAD, lat: lat * RAD, up: toVector(lon * RAD, lat * RAD), from, time: made - before * 60000,
-      temperature, dew, direction, speed, gust, visibility, pressure, cover, base, weather, report, sign: sign(weather),
-    }));
-    this.list = this.all.filter(recent);
-  }
-
-  /** Drop the reports that have grown old. Returns whether there were any. */
-  expire() {
-    const before = this.list.length;
-    this.list = this.list.filter(recent);
-    return this.list.length < before;
-  }
-
-  visible() {
-    const shown = this.feed.wanted && !this.hidden && this.list.length > 0;
-    if (!shown) this.drawn = [];
-    return shown;
-  }
+  /** The numbers to draw at a station of the list, or null for none. */
+  look(station) { return station; }
 
   paint(pen, view, taken) {
     const level = view.dist < MIN_DIST * 1.001 ? Infinity : view.level; // as close as it gets, all may show that have room
     this.drawn = [];
-    for (const [s, { x, y, facing }] of around(this.list, view, level)) {
+    for (const [station, { x, y, facing }] of around(this.list, view, level)) {
       if (x < -40 || x > view.width + 40 || y < -40 || y > view.height + 40) continue;
+      const s = this.look(station);
+      if (!s) continue;
       pen.font = FONT(13);
       const texts = [s.temperature, s.dew].map(value => value === null ? '' : minus(round(value))), wide = Math.max(...texts.map(text => pen.measureText(text).width));
       const pressure = level > CLOSE && s.pressure !== null ? `${round(s.pressure)}` : '', staff = this.staff(s, view, x, y);
@@ -74,8 +83,8 @@ export class Stations {
       this.drawn.push(s);
       s.box = box;
       pen.globalAlpha = Math.min(1, (facing - .2) / .3);
-      if (staff) barb(pen, x, y, s.speed, staff.angle, s.lat < 0);
-      sky(pen, x, y, s.cover, s.speed === 0);
+      if (staff) barb(pen, x, y, s.speed, staff.angle, s.lat < 0, this.ink);
+      sky(pen, x, y, s.cover, s.speed === 0, this.ink);
       if (s.sign) mark(pen, right ? x + 19 : left + 9, right && pressure ? y + 9 : y, s.sign);
       pen.textAlign = 'right';
       write(pen, texts[0], x - 8, y - 8, WARM);
@@ -103,40 +112,56 @@ export class Stations {
     const [x, y] = point, item = this.drawn.find(({ box }) => x > box[0] && x < box[2] && y > box[1] && y < box[3]);
     return nearest(this.drawn, point, view, reach) ?? (item ? { item, away: 8 } : null);
   }
+}
+
+export class Stations extends StationMap {
+  hidden = false; // because the weather on the globe is that of another time, for the menu
+  all = []; // also those whose reports have grown old. Where the stations are is still true
+  shown = false;
+  lent = false;
+
+  constructor(changed) {
+    super();
+    this.feed = new Feed('../data/stations.json', data => this.take(data), changed, 10, LAST / 60000);
+  }
+
+  set on(on) { this.shown = on; this.feed.on = on || this.lent; }
+
+  /** Fetch the stations for their forecast, whether what they report shows or not. */
+  lend(on) { this.lent = on; this.feed.on = on || this.shown; }
+
+  /** The file is described in tools/update_stations.py. */
+  take({ updated, stations }) {
+    const made = Date.parse(updated);
+    this.all = stations.map(([id, name, state, country, lon, lat, from, before, temperature, dew, direction, speed, gust, visibility, pressure, cover, base, weather, report]) => ({
+      id, name, state, country, lon: lon * RAD, lat: lat * RAD, up: toVector(lon * RAD, lat * RAD), from, time: made - before * 60000,
+      temperature, dew, direction, speed, gust, visibility, pressure, cover, base, weather, report, sign: sign(weather),
+    }));
+    this.list = this.all.filter(recent);
+  }
+
+  /** Drop the reports that have grown old. Returns whether there were any. */
+  expire() {
+    const before = this.list.length;
+    this.list = this.list.filter(recent);
+    return this.list.length < before;
+  }
+
+  visible() {
+    const shown = this.shown && !this.hidden && this.list.length > 0;
+    if (!shown) this.drawn = [];
+    return shown;
+  }
 
   /** For the card: what a station reports now, or null when it no longer does. */
   about({ id }) {
     const s = this.visible() && this.list.find(s => s.id === id);
     if (!s) return null;
-    const place = [s.id, s.state, s.country && countries.of(s.country)].filter(Boolean).join(', ');
     return {
-      title: s.name.replaceAll('/', ', ').replace(/\w+/g, word => SHORT[word] ?? word),
-      lines: [
-        `${place}. Reported ${ago(new Date(s.time))}`,
-        s.temperature !== null && minus(`${round(s.temperature)} °C (${round(s.temperature * 1.8 + 32)} °F)${s.dew === null ? '' : `, dew point ${round(s.dew)} °C`}`),
-        this.wind(s),
-        words(s.weather),
-        s.cover !== null && COVER[s.cover] + (s.base === null || !s.cover ? '' : `${['', ', lowest at', ', lowest at', ', ceiling at', ', ceiling at', ' above'][s.cover]} ${(Math.round(s.base * FOOT / 10) * 10).toLocaleString('en')} m (${s.base.toLocaleString('en')} ft)`),
-        this.sight(s),
-        s.pressure !== null && `${Math.round(s.pressure)} mb at sea level`,
-        s.report.replaceAll('-', '-\u2060'), // no new line after a minus
-      ].filter(Boolean),
+      title: called(s),
+      lines: [`${where(s)}. Reported ${ago(new Date(s.time))}`, ...lines(s), s.report.replaceAll('-', '-\u2060')], // no new line after a minus
       link: { text: 'More from the Aviation Weather Center', url: `https://aviationweather.gov/data/metar/?ids=${encodeURIComponent(s.id)}&hours=24&decoded=1` },
     };
-  }
-
-  wind({ speed, direction, gust }) {
-    if (speed === null) return '';
-    if (!speed) return 'No wind';
-    const from = direction === null ? 'from varying directions' : `from the ${COMPASS[Math.round(direction / 45) % 8]}`;
-    return `Wind ${Math.round(speed * KMH)} km/h ${from} (${speed} kt, ${Math.round(speed * MPH)} mph)${gust ? `, gusts of ${Math.round(gust * KMH)} km/h` : ''}`;
-  }
-
-  sight({ visibility }) {
-    if (visibility === null) return '';
-    const miles = parseFloat(visibility), km = miles * KM, more = `${visibility}`.endsWith('+') ? ' or more' : '';
-    const near = km < .025 ? 'under 50 m' : km < .975 ? `${Math.round(km * 20) * 50} m` : `${km < 5 ? km.toFixed(1) : Math.round(km)} km`; // fog is reported in steps of 50 m
-    return `Visibility ${near}${more} (${miles < 3 ? Math.round(miles * 100) / 100 : Math.round(miles)} mi)`;
   }
 
   get note() {

@@ -2,7 +2,7 @@
 // it, from one weather model or from several at once. Each field is fetched when
 // it is first needed. The models have a map for every third hour. What is between
 // two of them is made here, for every hour, by moving both along the way the
-// weather goes. weather.js draws all that, and timebar.js is the slider.
+// weather goes. Weather stations have a table for every hour. weather.js draws all that, and timebar.js is the slider.
 
 import { ClampToEdgeWrapping, DataTexture, HalfFloatType, LinearFilter, RGBAFormat, RGFormat, RedFormat, RepeatWrapping, UnsignedByteType } from 'three';
 import { Feed, clock } from './feed.js';
@@ -21,6 +21,8 @@ const LIFT = .2; // how much of what is over that is added between two maps that
 export const APART = 30; // how different they are, on the same scale, when all of it is added
 export const NONE = 100; // the byte for no precipitation, for drawing. There must be room below, because sharpening makes a dry point next to a cloudburst less than that
 const LINES = /^(pressure|height|thickness)/; // calmer without raising their peaks
+const TABLES = ['stations', 'sites']; // for weather stations, and not maps
+const NEXT = [-1, 1, 2, 3, 4, 5, 6, 7]; // the hours around the wanted one to have ready for the stations, whose tables are small. The card shows six of them, also after one step on
 
 // The models. id: the folder of their files, which tools/update_weather.py, update_aigfs.py, update_geos.py and update_aviation.py make and describe. kinds: the
 // fields that only they have. weather: whether they have all the others too, so that the reader can pick one of these models.
@@ -111,6 +113,13 @@ class Field {
   }
 }
 
+/** Numbers for the weather stations at one time: tools/station_forecast.py describes them. */
+class Table {
+  constructor(kind, shape, { whole }) { Object.assign(this, { ...shape, kind, whole, size: whole.byteLength / 1e6 }); }
+}
+
+const isHere = file => file instanceof Field || file instanceof Table;
+
 /** One kind of weather at one time: that of a map, or in between two maps, a part of the way from one to the other. */
 class Moment {
   /** from, to and motion are Fields. to is null on a map itself, and motion is where nothing moves. */
@@ -186,6 +195,9 @@ class Model {
       taken(this, again);
     }, changed, 10, this.good * 60);
   }
+
+  /** Whether the model itself has a kind of field for a time, and it is not made from those before and after. */
+  made(kind, time) { return kind === 'stations' ? !!this.index.stations?.own.includes((time - Date.parse(this.index.updated)) / HOUR) : this.own.has(time); }
 
   /** Whether some of it is still to come. */
   get usable() { return this.index !== null && [...this.hours.keys()].at(-1) > Date.now() - 1.5 * HOUR; }
@@ -354,12 +366,13 @@ export class Forecast {
    * does not have that. to and motion are for a time in between, motion from one map to the next.
    */
   files(kind, time) {
-    const model = this.owner(kind), { index, hours } = model, around = index && model.usable && model.around(time);
+    const model = this.owner(kind), { index } = model, around = index && model.usable && model.around(time);
     const file = (kind, map) => { // an index may be from before there was this kind
       const shape = kind && map && index.fields[kind];
-      return shape ? { name: `${model.id}/${index.folder}/${kind}${shape.still ? '' : `-${hours.get(map)}`}`, kind } : null;
+      return shape ? { name: `${model.id}/${index.folder}/${kind}${shape.still ? '' : `-${(map - Date.parse(index.updated)) / HOUR}`}`, kind } : null;
     };
     if (!around) return { part: 0, from: null, to: null, motion: null };
+    if (kind === 'stations') return { part: 0, from: file(kind, time), to: null, motion: null };
     if (index.fields[kind]?.still) return { part: 0, from: file(kind, around.from), to: null, motion: null };
     return { part: around.part, from: file(kind, around.from), to: file(kind, around.to), motion: file(motion(kind), around.to) };
   }
@@ -367,7 +380,7 @@ export class Forecast {
   /** The Moment of a kind at a time, or undefined while it is not here. It does without the motion when that cannot be had. */
   moment(kind, time) {
     const { part, ...files } = this.files(kind, time), [from, to, motion] = ['from', 'to', 'motion'].map(which => files[which] && this.cache.get(files[which].name));
-    const missing = field => field !== null && !(field instanceof Field);
+    const missing = field => field !== null && !isHere(field);
     if (!from || missing(from) || missing(to) || missing(motion) && !motion?.failed) return undefined;
     return new Moment(from, to, part, motion instanceof Field ? motion : null);
   }
@@ -378,10 +391,8 @@ export class Forecast {
     return from ? [from, to].some(file => file && !!this.cache.get(file.name)?.failed) : index !== null || feed.failed;
   }
 
-  /** Whether a model in use has no map of its own for the wanted time, so that it is made from those before and after. And the same for what is showing. */
-  get filled() { return this.models.some(model => this.used(model) && model.usable && !model.own.has(this.times[this.wanted])); }
-
-  get filling() { return !!this.shown && Object.values(this.shown.fields).some(moment => moment && !moment.from.still && !moment.from.model.own.has(this.shown.time)); }
+  /** Whether a model in use has no map of its own for the wanted time, so that it is made from those before and after. */
+  get filled() { return [...this.kinds].some(kind => kind !== 'sites' && this.owner(kind).usable && !this.owner(kind).made(kind, this.times[this.wanted])); }
 
   /** Whether the last try to fetch the wanted time failed. A model without a forecast does not count: the menu says so, and the others go on. */
   get failed() { return this.usable && [...this.kinds].some(kind => this.owner(kind).usable && this.broken(kind, this.times[this.wanted])); }
@@ -398,21 +409,23 @@ export class Forecast {
       && (this.shown?.time !== this.times[this.wanted] || [...this.kinds].some(kind => !this.settled(kind)));
   }
 
-  load(time) {
+  /** Fetch what is wanted for a time, or only some kinds of it. */
+  load(time, kinds = [...this.kinds]) {
     const others = new Set([...this.cache.values()].filter(field => field.busy !== undefined && field.busy !== time).map(field => field.busy));
     if (!this.playing && others.size >= AT_ONCE) return; // the next one to arrive brings us back here
-    const files = [...this.kinds].flatMap(kind => { const { from, to, motion } = this.files(kind, time), model = this.owner(kind); return [from, to, motion].map(file => file && { ...file, model }); });
+    const files = kinds.flatMap(kind => { const { from, to, motion } = this.files(kind, time), model = this.owner(kind); return [from, to, motion].map(file => file && { ...file, model }); });
     for (const { name, kind, model } of files.filter(Boolean)) {
       const had = this.cache.get(name), now = performance.now();
-      if (had instanceof Field) had.used = now;
+      if (isHere(had)) had.used = now;
       if (had && !(now > had.retry)) continue;
-      const shape = { ...model.index.fields[kind], sharp: !LINES.test(kind) && !['ground', 'terrain'].includes(kind), kinds: kind === 'precipitation' && NONE };
+      const table = TABLES.includes(kind) && { width: model.index.stations.count, height: 1, table: true };
+      const shape = { ...model.index.fields[kind], ...table, sharp: !LINES.test(kind) && !['ground', 'terrain'].includes(kind), kinds: kind === 'precipitation' && NONE };
       const loading = { failed: had?.failed, busy: time };
       const here = () => this.cache.get(name) === loading; // still wanted
       this.cache.set(name, loading);
       this.unpacker ??= new Unpacker();
       this.unpacker.unpack(new URL(`../data/${name}.bin`, import.meta.url).href, shape).then(data => {
-        if (here()) this.cache.set(name, Object.assign(new Field(kind, shape, data), { model, used: performance.now() }));
+        if (here()) this.cache.set(name, Object.assign(new (table ? Table : Field)(kind, shape, data), { model, run: model.index.folder, used: performance.now() }));
       }).catch(error => {
         console.warn(error);
         if (!here()) return;
@@ -443,6 +456,7 @@ export class Forecast {
     if (settled >= SETTLE || this.playing) this.load(this.times[this.wanted]);
     else setTimeout(this.changed, SETTLE - settled + 1); // do not fetch every time the slider passes
     if (this.playing) for (const ahead of [3, 6, 9]) this.load(this.times[Math.min(this.last, this.wanted + ahead)]);
+    if (this.kinds.has('stations') && (settled >= SETTLE || this.playing)) for (const by of NEXT) this.load(this.times[Math.min(this.last, Math.max(this.first, this.wanted + by))], ['stations']);
     const next = this.mixed < 1 ? this.mixed + dt / (this.playing ? PACE : FADE) : 1;
     this.mixed = Math.min(1, next);
     if (this.mixed === 1 || !this.playing) this.turn(next - this.mixed);
@@ -475,6 +489,17 @@ export class Forecast {
     this.turned();
   }
 
+  /**
+   * What the stations have so many hours after the time that is showing, by the model and in the run that are showing, because its stations may be others in the next:
+   * a Table, null while it is not here, or false when it cannot be had for now. undefined is after the end.
+   */
+  after(hours) {
+    const { model, run } = this.shown.fields.stations.from, { index } = model, time = this.shown.time + hours * HOUR;
+    if (time > this.times[this.last]) return undefined;
+    const table = run === index.folder && this.cache.get(`${model.id}/${run}/stations-${(time - Date.parse(index.updated)) / HOUR}`);
+    return table instanceof Table ? table : table?.failed ? false : null;
+  }
+
   /** The highs and lows at a time. */
   centres(time) {
     const { index, hours } = this.weather, around = this.weather.around(time), at = map => index?.centres?.[index.hours.indexOf(hours.get(map))];
@@ -483,7 +508,7 @@ export class Forecast {
 
   /** Keep only the files that were used last. */
   tidy() {
-    const here = [...this.cache].filter(([, field]) => field instanceof Field), names = new Set();
+    const here = [...this.cache].filter(([, field]) => isHere(field)), names = new Set();
     let size = here.reduce((sum, [, field]) => sum + field.size, 0);
     if (size <= KEEP) return;
     for (const [name, field] of here.sort((a, b) => a[1].used - b[1].used)) {
@@ -497,8 +522,17 @@ export class Forecast {
   /** Whether a kind is showing, from the right model, or cannot be for now. */
   settled(kind) { return !this.shown || this.shown.fields[kind]?.from.model === this.owner(kind) || this.broken(kind, this.times[this.wanted]); }
 
-  /** The names of the models that what is showing is from. After another one was picked, that takes a moment to change. */
-  get names() { return [...new Set(this.models.filter(model => Object.values(this.shown?.fields ?? {}).some(moment => moment?.from.model === model)).map(({ name }) => name))]; }
+  /**
+   * Of the maps that are showing, but for those of some kinds: { names, filled }, the names of their models, and whether one of them is made from those before
+   * and after. After another model was picked, the names take a moment to change.
+   */
+  origin(without) {
+    const maps = Object.entries(this.shown?.fields ?? {}).filter(([kind, moment]) => moment && !TABLES.includes(kind) && !without.includes(kind)).map(([kind, { from }]) => ({ kind, from }));
+    return {
+      names: [...new Set(this.models.filter(model => maps.some(({ from }) => from.model === model)).map(({ name }) => name))],
+      filled: maps.some(({ kind, from }) => !from.still && !from.model.made(kind, this.shown.time)),
+    };
+  }
 
   /**
    * The two Moments to draw for a kind, and how far the first has turned into the second. Or null. While time goes on from one map

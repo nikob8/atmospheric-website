@@ -3,7 +3,7 @@
 An interactive black Earth with the clouds of the past five hours as satellites see them, the rain and snow that
 radars saw in the past two hours, city lights at night, live cyclones, fires, weather stations, and US weather warnings and
 watches, red circles where the weather, fires or the air are [extreme for the place](#how-unusual-events-are-found), a
-five-day weather forecast, and forecasts of dust, smoke and air quality, with [what is measured on the ground](#how-measured-air-quality-is-compared-with-the-model) to compare, and of [turbulence and icing](#how-turbulence-and-icing-are-worked-out) for aircraft, with what pilots report. Cities and US counties appear as you zoom in.
+five-day weather forecast, also [as the airports would report it](#how-the-forecast-for-the-stations-is-made), and forecasts of dust, smoke and air quality, with [what is measured on the ground](#how-measured-air-quality-is-compared-with-the-model) to compare, and of [turbulence and icing](#how-turbulence-and-icing-are-worked-out) for aircraft, with what pilots report. Cities and US counties appear as you zoom in.
 Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
 
 Every visit and every refresh opens the same way: the whole globe, turning slowly, with the clouds, the radar and the red circles. Of what
@@ -65,23 +65,23 @@ on again, open Actions, choose Backup timer, and press Enable workflow.
 
 The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
 00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
-hour. The job downloads only the fields the globe shows, about 870 MB, and shrinks them to 113 MB. The
-site holds the last two forecasts of each model, about 770 MB with everything else, and GitHub Pages allows 1 GB. A map is
+hour. The job downloads only the fields the globe shows, about 1.8 GB, and shrinks them to 118 MB. The
+site holds the last two forecasts of each model, about 800 MB with everything else, and GitHub Pages allows 1 GB. A map is
 90 to 450 kB for each layer, and the page fetches only those it needs: one, or for an hour in between the two around it. No server is needed for this. GitHub Pages is meant for up to
 100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
 
 The site has a map for every third hour of a forecast, and the page makes [the hours in between](#how-the-hours-in-between-are-made) itself.
-NOAA has maps of GFS for every hour, but those would take another 220 MB for each forecast.
+NOAA has maps of GFS for every hour, but those would take another 220 MB for each forecast. So only what they have at the airports is taken from them, for [Forecast METAR](#how-the-forecast-for-the-stations-is-made): 5 MB, and half of what the job downloads.
 
 AIGFS is the version of GFS that NOAA makes with artificial intelligence, and is there to compare with GFS. It starts at the same
 times and is complete just under four hours later. It has only every sixth hour, and the job makes the third hours between those. It downloads 1 GB, and 0.5 GB of GFS
-to help with it, and shrinks that to 90 MB. That takes three to four minutes, part of it waiting: NOAA's server for it, [NOMADS](https://nomads.ncep.noaa.gov/),
+to help with it, and shrinks that to 94 MB. That takes three to four minutes, part of it waiting: NOAA's server for it, [NOMADS](https://nomads.ncep.noaa.gov/),
 blocks whoever asks more than 120 times a minute. NOAA also has files called `aigfs` on Amazon's servers. Those are from a version that is still in development.
 
 Dust, smoke and air quality come from two models of NASA. GEOS-FP makes a new forecast at 00 and 12 UTC, which is there
 9 to 15 hours later, and GEOS-CF one at 09 UTC, which is there about 11 hours later. GEOS-FP also has the weather, to compare
 with GFS. NASA's files for one forecast add up to hundreds of gigabytes, but its server also gives out parts of a file, so the
-job downloads 1.1 to 1.3 GB and 230 MB, and shrinks them to about 110 and 32 MB. The two models do not wait for each other or for GFS. NASA calls these forecasts experimental, and
+job downloads 1.2 to 1.5 GB and 230 MB, and shrinks them to about 115 and 32 MB. The two models do not wait for each other or for GFS. NASA calls these forecasts experimental, and
 [made for research](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/): they can come late or
 stay away for a day. The site then keeps the last one and says how old it is, and the job fails only when one is three days old.
 `MODELS` in `tools/update_geos.py` has the addresses.
@@ -118,6 +118,7 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | Radar | [RainViewer](https://www.rainviewer.com/api.html), which joins the public weather radars of the world into one picture every 10 minutes | Where there are no radars, as in most of Africa, on the oceans and near the poles, rain does not show. The faintly lighter areas are the ones with radars, from a map that RainViewer does not update often. A point every 10 to 20 km on the whole globe, and down to 1 km from close by. In dBZ, the strength of the echo: birds, hills and wind farms can echo too. RainViewer tells snow from rain, and what lies between is taken for a mixture. While Radar is on, the night lights are hidden. |
 | Radar loop | The same, all that RainViewer gives away: the past two hours, a picture every ten minutes | It has a player: a bar to drag to any of the pictures, buttons to play, to pause and to go one picture back or on, and the time of the picture on the globe. For people who ask their device for less motion it waits at the newest picture until they press play. Every picture is a real one, and each fades into the next. The clouds go in step with it. Their newest picture is an hour or two old, so for the time after it the page carries them on the way they went in the hour before, for up to three hours. That is an estimate, and the menu says from when on. Checked over twelve hours against the pictures that came later, clouds carried on for one or two hours were a fifth to a quarter nearer to what the satellites saw than clouds that stand still. In a fast winter storm, half of the high clouds were still more than 30 km off after an hour. RainViewer allows 100 tiles a minute for each visitor, and a loop needs 60 to 150, so it starts with every third picture and fills in the others within about two minutes, and after a quick zoom it can take a minute to become sharp. For the whole globe, tiles are fetched all the way round, so that the loop stays sharp while the globe turns. On a large screen it becomes sharper once more after a few minutes. |
 | Weather stations | [Aviation Weather Center](https://aviationweather.gov/) of the US National Weather Service, which collects the reports of airports all over the world (METAR) | Off until you switch it on. About 5,000 stations, drawn [as on the maps of weather services](#how-to-read-a-weather-station). The most important airports show first, and those between them appear as you zoom in, always with some room from one to the next. Where two are too close together even at the closest zoom, one has no room. Most report once an hour, and some every half hour or when the weather changes. The site gets them every 30 minutes, so a report is mostly 10 to 90 minutes old, and one older than three hours is not shown. The card has the report itself too. Over the colours of the weather forecast they show how good that is now, and with a forecast for more than two hours from now they are hidden. The pressure is that at sea level, or the altimeter setting where a station gives only that, which can be some mb off at high airports. |
+| Forecast METAR | The weather model that is picked on the time bar | Off until you switch it on, and then it goes with pressure, precipitation, thickness or any other layer of the Weather group. What the model has at the stations, drawn in the same way, but with the circle and the staff in lilac. It changes with every hour of the forecast. The card has it in words, in the letters of a METAR and for the next six hours, and a link to the official forecast for the airport (TAF), where there is one. This is not such a forecast: no forecaster has looked at it. More stations show as you zoom in. With Weather stations on as well, the reports show for now, in white, and the forecast for all other hours. AIGFS has no clouds, and only GFS has gusts and the height of the clouds. See [how it is made, and how good it is](#how-the-forecast-for-the-stations-is-made). |
 | Fires | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/), VIIRS on NOAA-20 and NOAA-21 | Heat of any kind, so also volcanoes and gas flares. A few hours behind. Low-confidence detections are left out. A dot is a square of about a kilometre, and its card counts the detections in it. |
 | Cyclones | [GDACS](https://www.gdacs.org/) for tracks and forecasts, [NASA EONET](https://eonet.gsfc.nasa.gov/) for the wind now | Shown for a day after the last bulletin. |
 | Unusual events | Worked out by `tools/update_unusual.py` from GFS, GEOS-CF and the fires of FIRMS, with earthquakes from [GDACS](https://www.gdacs.org/), headlines from the [GDELT Project](https://www.gdeltproject.org/), what forecasters write from the weather services of several countries, and airport delays from the [FAA](https://nasstatus.faa.gov/) | Red circles that pulse, hollow for what is forecast, and faintly for what is more than a day and a half away. What is over stays for up to three weeks as a small pale dot, except what only forecasters wrote about. Where the forecast, from today to five days ahead, goes beyond all weather there around that date since 1997, or beyond all fine particles in the air since 2018, where satellites see more fires than ever around the date since 2012, where there was a strong earthquake, or where several news sites tell of weather that is out of the ordinary or that cut the power, stopped flights and trains or caused an accident, of a gas leak, a sinkhole or a plane in turbulence, or of strange things that animals do, where forecasters alone call something truly rare, or where the weather holds up flights in the US for two hours or more. Where a forecaster wrote about an event, the card quotes that, and it says where in the US the weather holds up flights for long. A button on the card shows the weather or the air of an event in the forecast, at its peak or the closest hour that the time bar has. Nobody checks the events, the headlines or the quotes before they are on the site. See [how it is found](#how-unusual-events-are-found). |
@@ -141,6 +142,38 @@ Tap one, and the card says it all in words.
 - **The sign**, mostly at the left, is the weather, if there is any: dots for rain, commas for drizzle, stars for snow, triangles for hail or ice pellets, and more of them the heavier it is. A triangle on its tip under one of these is a shower, and a
   wave through it is freezing. A bolt is a thunderstorm, two lines are mist, three are fog, and two rings are haze, smoke or dust.
   An arrow under a star is blowing or drifting snow, and two red curves are a funnel cloud or a tornado. Dots with stars are rain with snow, or something falling that an automatic station cannot tell apart.
+
+## How the forecast for the stations is made
+
+`tools/station_forecast.py` takes what a model has at the four points around each of 7,800 airports, by how close they are, and writes it as an airport would report it. GFS
+has a map for every hour up to 120 hours after its start, and all of them are used, so only some of the last hours on the time bar are interpolated. That matters: taken from the maps of every third hour, one in three of the stations with
+rain or snow in between would have it when the real map has none, or the other way round, and one in four would have another amount of clouds. AIGFS has every sixth hour, with the maps halfway that are [made for it](#how-the-hours-in-between-are-made), and GEOS-FP every third. The
+hours between those are a mixture, and the card says so.
+
+- **Temperature and dew point** are brought from the height of the ground in the model to that of the airport, with 5 °C for each kilometre. For the one station in ten where the two are more than 200 m apart, that brings the
+  mistake in the temperature from 3.4 to 2.9 °C. The list of stations has the height of 20 small airports in the US in feet where it should be in metres, and those are put right.
+- **Clouds** are those low down, and half of those at middle heights. High ones are left out, because automatic stations hardly see them. That fits what airports report much better than all clouds together. A ceiling is
+  how high above the airport the clouds are that cover more than half of the sky, or above the ground in the model where that is lower. One of a few hundred feet is mostly fog in the model: of those up to 300 ft, one in four was reported as 500 ft or less.
+- **Gusts** are given from 20 knots on, when they are at least 5 knots above the wind.
+- **Rain and snow** show from 0.1 mm an hour on, as on the maps, and only as rain, snow, freezing rain or ice pellets. At 3 °C or more, snow is taken for rain, and freezing rain from 1 °C on. Most of that is at airports that are lower than the ground in the model.
+- **Fog, mist, how far one can see, and thunderstorms** are not in it. In the same test, all ways that were tried to find fog or thunderstorms in GFS were wrong about nine times in ten or more.
+
+Tested on 32 forecasts of GFS, for the 20th of each month of 2026, against what about 5,000 airports then reported: 61,000 reports, most of them compared with three forecasts. What is above was chosen with other days. The numbers are how far
+the forecast was off on average, and how often it was right:
+
+| | About 14 hours ahead | 2.5 days | 4.5 days |
+| --- | --- | --- | --- |
+| Temperature | 1.9 °C | 2.1 °C | 2.4 °C |
+| Dew point | 2.1 °C | 2.3 °C | 2.6 °C |
+| Wind, and its direction from 8 knots on | 2.8 knots, 22° | 3.1 knots, 26° | 3.5 knots, 33° |
+| Pressure | 1.3 mb | 1.8 mb | 2.5 mb |
+| Clouds, of the five steps from none to overcast | 47% the same, 74% within one | 44%, 71% | 41%, 67% |
+| Rain or snow, at stations that report weather at all: how much of what they reported the forecast had, and how much of what the forecast had they reported at that moment | 55%, 34% | 47%, 30% | 40%, 25% |
+| Ceiling under 3,000 ft, in the same way | 44%, 61% | 44%, 55% | 39%, 49% |
+| Gusts, in the same way | 41%, 26% | 35%, 25% | 33%, 21% |
+
+So temperature, wind and pressure are good to go by, and rain, clouds and gusts say what kind of day it is and not what happens at that minute. Snow, freezing rain and ice pellets have the
+weaknesses that are [described for the maps](#how-good-the-precipitation-type-of-aigfs-is).
 
 ## How measured air quality is compared with the model
 
@@ -198,7 +231,8 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `site/js/fires.js`, `cyclones.js`, `warnings.js`, `watches.js`: what happens now, each with a `Feed` from `feed.js`. `alerts.js` has what
   warnings and watches share: their colours, their outlines and what the card says
 - `site/js/unusual.js`: the red circles and what their cards say. `pulses.js` draws the circles
-- `site/js/stations.js`: the weather stations. `station-draw.js` draws one, and puts the letters of a METAR into words
+- `site/js/stations.js`: the weather stations. `station-draw.js` draws one, and puts the letters of a METAR into words. `station-forecast.js` has what the model
+  has at the same stations, on the map and on the card
 - `site/js/monitors.js`: the circles of measured air quality, and what their cards say
 - `site/js/pilots.js`: what pilots report about turbulence. `flight-warnings.js` has the warnings for aircraft, and `flight-draw.js` the signs of both
 - `site/js/radar.js`: the radar layer. `radar-tiles.js` fetches its pictures and turns their colours back into numbers
@@ -217,7 +251,8 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `tools/update_pilots.py`: fetches the reports of pilots and the warnings for aircraft
 - `tools/update_alerts.py`: fetches the counties and rivers of the US weather warnings and watches, and joins them
 - `tools/update_clouds.py`: fetches the satellite pictures of the last hours, and finds the clouds in them and how they move
-- `tools/update_weather.py`: fetches the weather forecast and shrinks it. `tools/motion.py` finds how the weather moves from one map to the next
+- `tools/update_weather.py`: fetches the weather forecast and shrinks it. `tools/motion.py` finds how the weather moves from one map to the next, and
+  `tools/station_forecast.py` writes what the models have at the airports
 - `tools/update_aigfs.py`: does the same for the weather of AIGFS, and makes a map halfway between every two that it has. `tools/precipitation_type.py` works out for it whether rain, snow, freezing rain or
   ice pellets fall
 - `tools/update_geos.py`: does the same for the forecasts of dust, smoke and air quality, and for the weather of GEOS-FP

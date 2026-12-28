@@ -6,11 +6,11 @@
 
 Needs no keys. The two models are GEOS-FP, which starts anew at 00 and 12 UTC and arrives 9 to 15 hours later, and
 GEOS-CF, which starts at 09 UTC and arrives 11 hours later. Each has its own folder, geos-fp and geos-cf, which stays
-as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is 1.1 or 1.3 GB to
+as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is 1.2 or 1.5 GB to
 download for GEOS-FP and 230 MB for GEOS-CF, of files that are a hundred times as large: only the fields below are read.
 
 <model>/index.json
-                As the one that update_weather.py makes, but GEOS-CF has no centres. A field may also have `log`. Its
+                As the one that update_weather.py makes, but GEOS-CF has no centres and no stations. A field may also have `log`. Its
                 numbers are then on the scale of amount() there, and log is the amount that is 10 on it.
 <model>/<run>/<field>-<hour>.bin
                 One field, written by pack() in update_weather.py, with rows from the north pole to the south pole, and
@@ -37,6 +37,7 @@ import sys
 import time
 import urllib.request
 
+import station_forecast
 import update_weather as weather
 from update_weather import KINDS, UTC, amount, held, pack, renew
 
@@ -220,11 +221,13 @@ def sky(model, run, folder, hour):
     *winds[''], heights[1000] = (regrid((before + after) / 2) for before, after in zip(*hours))
     with look(HEAT) as file:
         celsius = regrid(numbers(file, 'T2M', 'K') - 273.15)
+        dew = regrid(station_forecast.dew_point(numbers(file, 'QV2M', 'kg kg-1'), numbers(file, 'PS', 'Pa') / 100))
     with look(RAIN) as file:
+        clouds = [regrid(numbers(file, name, '1')) for name in ('CLDLOW', 'CLDMID')]
         rate, snow = (regrid(numbers(file, name, 'kg m-2 s-1') * 3600) for name in ('PRECTOT', 'PRECSNO'))
     # The model tells snow from rain. Rain on ground that is below freezing is freezing rain.
     kind = np.where(snow > rate / 2, KINDS['CSNOW'], np.where(celsius < 0, KINDS['CFRZR'], KINDS['CRAIN']))
-    return weather.write(folder, hour, hour == model['hours'][run.hour][0], celsius, pressure, ground, winds, heights, spins, rate, kind)
+    return weather.write(folder, hour, hour == model['hours'][run.hour][0], celsius, pressure, ground, winds, heights, spins, rate, kind, dew=dew, clouds=clouds)
 
 
 def regrid(values):
@@ -282,6 +285,8 @@ def build(name, run, end, folder):
     """Make every file of a run in a folder until some moment, and return its index."""
     model = MODELS[name]
     hours = model['hours'][run.hour]
+    if model.get('weather'):
+        station_forecast.prepare(folder)
     with multiprocessing.Pool(AT_ONCE) as pool:  # which stops its helpers at once when one of them fails, or at the end
         made, centres = pool.imap(functools.partial(make, name, run, folder), hours), []
         for _ in hours:
@@ -291,9 +296,11 @@ def build(name, run, end, folder):
                 raise ValueError(f'only {len(centres)} of {len(hours)} times before the time was up') from None
         if model.get('weather'):
             pool.map(functools.partial(weather.moves, folder), itertools.pairwise(hours))
-            weather.tidy(folder)
     index = {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(hours), 'fields': shapes(model)}
-    return index | {'centres': centres} if model.get('weather') else index
+    if model.get('weather'):
+        index |= {'centres': centres, 'stations': station_forecast.finish(folder, hours)}
+        weather.tidy(folder)
+    return index
 
 
 def update(name, path, now, end):

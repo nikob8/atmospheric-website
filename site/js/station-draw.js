@@ -4,7 +4,7 @@
 
 const EDGE = 3.4; // of black around everything, so that it stands out from lines and colours beneath
 const RADIUS = 4.5, STAFF = 32;
-const INK = '#dfe5ea';
+export const INK = '#dfe5ea';
 const COLORS = { rain: '#92cc68', snow: '#b2dafa', ice: '#f66896', pellets: '#ba9cf8', thunder: '#ffd14d', tornado: '#ff5257', dim: '#b3ab97' };
 
 /** Draw twice: a black edge first, and then the lines themselves. */
@@ -17,8 +17,8 @@ export function twice(pen, color, width, draw) {
 }
 
 /** cover: as in tools/update_stations.py, or null when the station does not say. calm: whether there is no wind. */
-export function sky(pen, x, y, cover, calm) {
-  twice(pen, INK, 1.3, top => {
+export function sky(pen, x, y, cover, calm, ink) {
+  twice(pen, ink, 1.3, top => {
     pen.beginPath();
     pen.arc(x, y, cover === null ? 1.5 : RADIUS, 0, 7);
     if (calm) { pen.moveTo(x + RADIUS + 3, y); pen.arc(x, y, RADIUS + 3, 0, 7); }
@@ -33,12 +33,12 @@ export function sky(pen, x, y, cover, calm) {
 }
 
 /** The staff and its feathers. angle: on the screen, clockwise from up. They are on the other side in the south. */
-export function barb(pen, x, y, knots, angle, south) {
+export function barb(pen, x, y, knots, angle, south, ink) {
   pen.save();
   pen.translate(x, y);
   pen.rotate(angle);
   if (south) pen.scale(-1, 1);
-  twice(pen, INK, 1.3, () => {
+  twice(pen, ink, 1.3, () => {
     let left = Math.round(knots / 5) * 5, at = -STAFF;
     const high = left >= 50;
     pen.beginPath();
