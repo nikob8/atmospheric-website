@@ -223,7 +223,7 @@ export class Unusual {
     }
     const effects = did.filter((what, i) => DID[what] && !(cause(event) && i === 0)).map(what => DID[what].about);
     if (effects.length) lines.push(`In the news there: ${list(effects)}`);
-    for (const { name, average, least, longest, why, way } of flights) lines.push(`Flights ${way} ${name} ${over ? 'waited' : 'wait'} ${least === undefined ? `${time(average)} on average and up to` : `${time(least)} to`} ${time(longest)}, because of ${why}`);
+    for (const { name, average, least, longest, why, way } of flights) lines.push(`Flights ${way} ${name} ${over ? 'waited' : 'wait'} ${least === undefined ? `${time(average)} on average and up to` : `${longest < 90 ? least : time(least)} to`} ${time(longest)}, because of ${why}`);
     if (offices > 1) lines.push(`${offices} forecast offices ${over ? 'called' : 'call'} the weather there out of the ordinary`);
     // What peaks before the time bar begins or after it ends can still be seen there, at the first or the last hour that it has.
     const action = show && kind.layer && !over;
