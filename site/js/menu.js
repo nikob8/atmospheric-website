@@ -152,6 +152,7 @@ export class Card {
     this.ask = ask;
     this.shown = null;
     this.refresh();
+    $('card-lines').scrollTop = 0;
   }
 
   /** Ask again, so that an open card never shows something that is over. */

@@ -72,7 +72,7 @@ def read(now, known):
             same = next((one for one in kept if one['airport'] == code and moment(one['until']) >= start - dt.timedelta(hours=2)), None)
             about = {'average': average, 'least': least, 'longest': longest, 'why': why, 'way': way}
             if same:  # the worst of it counts, but it can end sooner than they thought
-                same |= {'until': max(iso(end), same['until']) if code in seen else iso(end)} | (about if average > same['average'] else {})
+                same |= {'from': min(iso(start), same['from']), 'until': max(iso(end), same['until']) if code in seen else iso(end)} | (about if average > same['average'] else {})
             else:
                 at = [round(float(airport[side]), 2) for side in ('longitude', 'latitude')]
                 kept.append({'airport': code, 'name': airport.get('airportLongName') or code, 'at': at, 'from': iso(start), 'until': iso(end)} | about)

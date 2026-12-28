@@ -94,12 +94,12 @@ const NOW = 0, COMING = 1, OVER = 2;
 const place = event => event.kind === KINDS.turbulence ? '' : ` ${event.where}`;
 const stage = event => event.until <= Date.now() ? OVER : event.from > Date.now() ? COMING : NOW;
 
-/** The last moment of an event. The day of an earthquake is only that of the quake itself, and not of the 24 hours that it stays new. */
-const end = event => event.kind === KINDS.quake ? event.from : event.until - 1;
+/** The last moment of an event. The day of an earthquake is only that of the quake itself, and not of the 24 hours that it stays new, and nobody may have said how long something lasts. */
+const end = event => event.kind === KINDS.quake || open(event) ? event.from : event.until - 1;
 
-/** When an event is, in words: { stage, name, text }. The days are those of UTC, or of the place if only forecasters name them, and until is when the last one ends. */
+/** When an event is, in words: { stage, name, text }. The days are those of UTC, or of the place for flights and what only forecasters write about, and until is when the last one ends. */
 function timing(event) {
-  const off = shift(event), first = date.format(event.from + off), last = open(event) ? first : date.format(end(event) + off), days = first === last ? first : `${first.slice(-3) === last.slice(-3) ? parseInt(first) : first} to ${last}`, now = stage(event);
+  const off = shift(event), first = date.format(event.from + off), last = date.format(end(event) + off), days = first === last ? first : `${first.slice(-3) === last.slice(-3) ? parseInt(first) : first} to ${last}`, now = stage(event);
   if (now === OVER) return { stage: 'over', name: 'Past', text: `${since(-ahead(end(event), off))}, ${days}` };
   if (now === COMING) return { stage: 'coming', name: 'Forecast', text: `${from(ahead(event.from, off))}, ${days}` };
   const peak = Date.parse(event.peak), counted = event.kind.layer === 'fires' && peak < Date.now() - 3 * HOUR; // it was not counted again since
@@ -112,8 +112,8 @@ const foretold = ({ kind, value, reports, said }) => value === undefined && !rep
 /** Whether nobody says how long it lasts: for what has happened, the file has the day after that was written. */
 const open = event => foretold(event) && event.until === Date.parse(event.said.at) + DAY;
 
-/** How far the calendar of the place is ahead of that of UTC. Only what forecasters say ends when a day does there. */
-const shift = event => foretold(event) && !open(event) ? Math.round(event.until / DAY) * DAY - event.until : 0;
+/** How far the calendar of the place is ahead of that of UTC, for events that are not of whole days of UTC. The days that forecasters name end at midnight there. */
+const shift = event => open(event) || event.kind === KINDS.delay ? Math.round(event.at[0] / 15) * HOUR : foretold(event) ? Math.round(event.until / DAY) * DAY - event.until : 0;
 
 /** What the menu calls it. */
 const brief = event => foretold(event) ? event.kind.rare ?? event.kind.name : event.kind.short;

@@ -213,7 +213,7 @@ main:has(#globe:focus-visible)::after {
 @media (max-width: 699px) and (min-height: 421px) { #card:has(.report) { max-height: 48vh; } } /* so that the globe stays in sight. The lines scroll */
 @media (max-width: 440px), (max-height: 420px) and (max-width: 520px) { #past > p { grid-column: 1 / -1; } #past > div { grid-row: 2; } }
 @media (max-width: 440px) { #film, #readout { font-size: 14px; } #readout { white-space: normal; margin-right: -16px; } .player:not([hidden]) ~ #readout { min-height: 2.8em; } }
-@media (max-width: 360px) { .player p, #film, #readout, #levels { font-size: 14px; } #levels label { min-width: 32px; padding: 0 4px; } }
+@media (max-width: 360px) { .player p, #film, #readout, #levels { font-size: 14px; } #levels label { min-width: 32px; padding: 0 4px; } #card { padding-right: 16px; } #card h2 { margin-right: 32px; } }
 @media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { max-height: calc(100vh - 208px); overflow-y: auto; }
   #past { margin-bottom: -2px; }
   #foot > #card { min-height: 64px; } #card > * { flex: none; } #card-lines { overflow: visible; } #card-close { position: sticky; top: -10px; right: auto; order: -1; align-self: flex-end; margin: -10px -46px -34px 0; } }

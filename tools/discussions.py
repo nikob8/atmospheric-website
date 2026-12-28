@@ -76,7 +76,10 @@ MANY = 5  # how many regions one sentence can be about
 PLAIN = 1.5  # the least rank of a sentence that is to say it all
 UNREADABLE = -5  # the rank of those with two or more words that only forecasters know
 CLOCK = re.compile(r'\b(\d{1,2}[0-5]\d [AP]M) \w{3,4} \w{3} (\w{3} \d{1,2} 20\d\d)\b', re.I)  # as in: 638 AM EST Mon Dec 28 2026
-THROUGH = re.compile(r'(?:\b(?:through|thru|into|to|until|till|and|or|bis|und|tot|en|t/m|hasta|al?|y)|[-/–])\s*(?:\w+ )?$', re.I)  # what comes before the last day of several
+HEAD = re.compile(rf'(?:issued|updated)(?: at)? {CLOCK.pattern}', re.I)
+AS_OF = re.compile(r'\s*As of (\d{1,2}):?([0-5]\d)? ?([AP]M)(?: \w{3,4})?,? ((?:mon|tues|wednes|thurs|fri|satur|sun)day)\b[.,]*', re.I)
+VAGUE = re.compile('currently|now|overnight|aktuell|derzeit|momentan|momenteel|actueel|actualmente', re.I)  # today, unless there is a day that is later
+THROUGH = re.compile(r'(?:\b(?:through|thru|into|to|by|until|till|and|or|bis|und|tot|en|t/m|hasta|al?|y)|[-/–])\s*(?:\w+ )?$', re.I)  # what comes before the last day of several
 # What an event of its own is called.
 ALONE = {'warmth': 'warmth', 'cold': 'cold', 'rain': 'rain', 'snow': 'snow', 'wind': 'wind', 'low': 'low', 'high': 'high', 'storm': 'storm', 'flood': 'flood', 'drought': 'drought', 'ice': 'ice', 'dust': 'dust', 'cyclone': 'storm'}
 
@@ -159,11 +162,14 @@ def when(text, issued, east, tongue=ENGLISH):
     """The first and the last day that a text names, as the moments when the first begins and the last ends. Or None. What has
     happened may go on, so that lasts until a day after it was written."""
     local, happened = issued + dt.timedelta(hours=east / 15), tongue.past.search(text) and not tongue.coming.search(text)
-    today, days = local.date(), []
+    today, days, vague, done = local.date(), [], False, 0
     for found in tongue.soon.finditer(text):
+        gap, done = found.start() - done, found.end()
         if found['last']:
             continue
-        if found['today']:
+        if found['today'] and VAGUE.fullmatch(found['today']):
+            vague = True
+        elif found['today']:
             days.append(today)
         elif found['tomorrow']:
             days.append(today + dt.timedelta(days=1))
@@ -171,8 +177,10 @@ def when(text, issued, east, tongue=ENGLISH):
             ahead = 5 - today.weekday()
             if happened:
                 ahead = -(-ahead % 7)
-            elif ahead <= 0:
-                ahead = ahead + 7 if 'next' in found['weekend'].lower() else 0
+            elif ahead < 3 and 'next' in found['weekend'].lower():
+                ahead += 7
+            elif ahead < 0:
+                ahead = 0
             first = today + dt.timedelta(days=ahead)
             days += [first, first + dt.timedelta(days=first.weekday() == 5)]
         elif found['only']:
@@ -183,7 +191,11 @@ def when(text, issued, east, tongue=ENGLISH):
             ahead, before = (day - today.weekday()) % 7, text[:found.start('day')]
             if happened:
                 ahead = -(-ahead % 7)
-            elif day >= today.weekday() and re.search(r'\bnext $', before, re.I) or not ahead and days and days[-1] > today and THROUGH.search(before):
+            elif (
+                ahead < 3 and re.search(r'\bnext $', before, re.I)
+                or days and (gap < 25 or not ahead) and days[-1] > today + dt.timedelta(days=ahead) and THROUGH.search(before)
+                or not ahead and local.hour >= 20 and not re.match(' night', text[found.end('day'):], re.I)
+            ):
                 ahead += 7
             days.append(today + dt.timedelta(days=ahead))
         else:
@@ -192,12 +204,14 @@ def when(text, issued, east, tongue=ENGLISH):
             else:
                 name, day = found['month'].lower(), int(found['date'])
                 month = int(name) if name.isdigit() else next(i for i, one in enumerate(tongue.months, 1) if one.startswith(name[:3]))
-            for year in (today.year, today.year + 1):
+            for year in (today.year - 1, today.year, today.year + 1):
                 try:
-                    if dt.timedelta(0) <= dt.date(year, month, day) - today < dt.timedelta(days=15):
+                    if dt.timedelta(0) <= (dt.date(year, month, day) - today) * (-1 if happened else 1) < dt.timedelta(days=15):
                         days.append(dt.date(year, month, day))
                 except ValueError:
                     pass
+    if vague and (not days or min(days) <= today + DAY):
+        days.append(today)
     if happened:
         days = [day for day in days if day <= today]
     if not days:
@@ -242,6 +256,8 @@ def weigh(sentence, contexts, issued, east, near, tongue=ENGLISH, known=None):
         return None
     own = when(sentence, issued, east, tongue)
     days = own or (None if tongue.long.search(sentence) else next(filter(None, (when(text, issued, east, tongue) for text in contexts)), None))
+    if days and not own and days[0] > issued and tongue.past.search(sentence) and not tongue.coming.search(sentence):
+        days = None  # it has happened, and the paragraph is about what comes
     if not points and not (days and (own or days[1] - days[0] <= CLEAR)):
         return None
     return {'kind': kind, 'points': points, 'text': short(sentence), 'from': days and iso(days[0]), 'until': days and iso(days[1]), 'rank': round(points + plainness(sentence, tongue) * PLAINLY + (days is not None) * .2, 2)}
@@ -267,11 +283,15 @@ def says(text, issued, at, events):
         title, _, body = part.partition('...') if '...' in part.partition('\n')[0] else part.partition('\n')
         if SKIPPED.search(title):
             continue
-        own = clock(body)  # some parts are only repeated from the discussion before
+        own, brief = clock(body), AS_OF.match(body)  # some parts are only repeated from the discussion before
+        if brief and not own:
+            local = issued + dt.timedelta(hours=hours)
+            day = local - dt.timedelta(days=(local.weekday() - ENGLISH.days.index(brief[4][:3].lower())) % 7)
+            own, body = day.replace(hour=int(brief[1]) % 12 + 12 * (brief[3].upper() == 'PM'), minute=int(brief[2] or 0)), body[brief.end():]
         written = own - dt.timedelta(hours=hours) if own else issued
         if not dt.timedelta(0) <= issued - written < CLEAR:
             written = issued
-        for sentence, paragraph in sentences(body):
+        for sentence, paragraph in sentences(HEAD.sub('\n\n', body)):
             one = weigh(sentence, (paragraph, title), written, hours * 15, near)
             if one:
                 sort(best, one | {'places': [[*place(sentence, at), REACH]], 'issued': iso(written)}, events)
@@ -294,12 +314,12 @@ def tells(parts, issued, events, tongue=ENGLISH, home=None, kind=None):
     [longitude, latitude, how many km around that]. kind: see weigh()."""
     best = {}
     for title, body in parts:
-        places = regions.find(title, tongue.code)
+        named, places = regions.find(title, tongue.code), []
         for sentence, paragraph in sentences(body, tongue):
             head = re.match(r'\.\.\.(.{4,150}?)\.\.\.', paragraph)
             if head:
                 places = regions.find(head[1], tongue.code)
-            around = [home] if kind else regions.find(sentence, tongue.code) or places or ([home] if home else regions.find(paragraph, tongue.code))
+            around = [home] if kind else regions.find(sentence, tongue.code) or named or ([home] if home else regions.find(paragraph, tongue.code) or places)
             if not around:
                 continue
             one = weigh(re.sub(r'^\.\.\..{4,150}?\.\.\.\s*', '', sentence), (paragraph, title), issued, (home or around[0])[0], wanted(events, issued, around), tongue, kind)
