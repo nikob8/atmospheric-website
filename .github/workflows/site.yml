@@ -115,7 +115,7 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: /tmp/python/bin/python tools/update_alerts.py site/data
-      - name: Look for unusual weather, in the forecasts from above and in the news
+      - name: Look for unusual weather, fires and bad air, in the files from above and in the news
         if: ${{ !cancelled() }}
         timeout-minutes: 4
         run: /tmp/python/bin/python tools/update_unusual.py site/data

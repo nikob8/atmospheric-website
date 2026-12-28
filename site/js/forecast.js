@@ -250,10 +250,12 @@ export class Forecast {
 
   /** Go to a time of a model, now or when that arrives. The model is not remembered for the next visit. */
   look(id, time) {
-    this.picked = this.choice.find(model => model.id === id);
+    const model = this.models.find(model => model.id === id);
+    if (model.weather) this.picked = model;
+    this.playing = false;
     this.asked = time;
     this.align();
-    if (this.times.length && (this.picked.able || this.weather !== this.picked)) this.go(this.nearest(time)); // or else align() does, once it is here
+    if (this.times.length && (model.weather ? model.able || this.weather !== model : model.usable)) this.go(this.nearest(time)); // or else align() does, once it is here
   }
 
   /** A model has its first forecast, or again a newer one. What is showing stays until that can take over. */

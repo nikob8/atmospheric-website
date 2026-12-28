@@ -1,6 +1,6 @@
 """Points as short text: differences, zigzag encoded, in 5-bit groups as printable
 characters (the same scheme as Google's encoded polylines, but longitude first).
-decode() in js/outline-build.js reads it back."""
+decode() here and in js/outline-build.js reads it back."""
 
 
 def encode(points, unit=1000):
@@ -19,3 +19,15 @@ def encode(points, unit=1000):
             out.append(chr(v + 63))
         px, py, count = x, y, count + 1
     return ("".join(out) if count > 1 else None), count
+
+
+def decode(text, unit=1000):
+    """All the longitudes, and all the latitudes, in degrees."""
+    import numpy as np  # which update_events.py has to do without
+    groups = np.frombuffer(text.encode(), np.uint8).astype(np.int64) - 63
+    last = groups < 32  # of each number
+    starts = np.flatnonzero(np.concatenate([[True], last[:-1]]))
+    place = np.arange(len(groups)) - np.repeat(starts, np.diff(np.append(starts, len(groups))))
+    folded = np.add.reduceat((groups & 31) << (5 * place), starts)
+    steps = np.where(folded & 1, ~(folded >> 1), folded >> 1).reshape(-1, 2)
+    return (steps.cumsum(0) / unit).T
