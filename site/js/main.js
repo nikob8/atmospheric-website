@@ -202,7 +202,6 @@ function start() {
           go: () => travel(c, cyclones.describer(c)),
         })),
       },
-      { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: false, set: on => { fires.on = on; card.refresh(); } },
       {
         id: 'warnings', name: 'US weather warnings', short: 'US\u00a0warnings', on: true, set: on => { warnings.on = on; card.refresh(); },
         note: () => `Solid lines: dangerous weather is there or on its way. ${warnings.note}`,
@@ -231,7 +230,8 @@ function start() {
       { id: 'reports', name: 'Reported turbulence', note: () => reports.note, hidden: () => reports.hidden, key: REPORT_KEY, on: false, set: on => { reports.on = on; card.refresh(); } },
       { id: 'sigmets', name: 'Warnings for aircraft', note: () => sigmets.note, on: false, set: on => { sigmets.on = on; card.refresh(); } },
     ] },
-    { name: 'Air', layers: [
+    { name: 'Fires and air', layers: [
+      { id: 'fires', name: 'Fires', note: () => `Heat seen by satellites in 24 hours. ${fires.feed.note}`, on: false, set: on => { fires.on = on; card.refresh(); } },
       forecast('haze', 'Dust and smoke', () => `From the ground up to space. ${weather.forecast.note('haze')}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper'] }),
       forecast('air', 'Air quality', () => `${weather.air}, near the ground. ${weather.forecast.note(weather.layers.air.level)}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze'] }),
       {
