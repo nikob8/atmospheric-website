@@ -17,6 +17,7 @@ const COMPASS = { N: 'north', E: 'east', S: 'south', W: 'west' };
 const CHANGE = { 1: 'getting stronger', '-1': 'getting weaker' };
 const TURN = 360;
 const NEXT = 4.5; // the rank after the urgent warnings, and before all others
+const same = (a, b) => !!b && ['kind', 'begin', 'lon', 'lat'].every(part => a[part] === b[part]); // also when the file has come again since
 const word = way => way.length < 3 ? [...way].map(letter => COMPASS[letter]).join('') : `${COMPASS[way[0]]}-${word(way.slice(1))}`; // north-northeast
 const capital = text => text && text[0].toUpperCase() + text.slice(1);
 
@@ -83,7 +84,7 @@ export class FlightWarnings {
     return this.list.filter(({ rings }) => [0, TURN, -TURN].some(turn => inside(lon / RAD + turn, lat / RAD, rings))).map(area => {
       const high = heights(area);
       return {
-        name: NAMES[area.kind], rank: area === first ? NEXT : area.kind === 'icing' ? 41 : 40, begin: area.begin, until: area.until, also: high.toLowerCase(), url: 'https://aviationweather.gov/gfa/#sigmet',
+        name: NAMES[area.kind], rank: same(area, first) ? NEXT : area.kind === 'icing' ? 41 : 40, begin: area.begin, until: area.until, also: high.toLowerCase(), url: 'https://aviationweather.gov/gfa/#sigmet',
         notes: [high, area.kind === 'waves' && 'From waves in the air over mountains', movement(area)].filter(Boolean), source: `SIGMET${area.by ? ` for ${area.by}` : ''}`,
       };
     });
