@@ -84,7 +84,7 @@ export class Timebar {
   /** The models to take the weather from. */
   compare(models) {
     $('models').hidden = !models;
-    if (models) this.choose($('models-row'), models.options.map(({ able, ...option }) => ({ ...option, disabled: !able })), models.picked, id => this.weather.forecast.pick(id));
+    if (models) this.choose($('models-row'), models.options, models.picked, id => this.weather.forecast.pick(id));
   }
 
   /** Fill a picker. Its buttons stay the same ones while the choice does, to keep keyboard focus. */
@@ -92,8 +92,8 @@ export class Timebar {
     const offered = JSON.stringify([options, unit]);
     if (offered !== row.offered) {
       row.offered = offered;
-      row.replaceChildren(...options.map(({ id, name, disabled = false }) => {
-        const label = make('label'), radio = make('input', '', { type: 'radio', name: row.id, value: id, disabled });
+      row.replaceChildren(...options.map(({ id, name, missing = '' }) => {
+        const label = make('label', '', { title: missing }), radio = make('input', '', { type: 'radio', name: row.id, value: id, disabled: !!missing });
         radio.addEventListener('change', () => pick(id));
         label.append(radio, make('span', name));
         return label;

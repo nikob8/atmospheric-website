@@ -288,6 +288,14 @@ def kinds(flags, celsius):
     return kind
 
 
+def falling(rate, kind):
+    """The two parts of `precipitation`, from how much falls in mm an hour and a number from KINDS."""
+    import numpy as np
+    wet = rate >= .1  # less than that counts as dry
+    beside = blur(wet.astype(float), 1) > 1e-6  # but next to a wet point it is kept, so that the page finds the edge in between
+    return [amount(np.where(beside, rate, 0)), kind * wet]
+
+
 def spin(absolute):
     """Vorticity relative to the Earth, in 0.00001 a second, from the absolute one, which includes the Earth's own
     turning. Without the finest grain, which hides the storms and fronts."""
@@ -308,9 +316,7 @@ def write(folder, hour, first, celsius, pressure, ground, winds, heights, spins,
     moves() and the stations need. more: what only those have, as station_forecast.sample() takes it."""
     import numpy as np
     station_forecast.sample(folder, hour, ground, celsius, more.pop('dew'), winds[''], pressure, rate, kind, **more)
-    wet = rate >= .1  # less than that counts as dry
-    beside = blur(wet.astype(float), 1) > 1e-6  # but next to a wet point it is kept, so that the page finds the edge in between
-    fields = {'temperature': [celsius], 'pressure': [calm(pressure, 1)], 'precipitation': [amount(np.where(beside, rate, 0)), kind * wet]}
+    fields = {'temperature': [celsius], 'pressure': [calm(pressure, 1)], 'precipitation': falling(rate, kind)}
     for level, wind in winds.items():
         fields[f'wind{level}'] = wind
     for level in LEVELS:
@@ -432,13 +438,14 @@ def held(path, fits=lambda last, run: last['hours'] == list(HOURS) and last['fie
     return None, None
 
 
-def renew(path, run, last, build):
+def renew(path, run, last, build, mark=''):
     """Make a run and let it take over. build() fills the folder it is given and returns the index. The run before,
-    which last is the index of, stays too. Returns the size in bytes."""
+    which last is the index of, stays too. mark: what to add to the name of the folder, for a run that can be made again, because
+    browsers keep files for a while. Returns the size in bytes."""
     making = path / 'making'
     try:
         shutil.rmtree(making, ignore_errors=True)
-        folder = making / f'{run:%Y%m%d%H}'
+        folder = making / f'{run:%Y%m%d%H}{mark}'
         folder.mkdir(parents=True)
         index = build(folder)
     except Exception:

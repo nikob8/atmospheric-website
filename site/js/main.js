@@ -217,10 +217,10 @@ function start() {
       { id: 'watches', name: 'US weather watches', short: 'US\u00a0watches', note: () => `Dashed lines in the same colours: dangerous weather is possible. ${watches.note}`, on: true, set: on => { watches.on = on; card.refresh(); } },
     ] },
     { name: 'Weather', note: () => weather.forecast.note(), layers: [
-      forecast('temperature', 'Temperature', '2 m above the ground', { not: ['radar', 'precipitation', 'wind', 'upper'] }),
+      forecast('temperature', 'Temperature', () => weather.warmth, { not: ['radar', 'precipitation', 'wind', 'upper'] }),
       forecast('precipitation', 'Precipitation', () => `Rain, snow, freezing rain or ice pellets. ${weather.estimate}Comes with pressure and thickness`, { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
       forecast('wind', 'Wind', () => aloft('wind'), { not: ['radar', 'temperature', 'precipitation', 'upper'] }),
-      forecast('upper', 'Height, vorticity and wind', () => `${aloft('upper')}. Height lines blue up to ${weather.cold / 10} dam, red above`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
+      forecast('upper', 'Height, vorticity and wind', () => `${aloft('upper')}. ${weather.windless}Height lines blue up to ${weather.cold / 10} dam, red above`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
       forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
       forecast('thickness', 'Thickness', '1000 to 500 mb, in dam. Blue up to 540, red above', { not: ['upper'], with: ['pressure'] }),
       { id: 'metar', name: 'Forecast METAR', note: () => expected.note, hidden: () => expected.hidden, key: FORECAST_KEY, on: false, set: on => { weather.set('metar', on); stations.lend(on); arrange(); timebar.refresh(); card.refresh(); } },

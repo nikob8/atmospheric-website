@@ -28,6 +28,7 @@ fetch those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
     .venv/bin/python tools/update_clouds.py site/data
     .venv/bin/python tools/update_weather.py site/data/gfs
     .venv/bin/python tools/update_aigfs.py site/data/aigfs
+    .venv/bin/python tools/update_ngm.py site/data/ngm
     .venv/bin/python tools/update_geos.py site/data
     .venv/bin/python tools/update_monitors.py site/data
     .venv/bin/python tools/update_aviation.py site/data/aviation
@@ -66,17 +67,24 @@ on again, open Actions, choose Backup timer, and press Enable workflow.
 The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
 00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
 hour. The job downloads only the fields the globe shows, about 1.8 GB, and shrinks them to 118 MB. The
-site holds the last two forecasts of each model, about 800 MB with everything else, and GitHub Pages allows 1 GB. A map is
+site holds the last two forecasts of each model, about 830 MB with everything else, and GitHub Pages allows 1 GB. A map is
 90 to 450 kB for each layer, and the page fetches only those it needs: one, or for an hour in between the two around it. No server is needed for this. GitHub Pages is meant for up to
 100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
 
-The site has a map for every third hour of a forecast, and the page makes [the hours in between](#how-the-hours-in-between-are-made) itself.
+The site has a map for every third hour of these forecasts, and the page makes [the hours in between](#how-the-hours-in-between-are-made) itself.
 NOAA has maps of GFS for every hour, but those would take another 220 MB for each forecast. So only what they have at the airports is taken from them, for [Forecast METAR](#how-the-forecast-for-the-stations-is-made): 5 MB, and half of what the job downloads.
 
 AIGFS is the version of GFS that NOAA makes with artificial intelligence, and is there to compare with GFS. It starts at the same
 times and is complete just under four hours later. It has only every sixth hour, and the job makes the third hours between those. It downloads 1 GB, and 0.5 GB of GFS
 to help with it, and shrinks that to 94 MB. That takes three to four minutes, part of it waiting: NOAA's server for it, [NOMADS](https://nomads.ncep.noaa.gov/),
 blocks whoever asks more than 120 times a minute. NOAA also has files called `aigfs` on Amazon's servers. Those are from a version that is still in development.
+
+The NGM is the [Nested Grid Model](https://github.com/nikob8/NGM_Rebirth), which the US weather service ran from 1985 into the 2000s, written anew. It runs in its
+own repository, on GitHub too: every three hours, from what GFS has for that time, and it puts a chart for every hour of two days
+[on its page](https://nikob8.github.io/NGM_Rebirth/). The job looks there for a new run each time, downloads its charts, 18 MB, and puts them on the grid of GFS, 14 MB, which takes
+half a minute. The model is still being worked on, and nothing has to be done here for that: a new version of it shows from its next run on, also when its grids or its
+number of hours change. A new field needs a line in `tools/update_ngm.py`. If its charts are ever packed in another way, or a field that the globe shows is gone, the
+site keeps the last run, and the job goes on with a warning. `read()` in that file is what to change then.
 
 Dust, smoke and air quality come from two models of NASA. GEOS-FP makes a new forecast at 00 and 12 UTC, which is there
 9 to 15 hours later, and GEOS-CF one at 09 UTC, which is there about 11 hours later. GEOS-FP also has the weather, to compare
@@ -101,6 +109,7 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | Weather by AIGFS | [NOAA AIGFS](https://www.nco.ncep.noaa.gov/pmb/products/aigfs/), a point every 28 km | Pick it on the time bar, or switch with M. Every hour, up to 5 days ahead, but the model has only every sixth hour, and the others are interpolated. It learned from past weather to go from one map to the next, and does not calculate the physics. NOAA [says](https://www.noaa.gov/news-release/noaa-deploys-new-generation-of-ai-driven-global-weather-models) that it is better than GFS at large weather systems and at the tracks of tropical cyclones late in the forecast, and that its first version was worse at how strong those get. Its maps are smoother than those of GFS, but at the levels above the ground single points, most of them near mountains and late in the forecast, are up to 200 m or 40 m/s off. So its heights and winds there are smoothed a little more here. Precipitation is about the mean of six hours, from three before to three after, and not that of one moment, so showers look wider and weaker than by GFS. |
 | Precipitation type by AIGFS | Worked out by `tools/precipitation_type.py` | AIGFS does not say what falls. The type is worked out from its temperature and humidity at six levels up to 500 mb and near the ground: how much falling snow would melt in warm layers, and freeze again in cold ones below. Between its levels, up to half of what GFS has there is added, taken from places within 250 km where the two models are alike. In the 20 cases of ice that it was adjusted with, that finds more ice pellets and freezing rain. It also makes the two models a little less independent. See [how good it is](#how-good-the-precipitation-type-of-aigfs-is). |
 | Weather by GEOS-FP | [NASA GEOS-FP](https://gmao.gsfc.nasa.gov/gmao-products/geos-fp/), a point every 25 to 35 km near the ground and every 55 to 70 km at the levels above | Pick it on the time bar, or switch with M. An experimental forecast, up to 5 days ahead, but only 4 for some hours each day. Its run is often older than that of GFS, so part of the difference between the two is the age: the bar says when each started. The numbers are put on the grid of GFS and smoothed in the same way. The wind 10 m above the ground is the mean of two hours around the moment. GEOS-FP tells snow from rain and nothing else, so freezing rain here is rain where it is below 0 °C near the ground, and ice pellets never show. |
+| Weather by NGM | [NGM re-creation](https://github.com/nikob8/NGM_Rebirth), a point every 45 km over North America, every 91 km around it and every 182 km elsewhere | Pick it on the time bar, or switch with M. Every hour, up to 2 days ahead, and every hour is a map of the model. Only the northern half of the Earth: the model ends at the equator, with a wall that no air goes through, so its weather in the tropics means little, and no highs and lows are marked south of 12° north. A re-creation, and not the program that the weather service ran. It starts from the weather that GFS has for that time, so what is different later comes from the model itself, and from the age of the two runs. It has temperature, precipitation, pressure, thickness, and the height and vorticity at 500 mb. For the wind, the other levels and Forecast METAR another model stands in, and NGM is grey on the bar until a layer is on that it has. The temperature is that of its lowest layer, some 190 m of air, and not that at 2 m: in a clear, calm night the air at the ground can be much colder. The numbers are put on the grid of GFS and smoothed in the same way, which adds no detail. Precipitation is the mean of two hours around the moment, and the model itself says what falls. |
 | Precipitation | The same | How much falls at that moment, from 0.1 mm an hour, and as what. A step in the colours is about twice as much, and they are those of what falls the most, so the line between rain and snow is sharp here and not in the weather. The smooth edges are interpolated, and have no more detail in them than the points of the model. Snow is counted as water. For some showers, mostly in the tropics, the model does not say what falls: those are shown as rain, or as snow below 1.5 °C. |
 | Wind, height, vorticity at a level | The same | 850, 700, 500 and 300 mb, and 200 mb for wind. Where the ground is higher than a level in the standard atmosphere, nothing is shown. Vorticity is relative to the Earth, a little smoothed, and coloured so that turning the way storms do is orange in both hemispheres. That fades out within 3° of the equator, where neither way is a storm's. |
 | Pressure, height lines | The same | Ripples of under 1 mb, or 8 m, are smoothed out. Every second height line is stronger and says its height in tens of metres (dam). The last blue height line is 144 dam at 850 mb, 294 at 700, 552 at 500 and 912 at 300: the numbered line closest to where that level is when the thickness is 540 and the pressure at sea level is normal. |
@@ -214,7 +223,7 @@ files, and [OpenAQ](https://openaq.org/), which has them and many others in one 
 | B, E | The beginning of the forecast, which is now, and its end, up to 5 days ahead. Without a forecast, or with the focus in the player of the radar, the oldest and the newest picture of the radar, or of the clouds while Radar is off. What is playing stops there |
 | C | The next unusual event, with its card: those of now and of the next days, in the order of the menu, and after the last one the first again. After a click on one, it goes on from there |
 | Space | Pause whatever is playing, or play again what was last used |
-| M | Take the weather from the next model, of GFS, AIGFS and GEOS-FP, at the same place and time, or the closest time that it has |
+| M | Take the weather from the next model, of GFS, AIGFS, GEOS-FP and NGM, at the same place and time, or the closest time that it has. One that does not have the layer that is on is left out |
 | Up, down, and Shift with left or right | Turn the globe. When nothing can play, left and right do so without Shift |
 | +, −, 0 | Zoom in, zoom out, and the whole globe |
 | Enter | What is in the middle of the globe |
@@ -256,6 +265,7 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `tools/update_aigfs.py`: does the same for the weather of AIGFS, and makes a map halfway between every two that it has. `tools/precipitation_type.py` works out for it whether rain, snow, freezing rain or
   ice pellets fall
 - `tools/update_geos.py`: does the same for the forecasts of dust, smoke and air quality, and for the weather of GEOS-FP
+- `tools/update_ngm.py`: takes the charts of the newest run of the NGM, and puts them on the grid of GFS
 - `tools/update_aviation.py`: works out turbulence and icing from GFS
 - `tools/update_unusual.py`: looks for unusual weather, fires, bad air and earthquakes. `tools/unusual.py` has the rules for what is extreme, `tools/normals.py` reads what is normal,
   `tools/news.py` finds the headlines, with the words of `tools/incidents.py` for what the weather did and for gas leaks, turbulence and animals, and `tools/past.py` keeps what was unusual on each day of the last three weeks.
@@ -314,6 +324,9 @@ GEOS-FP and AIGFS have the same weather fields as GFS, so a new one also has to 
 layers from several models are on, the time slider offers the hours that all of them have. A new field moves along with the storms between two maps
 only if `motion()` in `site/js/forecast.js` says with which level.
 
+A model does not need all fields. When one lacks what a layer cannot do without, which is the first of its `meshes` in `site/js/weather.js`, another model stands in and the picker says why.
+What the NGM has is in `FIELDS`, `NEEDED` and `make()` in `tools/update_ngm.py`.
+
 ## How unusual events are found
 
 35 °C is nothing special in the Sahara, and hardly ever happens in Norway. So `tools/update_unusual.py` compares the forecast of GFS with the weather of each place itself: with every
@@ -327,7 +340,7 @@ pressure, and `beyond()` in `tools/unusual.py` has the limits for each. Where mo
   taken out first. Without that, about half of the heat would be false, most of it over rainforests.
 - **How extreme** an event is depends on how far it goes beyond the record, and over how large an area. The same rules were used on all days from 2017 to 2026, each compared with the other years. That gives
   the number of such events in a year, by which the events are sorted, whatever their kind. Events at sea or in the far north, fires and bad air far from any town, and those further ahead, count for less, and those in the news for more.
-- **The other models** on the site, AIGFS and GEOS-FP, are asked whether they come at least nine tenths of the way from normal to the record, and the card says which do.
+- **Two of the other models** on the site, AIGFS and GEOS-FP, are asked whether they come at least nine tenths of the way from normal to the record, and the card says which do. NGM is not asked.
 - **Fires** are compared with what the satellite Suomi NPP saw since 2012: how many detections there were in a cell in 24 hours. The page has those of its two successors, which see about as many each, so the mean of the
   two counts. A cell needs over 100 more than normal, and more than there ever were around that date in it or the eight around it. So the fires that farmers light every year get no circle, and neither
   do gas flares. But a fire that does great harm in a few hours, or under thick smoke, can be too small on this count. Fires within 25 km of a volcano that NASA EONET has as active are called that.
@@ -474,6 +487,7 @@ the time, against 86% for that of GFS, and they find 39% of the freezing rain an
 - Weather: made from NOAA's Global Forecast System, public domain, accessed from
   https://registry.opendata.aws/noaa-gfs-bdp-pds, and Artificial Intelligence Global Forecast System, public domain, accessed from
   https://nomads.ncep.noaa.gov. NOAA does not endorse this site.
+- Weather by NGM: made from the forecasts of the [NGM re-creation](https://github.com/nikob8/NGM_Rebirth), which start from the weather in NOAA's GFS. It is not a product of NOAA.
 - Dust, smoke and air quality, and the weather by GEOS-FP: made from the GEOS-FP and GEOS-CF forecasts, which have been provided by the Global Modeling
   and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for
   Climate Simulation. GEOS-CF is described by [Keller et al. (2021)](https://doi.org/10.1029/2020MS002413) and

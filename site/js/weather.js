@@ -103,15 +103,19 @@ export class Weather {
 
   /** Tell the forecast what the layers need now. */
   need() {
-    const { forecast } = this, needed = new Set(Object.values(this.layers).filter(l => l.on).flatMap(l => [...this.kinds(l, l.level), ...this.kinds(l, l.showing)]));
+    const { forecast } = this, on = Object.values(this.layers).filter(l => l.on), needed = new Set(on.flatMap(l => [...this.kinds(l, l.level), ...this.kinds(l, l.showing)]));
+    forecast.vital = on.map(l => this.first(l));
     for (const kind of needed) if (!forecast.kinds.has(kind)) forecast.want(kind, true);
     for (const kind of [...forecast.kinds]) if (!needed.has(kind)) forecast.want(kind, false);
   }
 
   get on() { return Object.values(this.layers).some(l => l.on); }
 
+  /** The kind of field that a layer is not worth showing without, at the level that was picked. */
+  first({ meshes, level }) { return Object.keys(meshes)[0] + level; }
+
   /** Whether a layer is on and its model has a forecast. */
-  live(layer) { return layer.on && this.forecast.owner(Object.keys(layer.meshes)[0] + layer.level).usable; }
+  live(layer) { return layer.on && this.forecast.owner(this.first(layer)).usable; }
 
   /** Whether some is switched on that has not been shown yet, and may still arrive. */
   get coming() { return this.on && this.forecast.coming; }
@@ -156,16 +160,28 @@ export class Weather {
   /** What a layer says in the menu about its level. */
   where(id) { return FLYING[id] ? `At ${this.layers[id].level ? feet(this.layers[id].level * 1000) : `any height ${FLYING[id].all}`}` : about(this.layers[id].level); }
 
-  /**
-   * The hours that precipitation is the mean of, for a model that does not have it for one moment, or undefined. Such a model does not say what falls
-   * either, and tools/precipitation_type.py works that out.
-   */
-  get over() { return (this.forecast.shown?.fields.precipitation?.from ?? this.forecast.weather.index?.fields.precipitation)?.over; }
+  /** The field with what falls that is showing, or what is known about it. over: the hours that it is the mean of, for a model that does not have it for one moment. */
+  get falling() { return this.forecast.shown?.fields.precipitation?.from ?? this.forecast.weather.index?.fields.precipitation ?? {}; }
+
+  /** Whether a model with such a mean does not say what falls either, unless it is `typed`. tools/precipitation_type.py then works that out. */
+  guessed(precipitation) { return !!precipitation?.over && !precipitation.typed; }
 
   /** What the menu says about that, for the model that was picked, which may still be loading. */
   get estimate() {
     const { weather: { name, index }, weathered } = this.forecast;
-    return weathered && index?.fields.precipitation?.over ? `${name} does not say which, so that is worked out here from its temperature and humidity, with a little help from GFS. ` : '';
+    return weathered && this.guessed(index?.fields.precipitation) ? `${name} does not say which, so that is worked out here from its temperature and humidity, with a little help from GFS. ` : '';
+  }
+
+  /** Where the temperature is from, for the menu. */
+  get warmth() {
+    const { weather: { name, index }, weathered } = this.forecast;
+    return weathered && index?.fields.temperature?.layer ? `Of the lowest layer of air in ${name}, and not that at 2 m` : '2 m above the ground';
+  }
+
+  /** What the menu says when the model has heights at a level but no wind. */
+  get windless() {
+    const { weather: { name, index }, weathered } = this.forecast, { upper } = this.layers;
+    return weathered && upper.on && index && !index.fields[`wind${upper.level}`] ? `No wind by ${name}. ` : '';
   }
 
   /** What the air layer shows, in words. */
@@ -236,7 +252,7 @@ export class Weather {
   get key() {
     const { layers } = this, key = (ramp, values, unit, to = v => v) => ({ rows: [{ css: ramp.css }], unit, marks: values.map(v => ({ at: ramp.along(to(v)), text: minus(`${v}`) })) });
     if (this.live(layers.temperature)) return key(TEMPERATURE, [-40, -20, 0, 20, 40], '°C');
-    if (this.live(layers.precipitation)) return { ...key(KINDS[0].ramp, [.1, .5, 2, 10, 50], this.over ? `mm/h, ${this.over} h mean` : 'mm/h', amount), rows: KINDS.map(({ name, ramp }) => ({ name, css: ramp.css })) };
+    if (this.live(layers.precipitation)) return { ...key(KINDS[0].ramp, [.1, .5, 2, 10, 50], this.falling.over ? `mm/h, ${this.falling.over} h mean` : 'mm/h', amount), rows: KINDS.map(({ name, ramp }) => ({ name, css: ramp.css })) };
     if (this.live(layers.wind)) return LEVELS[layers.wind.showing].wind === JET ? key(JET, [0, 100, 200, 300], 'km/h', v => v / KMH) : key(WIND, [0, 40, 80, 120, 160], 'km/h', v => v / KMH);
     if (this.live(layers.upper)) return key(VORTICITY, [-20, 0, 20, 40], '10⁻⁵/s');
     if (this.live(layers.haze)) return { ...key(HAZE[0].ramp, [.1, .3, 1, 3], 'optical depth', depth), rows: HAZE.map(({ name, ramp }) => ({ name, css: ramp.css })) };
@@ -283,7 +299,14 @@ export class Weather {
     if (wind) words.push(`${round(Math.hypot(...wind) * KMH)} km/h`);
     if (pressure !== undefined) words.push(`${round(pressure)} mb`);
     if (thickness !== undefined) words.push(`${round(thickness / 10)} dam`);
+    if (!words.length) words.push(...this.beyond(place));
     return words.join(', ');
+  }
+
+  /** What to say where a model has nothing because it ends before that, or an empty list. */
+  beyond(place) {
+    const model = this.forecast.beyond(place);
+    return model ? [`${model.name} has no forecast south of ${model.index.south ? `${model.index.south}°` : 'the equator'}`] : [];
   }
 
   /** What there is of dust and smoke, the most first: { name, much, taken }, with taken the part of the light from straight above that it stops. */
@@ -318,10 +341,10 @@ export class Weather {
       words.push([this.bumpy(turbulence), `${up('turbulence', felt)}${felt ? ' for a midsize airliner' : ''}, EDR ${turbulence.toFixed(2)}`]);
     }
     if (icing !== undefined) words.push([this.icy(icing), up('icing', icing >= ICING.steps[0])]);
-    if (temperature !== undefined) words.push([minus(`${round(temperature)} °C (${round(temperature * 1.8 + 32)} °F)`), '']);
+    if (temperature !== undefined) words.push([minus(`${round(temperature)} °C (${round(temperature * 1.8 + 32)} °F)`), this.forecast.shown.fields.temperature.from.layer ? 'in the lowest layer of air in the model' : '']);
     if (falls) {
       const snow = falls.kind === 'Snow' ? 'of water, as snow ' : '', inches = falls.rate / INCH;
-      words.push(falls.rate && falls.kind ? [falls.kind, `${digits(falls.rate)} mm an hour ${snow}(${inches < .005 ? 'under 0.01' : inches.toFixed(2)} in)${this.over ? `, about the mean of the ${this.over} hours around that time. Its type is an estimate` : ''}`] : ['No rain or snow', '']);
+      words.push(falls.rate && falls.kind ? [falls.kind, `${digits(falls.rate)} mm an hour ${snow}(${inches < .005 ? 'under 0.01' : inches.toFixed(2)} in)${this.falling.over ? `, about the mean of the ${this.falling.over} hours around that time${this.guessed(this.falling) ? '. Its type is an estimate' : ''}` : ''}`] : ['No rain or snow', '']);
     }
     if (buried) words.push([`Under the ground at ${buried}`, 'The land here is higher than this level.']);
     if (height !== undefined) words.push([`${level} mb at ${round(height).toLocaleString('en')} m`, '']);
@@ -341,20 +364,20 @@ export class Weather {
   /** The weather at a place as lines, to add to a card about something else there. */
   lines(place, said) {
     const words = this.words(place, said).map(([main, rest]) => `${main} ${rest}`.trim());
-    return words.length ? [...words, this.when(said)] : [];
+    return words.length ? [...words, ...this.beyond(place), this.when(place, said)] : [];
   }
 
   /** The card about the weather at a place, or null when there is none. name: how to call the place. */
   about(place, name) {
-    const [first, ...others] = this.words(place);
-    if (!first) return null;
+    const [first, ...others] = this.words(place), [beyond] = this.beyond(place);
+    if (!first) return beyond ? { title: 'No forecast here', lines: [beyond, name] } : null;
     const [title, rest] = first;
-    return { title, lines: [rest && rest[0].toUpperCase() + rest.slice(1), ...others.map(pair => pair.join(' ').trim()), name, this.when()].filter(Boolean) };
+    return { title, lines: [rest && rest[0].toUpperCase() + rest.slice(1), ...others.map(pair => pair.join(' ').trim()), beyond, name, this.when(place)].filter(Boolean) };
   }
 
-  /** From which models the words are, and for when. said: as words() takes it. */
-  when(said = []) {
-    const { names, filled } = this.forecast.origin(said.map(name => ({ falls: 'precipitation', air: this.layers.air.showing })[name] ?? name));
+  /** From which models the words about a place are, and for when. said: as words() takes it. */
+  when(place, said = []) {
+    const { names, filled } = this.forecast.origin(said.map(name => ({ falls: 'precipitation', air: this.layers.air.showing })[name] ?? name), place);
     return `${names.join(' and ')} ${until(this.forecast.shown.time, filled)}`;
   }
 
@@ -381,7 +404,8 @@ export class Weather {
     const ground = level && this.forecast.pair('ground')?.after, { zero } = after.from, found = [];
     // Only what the window shows: how far that is from its middle, and how far east and west.
     const reach = Math.acos(view.hit(0, 0)?.[2] ?? 1 / view.dist), wide = Math.abs(view.lat) + reach < Math.PI / 2 ? Math.asin(Math.sin(reach) / Math.cos(view.lat)) : Math.PI;
-    const south = -86 + along * Math.max(0, Math.floor(((view.lat - reach) / RAD + 86) / along)), end = Math.min(86, (view.lat + reach) / RAD + along);
+    const most = Math.max(view.lat - reach, before.from.south, after.from.south); // to the south
+    const south = -86 + along * Math.max(0, Math.floor((most / RAD + 86) / along)), end = Math.min(86, (view.lat + reach) / RAD + along);
     for (let east = -172.5; east < 187.5; east += step) { // half of the meridians at one step are also there at the next
       const lon = east * RAD;
       if (Math.abs(wrap(lon - view.lon)) > wide) continue;

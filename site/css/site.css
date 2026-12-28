@@ -218,6 +218,7 @@ main:has(#globe:focus-visible)::after {
 @media (min-width: 700px) and (min-height: 421px) { #menu { max-height: calc(100% - 2 * var(--edge) - 132px); } }
 @media (min-width: 1240px) { #film { margin: -10px 0 -20px -2px; gap: 6px; } .player { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } #past:has(~ #time:not([hidden])) { bottom: 84px; } #readout { max-width: calc(50vw - var(--edge) - 240px); white-space: normal; } }
 @media (max-height: 420px) and (max-width: 1239px) { #card:not([hidden]) ~ #key:has(~ #past:not([hidden])) { display: none; } } /* the card says it in words */
+@media (max-height: 340px) { #card:not([hidden]) ~ #key { display: none; } } /* so that the last line stays in the window */
 @media (max-width: 699px) and (min-height: 421px) { #card:has(.report, table) { max-height: 48vh; } } /* so that the globe stays in sight. The lines scroll */
 @media (max-width: 440px), (max-height: 420px) and (max-width: 520px) { #past > p { grid-column: 1 / -1; } #past > div { grid-row: 2; } }
 @media (max-width: 440px) { #film, #readout { font-size: 14px; } #readout { white-space: normal; margin-right: -16px; } .player:not([hidden]) ~ #readout { min-height: 2.8em; } }
