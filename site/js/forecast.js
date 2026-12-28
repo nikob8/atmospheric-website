@@ -16,6 +16,10 @@ const KEEP = 120;  // megabytes of fields to keep ready, more than one moment of
 const SETTLE = 120; // milliseconds that the slider rests before anything is fetched
 const PATIENCE = 400; // milliseconds before the page says that it is loading
 const AT_ONCE = 3; // times to fetch side by side, so that the wanted one does not wait behind those the slider has left
+const DAMP = 10; // precipitation of 0.1 mm an hour, on the scale of its file
+const LIFT = .2; // how much of what is over that is added between two maps that do not agree
+export const APART = 30; // how different they are, on the same scale, when all of it is added
+export const NONE = 100; // the byte for no precipitation, for drawing. There must be room below, because sharpening makes a dry point next to a cloudburst less than that
 const LINES = /^(pressure|height|thickness)/; // calmer without raising their peaks
 
 // The models. id: the folder of their files, which tools/update_weather.py, update_aigfs.py and update_geos.py make and describe. kinds: the
@@ -117,9 +121,16 @@ class Moment {
     return take(from, lon - part * east, lat - part * north) * (1 - part) + take(to, lon + (1 - part) * east, lat + (1 - part) * north) * part;
   }
 
+  /**
+   * How much stronger precipitation is made in between two maps, where they do not agree on it. Mixing them leaves a shower wide and weak there: only
+   * 60% as much of the globe has over 2 mm an hour as on the maps. This makes up for most of that. It is not needed for a mean of some hours, which has no single showers.
+   */
+  get lift() { return this.to && this.from.kinds && !this.from.over ? LIFT * Math.min(1, 4.5 * this.part * (1 - this.part)) : 0; }
+
   /** The value at a place, in radians. A field with `log` is on the scale of amount() in tools/update_weather.py. */
   at(lon, lat, i = 0) {
-    const value = this.blend((field, lon, lat) => field.at(lon, lat, i), lon, lat), { log } = this.from;
+    const found = [], value = this.blend((field, lon, lat) => found[found.push(field.at(lon, lat, i)) - 1], lon, lat), { log, kinds } = this.from;
+    if (kinds) return DAMP + (value - DAMP) * (1 + this.lift * Math.min(1, Math.abs(found[0] - found.at(-1)) / APART));
     return log ? log * (2 ** (value / 10) - 1) : value;
   }
 
@@ -390,7 +401,7 @@ export class Forecast {
       const had = this.cache.get(name), now = performance.now();
       if (had instanceof Field) had.used = now;
       if (had && !(now > had.retry)) continue;
-      const shape = { ...model.index.fields[kind], sharp: !LINES.test(kind) && kind !== 'ground', kinds: kind === 'precipitation' };
+      const shape = { ...model.index.fields[kind], sharp: !LINES.test(kind) && kind !== 'ground', kinds: kind === 'precipitation' && NONE };
       const loading = { failed: had?.failed, busy: time };
       const here = () => this.cache.get(name) === loading; // still wanted
       this.cache.set(name, loading);
