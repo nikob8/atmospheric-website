@@ -13,7 +13,8 @@ fires       what the satellite Suomi NPP has seen since 2012, from the yearly fi
             volcanoes and gas flares, so that those are normal where they are.
 air         the PM2.5 of GEOS-CF, the model of the page, from its own record of what the air was like. The version that the page
             has goes back to 2023. The years before are from the one before that, which is compared with it on every fourth day that
-            both have.
+            both have. In that older one, Africa is about a third too high until 20 April 2020, when it drops within a few days, in every
+            season and nowhere else. So what is before that is brought down to what is after it.
 records     what is normal, and the most of each cell and time of year
 often       how many events there are in a year
 """
@@ -33,7 +34,7 @@ import numpy as np
 import normals
 import unusual
 from build_normals import best, everyone, often, sizes
-from normals import MEASURES, WINDOWS, cell, coarse
+from normals import LAT, MEASURES, WINDOWS, cell, coarse
 from update_geos import SOURCE, Remote
 
 FIRMS = 'https://firms.modaps.eosdis.nasa.gov/data/country/zips/viirs-snpp_{}_all_countries.zip'
@@ -47,6 +48,7 @@ RECORDS = {
     ],
 }
 SECOND, OVER = RECORDS['second'][0][0], dt.date(2026, 1, 1)
+DROP, LOW = dt.date(2020, 4, 20), dt.date(2020, 5, 15)  # when Africa begins to drop in the first version, and when that is surely over
 FINE = 4  # steps in one µg/m³, in the file of single days, which then goes up to 8,000
 # The first and the last day of each record. Those of FIRMS come out in the course of the next year.
 SPANS = {'fires': (dt.date(2012, 1, 1), dt.date(2025, 12, 31)), 'particles': (dt.date(2018, 1, 1), dt.date(2026, 11, 30))}
@@ -115,6 +117,18 @@ def day_of_air(folder, job):
         days[number] = np.minimum(np.rint(coarse(np.mean(got, 0)) * FINE), 32000)
 
 
+def africa():
+    """The cells with that drop, which ends at the Red Sea."""
+    lat, lon = LAT[:, None], (np.arange(360) + 180) % 360 - 180
+    return (lat >= -36) & (lat <= 38) & (lon >= -19) & (lon <= 52) & ~((lat > 36) & (lon > 12)) & ~((lat > 12.5) & (lon > 43)) & ~((lat > 30) & (lon > 35))
+
+
+def nearby(days):
+    """For each month, which of the days are at most 45 days from its middle, in any year."""
+    when = np.array([day.timetuple().tm_yday for day in days])
+    return [np.abs((when - (number + .5) * 30.44 + 182.6) % 365.25 - 182.6) <= 45 for number in range(12)]
+
+
 def air(folder):
     """The whole record of PM2.5. What is only in the first version is made to look like the second: in each cell and time of year
     with the same mean, and with changes from day to day that are as large, both in the logarithm."""
@@ -126,19 +140,23 @@ def air(folder):
     missing = {day for day in every if new[(day - start).days, 0, 0] < 0}
     get('first', [day for day in every if day in missing or SECOND <= day < OVER and (day - SECOND).days % 4 == 1])
 
+    log = lambda days, some: np.log1p(days[some] / np.float32(FINE))
+    before, after = ([number for number, day in enumerate(every) if fits(day) and old[number, 0, 0] >= 0] for fits in (lambda day: day < DROP, lambda day: LOW <= day < SECOND))
+    high, low = (np.stack([log(old, np.array(some)[near]).mean(0) for near in nearby([every[number] for number in some])]) for some in (before, after))
+    drop = np.where(africa(), np.minimum(low - high, 0), 0)  # for each month
+
     here = [number for number in range(len(every)) if old[number, 0, 0] >= 0 and new[number, 0, 0] >= 0]
     month = np.array([every[number].month - 1 for number in here])
-    when = np.array([every[number].timetuple().tm_yday for number in here])
-    both = [np.log1p(days[here] / np.float32(FINE)) for days in (old, new)]
-    near = [np.abs((when - (number + .5) * 30.44 + 182.6) % 365.25 - 182.6) <= 45 for number in range(12)]
-    means = [np.stack([some[one].mean(0) for one in near]) for some in both]
+    both = [log(days, here) for days in (old, new)]
+    means = [np.stack([some[near].mean(0) for near in nearby([every[number] for number in here])]) for some in both]
     swings = [np.sqrt(np.mean((some - mean[month]) ** 2, 0)) for some, mean in zip(both, means)]
     swing = np.clip(swings[1] / swings[0], .4, 1.5)
     for number, day in enumerate(every):
         if day not in missing:
             whole[number] = new[number]
         elif old[number, 0, 0] >= 0:
-            value = means[1][day.month - 1] + (np.log1p(old[number] / np.float32(FINE)) - means[0][day.month - 1]) * swing
+            value = log(old, number) + (drop[day.month - 1] if day < DROP else 0)
+            value = means[1][day.month - 1] + (value - means[0][day.month - 1]) * swing
             whole[number] = np.clip(np.rint(np.expm1(value) * FINE), 0, 32000)
         else:
             print(f'nothing for {day}, so it is taken to be as the day before')

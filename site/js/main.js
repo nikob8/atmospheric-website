@@ -141,7 +141,10 @@ function start() {
     if (view.width < 700) { menu.show(false); $('card').focus({ preventScroll: true }); }
   }
 
-  /** Switch on the layer that an unusual event is about. If it is of a forecast, then the one that it was found in, at the hour when it is strongest. */
+  /**
+   * Switch on the layer that an unusual event is about. If it is of a forecast, then the one that it was found in, at the hour when it is strongest.
+   * Fires are small, so go close enough to see them around the circle.
+   */
   function reveal(event) {
     const { layer } = event.kind, box = $(`layer-${layer}`);
     if (layer === 'wind') weather.land('wind', '');
@@ -152,9 +155,11 @@ function start() {
       (used = weather.forecast).look(layer === 'air' ? 'geos-cf' : 'gfs', Date.parse(event.peak));
       timebar.refresh();
     }
-    if (view.width >= 700) return;
+    const wide = view.width >= 700, dist = layer === 'fires' ? Math.min(view.dist, 1 + view.focal * RAD / 180) : view.dist; // a degree is 180 pixels
+    if (wide && dist < view.dist) controls.bring(event, ($('card').getBoundingClientRect().right + view.width) / 2, view.height / 2, dist);
+    if (wide) return;
     card.show(null); // it leaves too little of the globe to see
-    controls.bring(event, view.width / 2, view.height / 2);
+    controls.bring(event, view.width / 2, view.height / 2, dist);
     canvas.focus({ preventScroll: true });
   }
 

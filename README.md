@@ -242,15 +242,17 @@ pressure, and `beyond()` in `tools/unusual.py` has the limits for each. Where mo
 - **Fires** are compared with what the satellite Suomi NPP saw since 2012: how many detections there were in a cell in 24 hours. The page has those of its two successors, which see about as many each, so the mean of the
   two counts. A cell needs over 100 more than normal, and more than there ever were around that date in it or the eight around it. So the fires that farmers light every year get no circle, and neither
   do gas flares. But a fire that does great harm in a few hours, or under thick smoke, can be too small on this count. Fires within 25 km of a volcano that NASA EONET has as active are called that.
-- **The air** is judged by its fine particles, PM2.5, as the mean of a day in the forecast of GEOS-CF. What was before is from NASA's own record with the same model: since 2023 of the version that the
-  page has, and from 2018 to 2022 of the one before, which was first made to look like it, by comparing the two on every fourth day that both have. A cell needs at least 35.5 µg/m³, from where the US call the air
+  The satellites pass at about 1:30 at night and in the afternoon, and what they saw arrives three or four hours later, so for some hours each day the count misses a pass. A fire that was found therefore stays for six hours.
+- **The air** is judged by its fine particles, PM2.5, as the mean of a day in the forecast of GEOS-CF. What was before is also from that model, not from measurements: since 2023 of the version that the
+  page has, and from 2018 to 2022 of the one before, which was first made to look like it, by comparing the two on every fourth day that both have, and in Africa also by bringing down what is before
+  a drop in April 2020 that only the model had. A cell needs at least 35.5 µg/m³, from where the US call the air
   unhealthy for sensitive people. The event is called smoke or dust if GEOS-FP has a lot of that in the sky there, and else just bad air. The forecast of GEOS-CF is as high as the record on average, up
   to four days ahead, so nothing is taken out.
 - **The news** is from GDELT, which reads news sites in many languages. A headline counts if it names a kind of weather, fires, bad air or a volcano and says that it is out of the ordinary, in English, Spanish, Portuguese, French, German
-  or Italian. Headlines go with the event of the forecast near the place that the article is about. Where at least six sites have one and there is no such event, they make a circle of their own. Next to a fire, bad air or a volcano that was found here, a headline only has to say that it does harm. The words are in
+  or Italian. Headlines go with the event of the forecast near the place that the article is about. Where at least six sites have one and there is no such event, they make a circle of their own. Next to a fire, bad air or a volcano that was found here, a headline only has to say that it does harm, but not that there is only a risk, or a trial. The words are in
   `tools/news.py`. Such a list of words makes mistakes: a headline can be about something else, or in the wrong place. GDELT said in December 2026 that one of its two addresses will no longer be kept up,
   so the program asks the other one first.
-- **When something fails**, what was known from the forecasts, the fires or the news stays for as long as it is true. The menu shows when the forecast was last looked at. After a day without one of them the
+- **When something fails**, what was known from the forecasts, the fires or the news stays for as long as it is true. The menu shows when the forecasts or the fires were last looked at. After a day without one of them the
   job fails, so that GitHub sends an e-mail, but the site is still published.
 
 Tried on 143 old forecasts from January 2025 to December 2026, corrected with only the forecasts of the other of the two years, and with that year left out of the records. An event is right if ERA5
@@ -264,9 +266,9 @@ then had weather beyond the record there too, within a day:
 
 So three to five days ahead, a circle means that something extreme is likely, not that a record will fall. Snow at four or five days is the least certain, with 41% beyond the record.
 
-The air was tried in the same way on 87 forecasts of GEOS-CF, from August 2025 to November 2026. 75 events would have had a circle, and NASA's record then had air worse than ever around that date there too in 98% of those one or two days
-ahead, 86% at three days and 67% at four. Fires are not a forecast. In the years before, the same rules find the fires of Greece in 2021 and 2023, Los Angeles and South Korea in 2025, and the smoke over New
-York in June 2023, but not the fire on Maui in 2023, because satellites saw too little of it. On about half of all days there would have been a circle for fires or bad air somewhere.
+The air was tried in the same way on 87 forecasts of GEOS-CF, from August 2025 to November 2026. 85 events would have had a circle, and the record of the model then had more than ever around that date there too for 98% of those one or two days
+ahead, 88% at three days and 68% at four. That says how well the model forecasts its own record. It was not compared with measurements. Fires are not a forecast. In the years before, the same rules find the fires of Greece in 2021 and 2023, Los Angeles and South Korea in 2025, and the smoke over New
+York in June 2023, but not the fire on Maui in 2023, because satellites saw too little of it. From 2023 to 2025 there would have been a circle for fires or bad air of the day itself somewhere on about 60% of all days.
 
 `tools/normals/` has all this in 16 MB, which is not part of the site. `tools/build_normals.py` and `tools/build_air_normals.py` make it, and should run once a year, with later dates in them, the first one also some months after a new
 version of GFS, because that makes other mistakes, and the second one when NASA has changed GEOS-CF. Of the site, the unusual events take up less than 0.2 MB.
@@ -336,7 +338,8 @@ the time, against 86% for that of GFS, and they find 39% of the freezing rain an
 - Unusual events: what is normal weather is made from ERA5, by [Hersbach et al. (2023)](https://doi.org/10.24381/cds.adbb2d47), Copernicus Climate Change Service (C3S) Climate Data Store,
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), accessed through [WeatherBench 2](https://weatherbench2.readthedocs.io/) and [ARCO-ERA5](https://github.com/google-research/arco-era5). It contains
   modified Copernicus Climate Change Service information, 2026. Neither the European Commission nor ECMWF is responsible for any use of it. What is normal for fires is
-  made from the yearly files of [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/country/), and for the air from the record of GEOS-CF, credited above. The volcanoes are from NASA EONET, which has them from the Smithsonian Institution. The headlines are found with the [GDELT Project](https://www.gdeltproject.org/),
+  made from the yearly files of [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/country/), and for the air from the record of GEOS-CF, credited above. The volcanoes are from NASA EONET, which has them from the
+  [Global Volcanism Program](https://volcano.si.edu/) of the Smithsonian Institution. The headlines are found with the [GDELT Project](https://www.gdeltproject.org/),
   which must be credited with a link, and belong to the sites that they lead to.
 - Clouds: made from NOAA's Global Mosaic of Geostationary Satellite Imagery, public domain, accessed from
   https://registry.opendata.aws/noaa-gmgsi, and from GFS. NOAA does not endorse this site.

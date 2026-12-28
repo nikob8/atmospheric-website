@@ -252,6 +252,7 @@ export class Forecast {
   look(id, time) {
     const model = this.models.find(model => model.id === id);
     if (model.weather) this.picked = model;
+    this.playing = false;
     this.asked = time;
     this.align();
     if (this.times.length && (model.weather ? model.able || this.weather !== model : model.usable)) this.go(this.nearest(time)); // or else align() does, once it is here
