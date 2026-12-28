@@ -9,8 +9,8 @@ Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website
 Every visit and every refresh opens the same way: the whole globe, turning slowly, with the clouds, the radar and the red circles. Of what
 somebody picked before, the browser keeps only the weather model and the levels, for when a weather layer is switched on.
 
-The Layers menu has six groups: Special events, Weather, Live, Aviation, Air and Map. One is open at a time, and the others say which of
-their layers are on, and which of those are hidden by another. Special events has what happens at a place, such as a storm, fires or a warning, and Live what radars, satellites and stations see now.
+The Layers menu has six groups: Special events, Weather, Live, Aviation, Fires and air, and Map. One is open at a time, and the others say which of
+their layers are on, and which of those are hidden by another. Special events has what happens at a place, such as a storm or a warning, and Live what radars, satellites and stations see now.
 
 To see it on your own computer, fetch the live files once and start a small web server, because
 browsers block modules opened from disk:
