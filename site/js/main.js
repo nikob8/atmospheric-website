@@ -286,6 +286,13 @@ function start() {
     return true;
   }
 
+  /** To the beginning of the forecast, or to its end. Without a forecast, or own: from the player of the radar, to that of the past hours. */
+  function leap(end, own) {
+    const { forecast } = weather, past = film();
+    if (ahead() && !own) visit(end ? forecast.last : forecast.first);
+    else if (past.ready) (used = past).go(past.times.at(end ? -1 : 0));
+  }
+
   const player = new Player(radar);
 
   /** What Space acts on: all that is running, or else the last one used. */
@@ -298,14 +305,11 @@ function start() {
     const foreign = /^(?!\p{Script=Latin})\p{L}$/u.test(e.key); // on a Cyrillic or Greek keyboard, take the Latin letter of the same key
     const letter = (foreign ? e.code.replace('Key', '') : e.key).toLowerCase();
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio' && !/^[mbe]$/.test(letter)) return; // the arrows pick a level or a model there
-    if (!e.repeat && ahead()) {
-      const { forecast } = weather;
-      if (letter === 'm' && forecast.choices) forecast.pick();
-      if (letter === 'b') visit(forecast.first);
-      if (letter === 'e') visit(forecast.last);
-    }
+    const own = radar.ready && $('past').contains(e.target); // the player's keys are for the radar alone
+    if (letter === 'm' && !e.repeat && ahead() && weather.forecast.choices) weather.forecast.pick();
+    if ((letter === 'b' || letter === 'e') && !e.repeat) leap(letter === 'e', own);
     const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (way && radar.ready && $('past').contains(e.target)) (used = radar).step(way); // the player's keys are for the radar alone
+    if (way && own) (used = radar).step(way);
     else if (way ? !step(way) : e.key !== ' ' || e.target.matches('button, summary, input:not([type=range]), a')) return; // Space presses those
     if (!way && !e.repeat) {
       const { on, what } = spaced();
@@ -388,7 +392,7 @@ function start() {
     line.classList.toggle('playing', clouds.held === null);
     const { what } = spaced();
     for (const [button, one, plays] of [[line, clouds, clouds.held === null], [$('past-play'), radar, radar.running], [$('time-play'), weather.forecast, weather.forecast.playing]]) {
-      const does = `${plays ? 'Pause' : 'Play'}${what.includes(one) ? ' (Space)' : ''}. The arrow keys go one step back or on${one === weather.forecast ? ', B to the beginning and E to the end' : ''}`;
+      const does = `${plays ? 'Pause' : 'Play'}${what.includes(one) ? ' (Space)' : ''}. The arrow keys go one step back or on${one === weather.forecast || !ahead() ? ', B to the beginning and E to the end' : ''}`;
       if (button.title !== does) button.title = does;
     }
     if (shifted) measure();

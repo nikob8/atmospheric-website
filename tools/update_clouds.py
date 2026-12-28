@@ -24,7 +24,8 @@ clouds-past.json
                 to five hours before, oldest first, on the same map. updated is
                 that of the clouds.json it belongs to. flow is how the clouds move
                 from this picture to the next one, or from the last one to that in
-                clouds.json, so that the page can fill in the time between. It is a
+                clouds.json, so that the page can fill in the time between, and
+                carry the clouds on for the radar, which is newer. It is a
                 lossless WebP image, in which red less 128, times reach, is how far
                 they go east, as a share of the width of the picture. Green is the
                 same for how far they go south, as a share of its height.
