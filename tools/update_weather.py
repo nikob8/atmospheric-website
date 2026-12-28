@@ -73,6 +73,7 @@ SOURCES = (  # two public copies of NOAA's files, laid out the same way
 )
 FILE = 'gfs.{0:%Y%m%d}/{0:%H}/atmos/gfs.t{0:%H}z.pgrb2.0p25.f{1:03d}'
 HOURS = range(3, 133, 3)  # a run is at least 3 hours old when it arrives, and this leaves 5 days after the next is due
+PATIENCE = 200  # seconds after the start of a run, from which on no more of those hours are fetched. The job has a limit, and can do without them
 HOURLY = 120  # up to there GFS has every hour, which the stations show
 WIDTH, HEIGHT = 1440, 721  # a quarter of a degree
 # Pressures in hPa, which is the same as mb, each with its height in the tropics. That is where counting starts,
@@ -372,8 +373,10 @@ def make(source, run, hour, folder):
     )
 
 
-def make_stations(source, run, folder, hour):
-    """The same for an hour that has no maps, but only the stations."""
+def make_stations(source, run, folder, until, hour):
+    """The same for an hour that has no maps, but only the stations. until: when to begin no more, on the clock of time.monotonic()."""
+    if time.monotonic() > until:
+        return
     try:
         values = load(source, run, hour, NEAR)
     except (OSError, ValueError, http.client.HTTPException) as error:  # it will be made from the hours before and after
@@ -398,13 +401,14 @@ def files(hours=HOURS):
 
 def build(source, run, folder):
     """Make every file of a run in a folder, and return its index."""
+    until = time.monotonic() + PATIENCE
     station_forecast.prepare(folder)
     with concurrent.futures.ProcessPoolExecutor() as pool:
         jobs = [pool.submit(make, source, run, hour, folder) for hour in HOURS]
         try:
             found = [job.result() for job in jobs]
             more = [hour for hour in station_forecast.span(HOURS) if hour < HOURLY and hour not in HOURS]
-            for work, items in (functools.partial(moves, folder), itertools.pairwise(HOURS)), (functools.partial(make_stations, source, run, folder), more):
+            for work, items in (functools.partial(moves, folder), itertools.pairwise(HOURS)), (functools.partial(make_stations, source, run, folder, until), more):
                 list(pool.map(work, items))
         except Exception:
             pool.shutdown(cancel_futures=True)

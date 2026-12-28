@@ -60,12 +60,18 @@ export class StationForecast extends StationMap {
     return shown;
   }
 
-  /** What the model has at a station, or null when it is not one of its stations. table: another than that for now. */
+  /** From which model that is, and for when. */
+  get when() {
+    const { time } = this.weather.forecast.shown, { model } = this.now.table;
+    return `${model.name} ${until(time, !model.made('stations', time))}`;
+  }
+
+  /** What the model has at a station, or null when it has nothing there. table: another than that for now. */
   look({ id, name, state, country, lon, lat }, table = this.now.table) {
     const i = index(this.now.sites).get(id);
     if (i === undefined) return null;
     const s = read(table, i);
-    return { id, name, state, country, lon, lat, ...s, sign: sign(s.weather) };
+    return s.temperature === null ? null : { id, name, state, country, lon, lat, ...s, sign: sign(s.weather) };
   }
 
   /** For the card of what a station reports: the same by the model, for the time that is showing. */
@@ -74,29 +80,34 @@ export class StationForecast extends StationMap {
     return s ? lines(s, CLEAR) : [];
   }
 
-  /** For the card, or null when there is none. more: what else to say about the weather there. */
-  about({ id }, more = []) {
+  /** For the card, or null when there is none. */
+  about({ id }) {
     const station = this.visible() && this.stations.all.find(s => s.id === id), s = station && this.look(station);
     if (!s) return null;
-    const { time } = this.weather.forecast.shown, { table, sites } = this.now, { model } = table;
+    const { time } = this.weather.forecast.shown, { sites } = this.now, { rows, coming } = this.hours(station, time);
     const official = sites.whole[4 * sites.width + index(sites).get(id)] === 1, text = metar(id, time, s);
     return {
       title: called(s),
-      lines: [`${where(s)}. ${model.name} ${until(time, !model.made('stations', time))}`, ...lines(s, CLEAR), ...more, ...this.reported(station, time), `As a METAR: ${text}`],
-      hours: this.hours(station, time),
+      lines: [`${where(s)}. ${this.when}`, ...lines(s, CLEAR)],
+      hours: rows, coming,
+      rest: [`As a METAR: ${text}`, ...this.reported(station, time)],
       link: official ? { text: 'Official airport forecast (TAF)', url: `https://aviationweather.gov/data/taf/?ids=${id}` } : { text: 'Reports of this station', url: `https://aviationweather.gov/data/metar/?ids=${id}&hours=24&decoded=1` },
     };
   }
 
-  /** The hours after that, as rows of words: the hour, the temperature, the wind, and the weather or else the sky. */
+  /** The hours after that: { rows, coming }. Each row is words: the hour, the temperature, the wind, and the weather or else the sky. Those that have yet to arrive have their place already. */
   hours(station, time) {
-    return Array.from({ length: AHEAD }, (_, i) => i + 1).map(n => ({ n, table: this.weather.forecast.after(n) })).filter(({ table }) => table).map(({ n, table }) => {
-      const { temperature, speed, direction, gust, weather, cover } = this.look(station, table);
+    const tables = Array.from({ length: AHEAD }, (_, i) => this.weather.forecast.after(i + 1)).filter(table => table !== undefined);
+    const rows = tables.map((table, i) => {
+      const hour = `${two(new Date(time + (i + 1) * HOUR).getUTCHours())}:00`, s = table && this.look(station, table);
+      if (!s) return [hour, '…', '', ''];
+      const { temperature, speed, direction, gust, weather, cover } = s;
       return [
-        `${two(new Date(time + n * HOUR).getUTCHours())}:00`, `${temperature} °C`.replace('-', '−'),
+        hour, `${temperature} °C`.replace('-', '−'),
         speed ? `${COMPASS[Math.round(direction / 45) % 8]} ${speed}${gust ? `, gusts ${gust}` : ''} kt` : 'No wind', words(weather) || (SKY[cover] ?? 'Dry'), // without clouds in the model
       ];
     });
+    return { rows, coming: tables.includes(null) };
   }
 
   /** What the station itself reported around that time, in a line to compare, if it is not longer ago. */
@@ -110,6 +121,6 @@ export class StationForecast extends StationMap {
     const { layers: { metar }, forecast } = this.weather;
     if (!metar.on) return '';
     const missing = forecast.weather.index && !forecast.weather.index.fields.stations || this.stations.feed.failed && !this.stations.all.length;
-    return `What the model has at the weather stations, in lilac, hour by hour. Tap one for the hours that follow. Fog and thunderstorms are not in it. ${missing ? 'Not available right now' : this.hidden ? 'Hidden for now, while Weather stations shows the reports' : ''}`;
+    return `What the model has at the weather stations, in lilac, hour by hour, and at more of them as you zoom in. Tap one for the hours that follow. Fog and thunderstorms are not in it. ${missing ? 'Not available right now' : this.hidden ? 'Hidden for now, while Weather stations shows the reports' : ''}`;
   }
 }

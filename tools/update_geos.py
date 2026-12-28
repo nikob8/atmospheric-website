@@ -6,7 +6,7 @@
 
 Needs no keys. The two models are GEOS-FP, which starts anew at 00 and 12 UTC and arrives 9 to 15 hours later, and
 GEOS-CF, which starts at 09 UTC and arrives 11 hours later. Each has its own folder, geos-fp and geos-cf, which stays
-as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is 1.1 or 1.3 GB to
+as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is 1.2 or 1.5 GB to
 download for GEOS-FP and 230 MB for GEOS-CF, of files that are a hundred times as large: only the fields below are read.
 
 <model>/index.json

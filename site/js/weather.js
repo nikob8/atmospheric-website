@@ -57,6 +57,8 @@ export class Weather {
   measured = false; // whether the monitors of the air show, which need the key and the picker of the air layer
 
   /** changed() asks for a new frame; turned() says that the weather at a place may be another now. */
+  figures = { visible: () => this.visible(), paint: (...all) => this.count(...all) };
+
   constructor(changed, turned) {
     Object.assign(this, { changed, turned });
     this.forecast = new Forecast(changed, turned);
@@ -396,10 +398,16 @@ export class Weather {
     return found;
   }
 
+  /** The highs and lows. They matter most, so they are painted before the weather stations. */
   paint(pen, view, taken) {
-    const { pressure, thickness, height } = this.written;
     pen.textAlign = 'center';
-    if (pressure) this.mark(pen, view, taken); // first, because these matter most
+    if (this.written.pressure) this.mark(pen, view, taken);
+  }
+
+  /** The numbers on the lines, for which there is another place on the line. They are painted after the stations. */
+  count(pen, view, taken) {
+    const { thickness, height } = this.written;
+    pen.textAlign = 'center';
     pen.font = FONT(13);
     if (thickness) this.number(pen, view, taken, this.numbers(view, thickness, 120), FREEZING);
     if (height) {

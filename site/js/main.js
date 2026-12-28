@@ -28,7 +28,7 @@ import { Watches } from './watches.js';
 import { Weather } from './weather.js';
 
 const $ = id => document.getElementById(id);
-const RAD = Math.PI / 180;
+const RAD = Math.PI / 180, HOUR = 3600000;
 const COARSE = matchMedia('(pointer: coarse)').matches; // fingers
 const AT_STATION = ['temperature', 'falls', 'wind', 'pressure']; // of the weather by the model, what a card about a station has already
 
@@ -55,7 +55,7 @@ function start() {
   const changed = () => { stale = true; again(); };
   const arrived = () => { menu?.refresh(); card.refresh(); forget(); changed(); };
   /** A place where there was nothing must not open a card by itself later. Weather or the radar may still have to arrive. */
-  const forget = () => { if (!weather.on && !radar.awaited && $('card').hidden) card.show(null); };
+  const forget = () => { if (!Object.entries(weather.layers).some(([id, { on }]) => on && id !== 'metar') && !radar.awaited && $('card').hidden) card.show(null); };
 
   const overlay = new Overlay($('names'));
   const outlines = new Outlines(changed), grid = new Grid(), daylight = new Daylight(), names = new Names(overlay.pen, changed);
@@ -92,15 +92,16 @@ function start() {
     let gone = false; // once the station is hidden, its card does not come back with it
     const place = [stations, expected].includes(layer);
     return () => {
-      const now = place ? [stations, expected].find(layer => layer.visible()) : layer, model = place ? expected.lines(station) : []; // the same by the model, if that is on
-      const more = weather.lines(station, layer === monitors ? ['air'] : model.length ? AT_STATION : []), when = more.pop() ?? (model.length ? weather.when : '');
-      const said = !gone && now?.about(station, more);
+      const now = place ? [stations, expected].find(layer => layer.visible()) : layer, said = !gone && now?.about(station);
       gone = !said;
       if (gone) return null;
+      const model = place ? expected.lines(station) : []; // the same by the model, if that is on
+      const more = weather.lines(station, layer === monitors ? ['air'] : model.length ? AT_STATION : []), when = more.pop(), same = model.length && when === expected.when;
       const alert = describe([...warnings.at(station, tapped), ...watches.at(station), ...sigmets.at(station)]);
-      const echo = onRadar(radar.about(station)), rest = [...echo, ...when && now !== expected ? [`${when}:`, ...model, ...more] : []]; // said first, or it could be taken for what the station reports
-      if (alert?.urgent) return { ...alert, lines: [...alert.lines, `${said.title}:`, ...said.lines, ...rest] };
-      return { ...said, lines: [...alert ? [`${alert.title}${alert.also ? `, ${alert.also}` : ''}. ${alert.when}`] : [], ...said.lines, ...rest] };
+      const echo = onRadar(radar.about(station)), others = !when || same ? more : [`${when}:`, ...more]; // says first what it is, or it could be taken for what the station reports
+      const rest = now !== expected ? [...echo, ...model.length ? [`${expected.when}:`, ...model] : [], ...others] : same ? [...others, ...said.rest, ...echo] : [...said.rest, ...echo, ...others];
+      if (alert?.urgent) return { ...alert, lines: [...alert.lines, `${said.title}:`, ...said.lines], hours: said.hours, coming: said.coming, rest };
+      return { ...said, lines: [...alert ? [`${alert.title}${alert.also ? `, ${alert.also}` : ''}. ${alert.when}`] : [], ...said.lines], rest };
     };
   };
   let moving = 0;
@@ -222,14 +223,14 @@ function start() {
       forecast('upper', 'Height, vorticity and wind', () => `${aloft('upper')}. Height lines blue up to ${weather.cold / 10} dam, red above`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
       forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
       forecast('thickness', 'Thickness', '1000 to 500 mb, in dam. Blue up to 540, red above', { not: ['upper'], with: ['pressure'] }),
-      { id: 'metar', name: 'Forecast METAR', note: () => expected.note, hidden: () => expected.hidden, key: FORECAST_KEY, on: false, set: on => { weather.set('metar', on); stations.lend(on); timebar.refresh(); card.refresh(); } },
+      { id: 'metar', name: 'Forecast METAR', note: () => expected.note, hidden: () => expected.hidden, key: FORECAST_KEY, on: false, set: on => { weather.set('metar', on); stations.lend(on); arrange(); timebar.refresh(); card.refresh(); } },
     ] },
     { name: 'Live', layers: [
       { id: 'radar', name: 'Radar', note: () => radar.note, hidden: () => radar.hidden, on: true, set: on => { radar.on = on; card.refresh(); }, not: ['temperature', 'precipitation', 'wind', 'upper'] },
       { id: 'radarfilm', of: 'radar', name: 'Radar loop', note: () => radar.filmNote, on: true, set: on => { radar.moving = on; } },
       { id: 'clouds', name: 'Clouds', note: () => clouds.note, hidden: () => clouds.hidden, on: true, set: on => { clouds.on = on; } },
       { id: 'cloudfilm', of: 'clouds', name: 'Moving clouds', note: () => clouds.filmNote, on: !matchMedia('(prefers-reduced-motion: reduce)').matches, set: on => { clouds.moving = on; } },
-      { id: 'stations', name: 'Weather stations', note: () => stations.note, hidden: () => stations.hidden, key: STATION_KEY, on: false, set: on => { stations.on = on; card.refresh(); } },
+      { id: 'stations', name: 'Weather stations', note: () => stations.note, hidden: () => stations.hidden, key: STATION_KEY, on: false, set: on => { stations.on = on; arrange(); card.refresh(); } },
     ] },
     { name: 'Aviation', note: () => 'Not for planning a flight', layers: [
       forecast('turbulence', 'Turbulence', () => `${weather.where('turbulence')}. That in thunderstorms is not included. ${weather.forecast.note(`turbulence${weather.layers.turbulence.level}`)}`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'haze', 'air', 'monitors'], with: ['reports'] }),
@@ -347,9 +348,22 @@ function start() {
   }
 
   /** Whether weather of another time is on the globe, and not only switched on: it may not have arrived. */
-  const elsewhen = (time, hours = 2) => (expected.ready || weather.group.children.some(mesh => mesh.visible)) && Math.abs(weather.forecast.shown.time - time) > hours * 3600000;
+  const elsewhen = time => (expected.ready || weather.group.children.some(mesh => mesh.visible)) && Math.abs(weather.forecast.shown.time - time) > 2 * HOUR;
   /** Whether that is over what the Earth looks like at some time, or weather colours are, which have drawing order 2. */
   const covered = time => weather.group.children.some(mesh => mesh.visible && mesh.renderOrder === 2) || elsewhen(time);
+
+  /**
+   * What stations, monitors and pilots report is over the colours of the weather now, to compare, and hidden with those of another time. With the forecast for the stations on
+   * too, the reports are for now, which is what the time bar calls so, and the forecast is for all other hours. Returns whether anything has changed.
+   */
+  function arrange() {
+    if (!menu) return false;
+    const away = elsewhen(Date.now()), late = (Date.now() - (weather.forecast.shown?.time ?? 0)) / HOUR, now = late >= -.5 && late <= .6; // the weather of the next hour takes a moment to arrive
+    const reporting = [stations, reports, monitors, expected], hidden = [expected.ready ? !now : away, away, away, expected.ready && now && stations.shown && stations.list.length > 0];
+    if (reporting.every((layer, i) => layer.hidden === hidden[i])) return false;
+    reporting.forEach((layer, i) => { layer.hidden = hidden[i]; });
+    return true;
+  }
 
   let ratio = 1, controlBoxes = [];
   /** Where the controls are, so that names keep clear of them. */
@@ -384,17 +398,12 @@ function start() {
       clouds.paused = radar.visible && !radar.filming;
       if (layer.hidden !== before) { menu.refresh(); card.refresh(); }
     }
-    // What stations, monitors and pilots report is over the colours of the weather now, to compare. With the forecast for the stations on too, the reports are for now, and the
-    // forecast is for all other hours.
-    const away = elsewhen(Date.now()), hidden = [elsewhen(Date.now(), expected.ready ? .6 : 2), away, away, expected.ready && stations.shown && stations.list.length > 0 && !elsewhen(Date.now(), .6)];
-    const reporting = [stations, reports, monitors, expected];
-    if (reporting.some((layer, i) => layer.hidden !== hidden[i])) {
-      reporting.forEach((layer, i) => { layer.hidden = hidden[i]; });
+    if (arrange()) {
       stale = true;
       menu.refresh();
       card.refresh();
     }
-    if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, sigmets, stations, expected, reports, monitors, names, monitors.numbers]); }
+    if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, sigmets, stations, expected, weather.figures, reports, monitors, names, monitors.numbers]); }
     renderer.render(scene, camera);
     if (outlines.ready) $('message').textContent = '';
     const words = read();

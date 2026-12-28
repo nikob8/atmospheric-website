@@ -22,7 +22,7 @@ export const APART = 30; // how different they are, on the same scale, when all 
 export const NONE = 100; // the byte for no precipitation, for drawing. There must be room below, because sharpening makes a dry point next to a cloudburst less than that
 const LINES = /^(pressure|height|thickness)/; // calmer without raising their peaks
 const TABLES = ['stations', 'sites']; // for weather stations, and not maps
-const NEXT = [-1, 1, 2, 3, 4, 5, 6]; // the hours around the wanted one to have ready for the stations, whose tables are small. The card shows those that follow
+const NEXT = [-1, 1, 2, 3, 4, 5, 6, 7]; // the hours around the wanted one to have ready for the stations, whose tables are small. The card shows six of them, also after one step on
 
 // The models. id: the folder of their files, which tools/update_weather.py, update_aigfs.py, update_geos.py and update_aviation.py make and describe. kinds: the
 // fields that only they have. weather: whether they have all the others too, so that the reader can pick one of these models.
@@ -491,10 +491,15 @@ export class Forecast {
     this.turned();
   }
 
-  /** What the stations have so many hours after the time that is showing: a Table, or null while it is not here. */
+  /**
+   * What the stations have so many hours after the time that is showing, by the model and in the run that are showing, because its stations may be others in the next:
+   * a Table, null while it is not here, or false when it cannot be had for now. undefined is after the end.
+   */
   after(hours) {
-    const { from } = this.shown?.fields.stations ?? {}, table = from && this.moment('stations', this.shown.time + hours * HOUR)?.from;
-    return table?.model === from?.model && table?.run === from?.run && table || null; // or else its stations may be others
+    const { model, run } = this.shown.fields.stations.from, { index } = model, time = this.shown.time + hours * HOUR;
+    if (time > this.times[this.last]) return undefined;
+    const table = run === index.folder && this.cache.get(`${model.id}/${run}/stations-${(time - Date.parse(index.updated)) / HOUR}`);
+    return table instanceof Table ? table : table?.failed ? false : null;
   }
 
   /** The highs and lows at a time. */
@@ -519,8 +524,8 @@ export class Forecast {
   /** Whether a kind is showing, from the right model, or cannot be for now. */
   settled(kind) { return !this.shown || this.shown.fields[kind]?.from.model === this.owner(kind) || this.broken(kind, this.times[this.wanted]); }
 
-  /** The names of the models that what is showing is from. After another one was picked, that takes a moment to change. */
-  get names() { return [...new Set(this.models.filter(model => Object.values(this.shown?.fields ?? {}).some(moment => moment?.from.model === model)).map(({ name }) => name))]; }
+  /** The names of the models that the maps that are showing are from. After another one was picked, that takes a moment to change. */
+  get names() { return [...new Set(this.models.filter(model => Object.entries(this.shown?.fields ?? {}).some(([kind, moment]) => !TABLES.includes(kind) && moment?.from.model === model)).map(({ name }) => name))]; }
 
   /**
    * The two Moments to draw for a kind, and how far the first has turned into the second. Or null. While time goes on from one map

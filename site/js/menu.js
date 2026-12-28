@@ -146,7 +146,8 @@ export class Card {
   /**
    * ask: a function that returns { title, lines, link }, or null when there is nothing (more) to say. Or null, to close. It may
    * also have timing, { stage, name, text }, to say first whether it is now, coming or over, links, a list of { text, by, at, url } to
-   * read more, hours, a list of rows of words that go in columns, and action, { text, go }, for a button.
+   * read more, hours, a list of rows of words that go in columns, with rest, the lines after those, and coming, whether some of them have
+   * yet to arrive, and action, { text, go }, for a button.
    */
   show(ask) {
     this.ask = ask;
@@ -178,12 +179,13 @@ export class Card {
     if (!about && $('card').hidden) return;
     this.shown = key;
     $('card').hidden = !about;
+    $('card').setAttribute('aria-busy', !!about?.coming); // or it would be read aloud again with each hour that arrives
     if (about) {
       $('card-title').textContent = about.title;
       const safe = about.link?.url.startsWith('https://');
       const time = about.timing && make('p', '', { className: `timing ${about.timing.stage}` });
       time?.append(make('b', about.timing.name), ` ${about.timing.text}`);
-      $('card-lines').replaceChildren(...time ? [time] : [], ...about.lines.map(line => make('p', line)), ...this.table(about.hours), ...read.map(({ text, by, at, url }) => {
+      $('card-lines').replaceChildren(...time ? [time] : [], ...about.lines.map(line => make('p', line)), ...this.table(about.hours), ...(about.rest ?? []).map(line => make('p', line)), ...read.map(({ text, by, at, url }) => {
         const item = make('p', '', { className: 'news' }), age = make('small', `${by}, ${ago(at)}`);
         age.setAttribute('aria-live', 'off'); // it changes every minute
         item.append(make('a', text, { href: url, target: '_blank', rel: 'noopener' }), age);
