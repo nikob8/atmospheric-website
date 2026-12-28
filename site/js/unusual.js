@@ -48,8 +48,8 @@ const KINDS = {
   smoke: { ...foul, name: 'Unusually thick smoke', short: 'Smoke' },
   dust: { ...foul, name: 'Unusually thick dust', short: 'Dust' },
   air: { ...foul, name: 'Unusually bad air', short: 'Bad air' },
-  storm: { short: 'Storm' },
-  flood: { short: 'Flooding' },
+  storm: { short: 'Storm', layer: 'precipitation' },
+  flood: { short: 'Flooding', layer: 'precipitation' },
   tornado: { short: 'Tornado' },
   drought: { short: 'Drought' },
   fog: { short: 'Thick fog' },
@@ -186,8 +186,8 @@ export class Unusual {
   }
 
   describe(event, show) {
-    const { kind, name, day, value, normal, record, year, since, rate, depth, alert, link, did = [], also = [], models = [], checked = [], reports, news = [] } = event, over = stage(event) === OVER, lines = [], peak = Date.parse(event.peak) - Date.now();
-    const live = kind.layer === 'fires' && !over, quake = kind === KINDS.quake, often = rate < 1.5 ? 'one' : (rate < 20 ? round(rate) : rate < 200 ? round(rate / 10) * 10 : round(rate / 100) * 100).toLocaleString('en');
+    const { kind, name, day, value, normal, record, year, since, rate, depth, alert, link, did = [], also = [], models = [], checked = [], reports, news = [] } = event, over = stage(event) === OVER, lines = [];
+    const quake = kind === KINDS.quake, often = rate < 1.5 ? 'one' : (rate < 20 ? round(rate) : rate < 200 ? round(rate / 10) * 10 : round(rate / 100) * 100).toLocaleString('en');
     if (value === undefined) {
       lines.push(`${reports} news sites ${over ? 'reported' : 'report'} it`);
       if (kind.place) lines.push(kind.place);
@@ -204,12 +204,14 @@ export class Unusual {
     }
     const effects = did.filter((what, i) => DID[what] && !(cause(event) && i === 0)).map(what => DID[what].about);
     if (effects.length) lines.push(`In the news there: ${list(effects)}`);
-    // Bad air is that of a whole day, so it is still worth a look after its worst hour.
+    // What peaks before the time bar begins or after it ends can still be seen there, at the first or the last hour that it has.
+    const action = show && kind.layer && !over;
+    if (action && Date.parse(event.peak) - Date.now() > AHEAD) lines.push('The time bar does not reach the peak yet, only the hours before it');
     return {
       title: this.title(event), timing: timing(event), lines,
       links: news.map(({ title, site, url, at }) => ({ text: title, by: site, at: new Date(at), url })),
       link: link && { text: 'Report of GDACS', url: link },
-      action: show && kind.layer && !over && (live || peak > (kind.layer === 'air' ? -DAY : -HOUR) && peak < AHEAD) ? { text: kind.action ?? 'Show it in the forecast', go: () => show(event) } : null,
+      action: action ? { text: kind.action ?? (value === undefined ? 'Show the forecast there' : 'Show it in the forecast'), go: () => show(event) } : null,
     };
   }
 }

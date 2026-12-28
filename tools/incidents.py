@@ -75,7 +75,7 @@ STRANGE = {
     ),
     'sinkhole': (
         (rf"sinkholes?|erdfall|socav[oó]n(?:es)?|crateras?|(?:{PIT})\b(?=.*\b(?:{STREET})\b)|(?:{STREET})\b.*\b(?:{PIT})",),
-        r"budget|taxpayers?|water (?:main|pipe)|burst pipe|hydrant|sewer|golf|council|senator|president|charity|raises|debt|deficit|fiscal|financial|repairs? (?:complete|finished|begins?)|miliardi|milioni|conti|bilanci\w*|casse|sanità|millones|milhões|virgen|santuario|carnaval|mineros|minas?|lua|marte|russ[ao]|megapetardo|"
+        r"budget|taxpayers?|water (?:main|pipe)|burst pipe|hydrant|sewer|tuber[ií]as?|fuga de agua|tubula(?:ção|ções)|adutora|tubatur[ae]|canalisation|(?:wasser)?rohrbruch|golf|council|senator|president|charity|raises|debt|deficit|fiscal|financial|repairs? (?:complete|finished|begins?)|miliardi|milioni|conti|bilanci\w*|casse|sanità|millones|milhões|virgen|santuario|carnaval|mineros|minas?|lua|marte|russ[ao]|megapetardo|"
         r"meteorit\w*|asteroide|no es un",
     ),
 }
