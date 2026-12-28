@@ -1,18 +1,18 @@
-// Unusual events: places where the forecast of the weather or the air goes beyond what has been there at this time of year, where
-// satellites see more fires than ever around the date, and where many news sites say that something out of the ordinary is
-// going on. Each has a red circle with rings that spread from it, and a card. tools/update_unusual.py finds them, and
-// describes its file.
+// Unusual events: places where the weather or the air goes beyond what has been there at this time of year, where satellites see more
+// fires than ever around the date, strong earthquakes, and where many news sites say that something out of the ordinary is going on.
+// Those of now have a red circle with rings that spread from it, those that are forecast a hollow one, and those of the last three weeks
+// a small pale dot. Each has a card. tools/update_unusual.py finds them, and describes its file.
 
 import { Group } from 'three';
 import { Feed, clock } from './feed.js';
 import { AHEAD } from './forecast.js';
-import { nearest } from './overlay.js';
+import { nearby } from './overlay.js';
 import { REACH, pulseMaterial, pulseMesh } from './pulses.js';
 import { toVector } from './view.js';
 
 const RAD = Math.PI / 180, HOUR = 3600000, DAY = 24 * HOUR;
 const KMH = 3.6, MPH = 2.23694, INCH = 25.4;
-const ROWS = 6; // in the menu
+const ROWS = 6, PAST_ROWS = 8; // in the menu
 const SOON = 1.5 * DAY; // what begins later than this stands out less
 
 const tidy = text => text.replaceAll('-', '−').replaceAll(' ', '\u00a0'); // a number stays on one line with its unit
@@ -29,7 +29,7 @@ const verdict = x => x < 55.5 ? 'unhealthy for sensitive people' : x < 125.5 ? '
 const heat = { than: 'More than ever', most: 'most', layer: 'fires', value: (x, normal) => `About ${count(x)} hot spots seen by each satellite all around there. ${count(normal) === '0' ? 'None' : `About ${count(normal)}`} would be normal`, record: count };
 const foul = {
   than: 'More than the model ever had', most: 'most', layer: 'air', record: particles,
-  value: (x, normal, day) => `NASA’s model has about ${particles(x)} of fine particles all around there ${day ? `on ${day}, the worst day` : 'for a day'}. That is ${verdict(x)}. Normal is ${particles(normal)}`,
+  value: (x, normal, day, over) => `NASA’s model ${over ? 'had' : 'has'} about ${particles(x)} of fine particles all around there ${day ? `on ${day}, the worst day` : 'for a day'}. That is ${verdict(x)}. Normal is ${particles(normal)}`,
 };
 
 // The kinds. name: for what the forecast shows, and short: for the menu, and for what only the news says. than: how it
@@ -50,22 +50,66 @@ const KINDS = {
   air: { ...foul, name: 'Unusually bad air', short: 'Bad air' },
   storm: { short: 'Storm' },
   flood: { short: 'Flooding' },
+  tornado: { short: 'Tornado' },
   drought: { short: 'Drought' },
+  fog: { short: 'Thick fog' },
+  slide: { short: 'Landslide' },
+  quake: { name: 'Strong earthquake', short: 'Earthquake', value: x => `Magnitude ${x.toFixed(1)}` },
+  gas: { short: 'Gas leak or explosion' },
+  sinkhole: { short: 'Sinkhole' },
+  turbulence: { short: 'Plane in turbulence', place: 'The circle is where most articles place it, often where the flight started or was going to, and not where it happened' },
+  whales: { short: 'Unusual whale or dolphin event' },
+  sharks: { short: 'Unusual shark event' },
+  fish: { short: 'Unusual sea life event' },
+  jellyfish: { short: 'Unusual jellyfish event' },
+  turtles: { short: 'Unusual turtle event' },
+  seals: { short: 'Unusual seal or manatee event' },
+  birds: { short: 'Unusual bird event' },
+  insects: { short: 'Unusual insect event' },
+  animals: { short: 'Unusual animal event' },
 };
+// What the weather did, by the headlines. If that is what most of them are about, it is in the title, with the weather that did it.
+const DID = {
+  power: { title: 'Power cuts from', about: 'power cuts' },
+  travel: { title: 'Travel disrupted by', about: 'flights, trains or roads stopped' },
+  crash: { title: 'Accident in', about: 'accidents' },
+};
+const BY = { heat: 'heat', cold: 'cold', snow: 'snow', rain: 'heavy rain', flood: 'flooding', wind: 'strong wind', storm: 'a storm', tornado: 'a tornado', fog: 'fog' };
 
 const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const list = words => words.length < 2 ? words.join() : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
 
-/** Today, 29 Dec, or 29 Dec to 1 Jan. The days are those of UTC, and until is when the last one ends. */
-function days({ from, until }) {
-  const first = date.format(from), last = date.format(until - 1);
-  return from <= Date.now() ? date.format(Date.now()) === last ? 'Today' : `Now, until ${last}` : first === last ? first : `${first} to ${last}`;
+/** Of a moment: how many days it is from today, by the calendar of UTC. */
+const ahead = when => Math.floor(when / DAY) - Math.floor(Date.now() / DAY);
+const from = days => days < 1 ? 'later today' : days < 2 ? 'tomorrow' : `in ${days} days`;
+const since = days => days < 1 ? 'today' : days < 2 ? 'yesterday' : days < 14 ? `${days} days ago` : `${Math.round(days / 7)} weeks ago`;
+
+const NOW = 0, COMING = 1, OVER = 2;
+// Where it was, for a title. The articles hardly ever say where a plane was when it shook.
+const place = event => event.kind === KINDS.turbulence ? '' : ` ${event.where}`;
+const stage = event => event.until <= Date.now() ? OVER : event.from > Date.now() ? COMING : NOW;
+
+/** The last moment of an event. The day of an earthquake is only that of the quake itself, and not of the 24 hours that it stays new. */
+const end = event => event.kind === KINDS.quake ? event.from : event.until - 1;
+
+/** When an event is, in words: { stage, name, text }. The days are those of UTC, and until is when the last one ends. */
+function timing(event) {
+  const first = date.format(event.from), last = date.format(end(event)), days = first === last ? first : `${first.slice(-3) === last.slice(-3) ? parseInt(first) : first} to ${last}`, now = stage(event);
+  if (now === OVER) return { stage: 'over', name: 'Past', text: `${since(-ahead(end(event)))}, ${days}` };
+  if (now === COMING) return { stage: 'coming', name: 'Forecast', text: `${from(ahead(event.from))}, ${days}` };
+  const peak = Date.parse(event.peak), counted = event.kind.layer === 'fires' && peak < Date.now() - 3 * HOUR; // it was not counted again since
+  return { stage: 'now', name: 'Now', text: event.value === undefined ? 'in the news' : counted ? `in the 24 hours up to ${clock(peak)}` : event.kind === KINDS.quake || event.kind.layer === 'fires' ? 'in the last 24 hours' : ahead(end(event)) < 1 ? 'today' : `until ${last}` };
 }
+
+/** What the weather was that cut the power and so on, if that is what most headlines are about. */
+const cause = ({ kind, led, did = [] }) => led && DID[did[0]] && BY[Object.keys(BY).find(name => KINDS[name] === kind)];
 
 export class Unusual {
   group = new Group();
   all = [];
-  list = [];
+  list = []; // those of now and the next days
+  past = [];
+  old = true; // whether to show those too
 
   constructor(changed) {
     this.calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -76,22 +120,27 @@ export class Unusual {
 
   set on(on) { this.group.visible = this.feed.on = on; }
 
-  take({ events, since }) { // an older file has since only once, for all events
-    this.all = events.map(event => ({ since, ...event, lon: event.at[0] * RAD, lat: event.at[1] * RAD, from: Date.parse(event.from), until: Date.parse(event.until), kind: KINDS[event.kind] })).filter(({ kind }) => kind);
+  set over(on) { this.old = on; this.draw(); }
+
+  take({ events, past = [], since }) { // an older file has since only once, for all events, and nothing that is over
+    this.all = [...events, ...past].map(event => ({ since, ...event, lon: event.at[0] * RAD, lat: event.at[1] * RAD, from: Date.parse(event.from), until: Date.parse(event.until), kind: KINDS[event.kind] })).filter(({ kind }) => kind);
     this.draw();
   }
 
-  /** Only those that are not over, because the file may be old. */
+  /** By the clock, because the file may be old. */
   draw() {
-    this.list = this.all.filter(({ until }) => until > Date.now());
+    this.drawn = this.all.map(stage).join('');
+    this.list = this.all.filter(event => stage(event) !== OVER);
+    this.past = this.old ? this.all.filter(event => stage(event) === OVER).sort((a, b) => end(b) - end(a)) : [];
     for (const old of this.group.children) old.geometry.dispose();
     this.group.clear();
-    if (this.list.length) this.group.add(pulseMesh(this.list.map(({ lon, lat, from }) => ({ up: toVector(lon, lat), force: from - Date.now() < SOON ? 1 : .35 })), this.material, 22));
+    const places = [...this.past, ...this.list].map(event => ({ up: toVector(event.lon, event.lat), force: event.from - Date.now() < SOON ? 1 : .35, stage: stage(event) }));
+    if (places.length) this.group.add(pulseMesh(places, this.material, 22));
   }
 
-  /** Drop those that are over. Returns whether any was. */
+  /** Draw again when one has begun or is over. Returns whether any has. */
   expire() {
-    if (this.list.every(({ until }) => until > Date.now())) return false;
+    if (this.all.map(stage).join('') === this.drawn) return false;
     this.draw();
     return true;
   }
@@ -106,41 +155,61 @@ export class Unusual {
     });
   }
 
-  title({ kind, where, value }) { return `${value === undefined ? kind.short : kind.name} ${where}`; }
-
-  /** For the menu: the most unusual ones, in few words. */
-  get rows() {
-    return this.list.slice(0, ROWS).map(event => ({
-      event, name: `${event.kind.short} ${event.where}`, detail: event.from <= Date.now() ? 'now' : date.format(event.from),
-    }));
+  title(event) {
+    const { kind, value, did } = event, by = cause(event);
+    return `${by ? `${DID[did[0]].title} ${by}` : value === undefined ? kind.short : kind.name}${place(event)}`;
   }
 
-  /** The event at a screen position: { item, away }, or null. reach and away are in pixels. */
-  at(point, view, reach) { return this.group.visible && nearest(this.list, point, view, reach) || null; }
+  /** For the menu: the most unusual ones, in few words. */
+  get rows() { return this.list.slice(0, ROWS).map(event => ({ event, name: `${event.kind.short}${place(event)}`, detail: stage(event) === COMING ? from(ahead(event.from)) : 'now' })); }
+
+  /** The same for those that are over, the latest first. */
+  get pastRows() { return this.past.slice(0, PAST_ROWS).map(event => ({ event, name: `${event.kind.short}${place(event)}`, detail: since(-ahead(end(event))) })); }
+
+  /**
+   * The event at a screen position: { item, away, over }, or null. reach and away are in pixels, and over says whether it is past. Those of now and the next days
+   * go first if they are as close. Where several are at the same place, each tap opens the next one. */
+  at(point, view, reach) {
+    if (!this.group.visible) return null;
+    const past = new Set(this.past), found = nearby([...this.list, ...this.past], point, view, reach).map(one => ({ ...one, over: past.has(one.item) }));
+    const rank = ({ away, over }) => away + (over ? 4 : 0), first = found.sort((a, b) => rank(a) - rank(b))[0], same = found.filter(({ away }) => away < first.away + 1);
+    return same[(same.findIndex(({ item }) => item.id === this.opened) + 1) % same.length] ?? null;
+  }
 
   /** For the card: a function that describes an event as it is now, or gives null once it is gone. show(event) turns the globe and its layers to it. */
   describer({ id }, show) {
+    this.opened = id;
     return () => {
-      const event = this.group.visible && this.list.find(event => event.id === id);
+      const event = this.group.visible && [...this.list, ...this.past].find(event => event.id === id);
       return event ? this.describe(event, show) : null;
     };
   }
 
   describe(event, show) {
-    const { kind, name, day, value, normal, record, year, since, rate, also = [], models = [], checked = [], reports, news = [] } = event, live = kind.layer === 'fires', lines = [], peak = Date.parse(event.peak) - Date.now();
-    if (value === undefined) lines.push('In the news now', `${reports} news sites call it out of the ordinary`);
-    else {
+    const { kind, name, day, value, normal, record, year, since, rate, depth, alert, link, did = [], also = [], models = [], checked = [], reports, news = [] } = event, over = stage(event) === OVER, lines = [], peak = Date.parse(event.peak) - Date.now();
+    const live = kind.layer === 'fires' && !over, quake = kind === KINDS.quake, often = rate < 1.5 ? 'one' : (rate < 20 ? round(rate) : rate < 200 ? round(rate / 10) * 10 : round(rate / 100) * 100).toLocaleString('en');
+    if (value === undefined) {
+      lines.push(`${reports} news sites ${over ? 'reported' : 'report'} it`);
+      if (kind.place) lines.push(kind.place);
+    } else if (quake) {
+      lines.push(`${kind.value(value)}${depth === undefined ? '' : `, ${tidy(`${depth} km`)} deep`}, ${clock(Date.parse(event.peak))}`);
+      if (alert) lines.push(`${alert === 'red' ? 'Red' : 'Orange'} alert from GDACS: ${alert === 'red' ? 'very ' : ''}many people live where it shook hard`);
+      lines.push(`Worldwide, about ${often} a year ${often === 'one' ? 'is' : 'are'} at least this strong`);
+    } else {
       const others = checked.filter(model => !models.includes(model)), more = also.filter(({ kind }) => KINDS[kind]).map(({ kind, value }) => `${KINDS[kind].short.toLowerCase()}${KINDS[kind].layer === 'air' ? `, with about ${particles(value)} of fine particles (${verdict(value)})` : ''}`);
-      lines.push(live ? `${name ? `The heat of ${name}, in` : 'In'} the ${peak > -3 * HOUR ? 'last 24 hours' : `24 hours up to ${clock(Date.parse(event.peak))}`}` : days(event), kind.value(value, normal, day && date.format(Date.parse(day))), `${kind.than} around this date since ${since}. The ${kind.most} so far: ${kind.record(record)}, in ${year}`);
+      if (name) lines.push(`This is the heat of ${name}`);
+      lines.push(kind.value(value, normal, day && date.format(Date.parse(day)), over), `${kind.than} around this date since ${since}. The ${kind.most} ${over ? 'before' : 'so far'}: ${kind.record(record)}, in ${year}`);
       if (more.length) lines.push(`Also unusual there: ${list(more)}`);
-      const often = rate < 1.5 ? 'one' : rate < 20 ? round(rate) : round(rate / 10) * 10;
-      lines.push(`Worldwide, about ${often} a year ${often === 'one' ? 'is' : 'are'} this extreme${live ? '' : `. Forecast by ${list(models)}${others.length ? `, not by ${list(others)}` : ''}`}`);
+      lines.push(`Worldwide, about ${often} a year ${often === 'one' ? 'is' : 'are'} this extreme${kind.layer === 'fires' ? '' : over ? `. From ${kind.layer === 'air' ? 'GEOS-CF' : 'GFS'} for that day` : `. Forecast by ${list(models)}${others.length ? `, not by ${list(others)}` : ''}`}`);
     }
+    const effects = did.filter((what, i) => DID[what] && !(cause(event) && i === 0)).map(what => DID[what].about);
+    if (effects.length) lines.push(`In the news there: ${list(effects)}`);
     // Bad air is that of a whole day, so it is still worth a look after its worst hour.
     return {
-      title: this.title(event), lines,
+      title: this.title(event), timing: timing(event), lines,
       links: news.map(({ title, site, url, at }) => ({ text: title, by: site, at: new Date(at), url })),
-      action: show && kind.layer && (live || peak > (kind.layer === 'air' ? -DAY : -HOUR) && peak < AHEAD) ? { text: kind.action ?? 'Show it in the forecast', go: () => show(event) } : null,
+      link: link && { text: 'Report of GDACS', url: link },
+      action: show && kind.layer && !over && (live || peak > (kind.layer === 'air' ? -DAY : -HOUR) && peak < AHEAD) ? { text: kind.action ?? 'Show it in the forecast', go: () => show(event) } : null,
     };
   }
 }

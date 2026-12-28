@@ -1,9 +1,12 @@
-"""Headlines about unusual weather, fires and bad air from all over the world, for update_unusual.py.
+"""Headlines about unusual weather and what it does, and about fires, bad air, earthquakes, gas leaks, turbulence and animals,
+from all over the world, for update_unusual.py.
 
 GDELT (https://www.gdeltproject.org) reads the news of the world, and every 15 minutes publishes a list of what it has read,
 with the title, the topics and the places of each article. That needs no key. What counts here is the title: it has to name
-a kind of weather and say that it is out of the ordinary, in one of six languages. For a fire, bad air or a volcano it is
-enough that it does harm, but then the story only counts next to one that was found in another way.
+a kind of weather and say that it is out of the ordinary, in one of six languages, or that it cut the power of many people, stopped
+flights and trains, or caused an accident. Power cuts and accidents that have nothing to do with the weather or the Earth do not
+count. For a fire, bad air, a volcano or an earthquake it is enough that it does harm, but then the story only counts next to one
+that was found in another way. Gas leaks, planes in turbulence and strange things that animals do count by themselves.
 """
 import concurrent.futures
 import datetime as dt
@@ -19,6 +22,7 @@ import zipfile
 
 import numpy as np
 
+import incidents
 from update_weather import UTC
 
 SOURCES = 'https://data.gdeltproject.org/gdeltv2/', 'https://storage.googleapis.com/data.gdeltproject.org/gdeltv2/'  # GDELT will give up the second one
@@ -30,19 +34,25 @@ KEEP = dt.timedelta(hours=36)
 FRESH = dt.timedelta(hours=24)  # how long after its last story something is still going on
 FAR = 450  # km from one report to another of the same event
 MANY = 6  # sites that have to report something before it counts as an event by itself
+FEW = dict.fromkeys(incidents.ANIMALS, 3) | dict.fromkeys(incidents.STRANGE, 4)
 
 # In English, Spanish, Portuguese, French, German and Italian.
 WEATHER = {
     'heat': r"heat ?waves?|heat|hottest|scorching|sweltering|heat dome|calor|canicule|chaleur|hitze\w*|rekordhitze|caldo|warmest|record warmth",
     'cold': r"cold (?:wave|snap|spell|blast|front)|(?:extreme|record|bitter|severe|intense) cold|coldest|arctic (?:blast|air|outbreak)|polar vortex|deep freeze|frigid|frío|frio|(?:vague de|grand) froid|kälte\w*|gelo|freddo",
-    'snow': r"snow\w*|blizzards?|avalanches?|ice storm|nevadas?|nevascas?|avalanchas?|neige|schnee\w*|nevicat[ae]|neve",
-    'rain': r"floods?|flooding|flooded|flash floods?|rains?|rainfall|rainstorms?|downpours?|deluge|cloudbursts?|landslides?|mudslides?|inundaci\w+|lluvias?|crecidas?|enchentes?|inundaç\w+|chuvas?|inondations?|pluies?|crues?|hochwasser|überschwemmung\w*|starkregen|alluvion[ei]|piogg[ei]a?|nubifragi\w*",
-    'wind': r"(?:high|strong|damaging|fierce|gale.force|hurricane.force|record) winds?|gales?|windstorm|tornado(?:es)?|tornados|vendaval|vientos|ventos|vents? violents?|orkan\w*|sturmböen",
-    'storm': r"storms?|nor.?easters?|thunderstorms?|hailstorms?|hail|cyclones?|typhoons?|hurricanes?|(?:extreme|severe|wild) weather|tormentas?|temporal|temporais|tempestades?|ciclón|ciclone|tempête|orages?|unwetter\w*|sturm\w*|maltempo|tempesta",
+    'snow': r"snow\w*|blizzards?|avalanches?|ice storm|black ice|icy (?:roads?|conditions)|freezing rain|glatteis|verglas|gelicidio|nevadas?|nevascas?|avalanchas?|neige|schnee\w*|nevicat[ae]|neve",
+    'flood': r"floods?|flooding|flooded|flash floods?|deluge|inundaci\w+|crecidas?|riadas?|enchentes?|inundaç\w+|alagamentos?|inondations?|crues?|hochwasser|überschwemmung\w*|alluvion[ei]|allagament[oi]|esondazion[ei]",
+    'rain': r"rains?|rainfall|rainstorms?|downpours?|cloudbursts?|lluvias?|chuvas?|pluies?|starkregen|piogg[ei]a?|nubifragi\w*",
+    'tornado': r"tornado(?:e?s)?|twisters?|tornades?|tromba d.aria|trombe d.aria|windhosen?",
+    'wind': r"(?:high|strong|damaging|fierce|gale.force|hurricane.force|record) winds?|gales?|rough seas?|(?:high|huge|giant|big) waves|marejadas?|mareggiat[ae]|windstorm|vendaval|vientos|ventos|vents? violents?|orkan\w*|sturmböen",
+    'storm': r"storms?|nor.?easters?|thunderstorms?|hailstorms?|hail|cyclones?|typhoons?|hurricanes?|(?:extreme|severe|wild|bad|poor|adverse|inclement|stormy) weather|mal tiempo|mau tempo|mauvais temps|intempéries|lightning (?:strikes?|struck|bolts?)|(?:struck|hit) by lightning|blitz(?:schlag|einschlag)\w*|foudre|fulmin[ei]|tormentas?|temporal|temporais|tempestades?|ciclón|ciclone|tempête|orages?|unwetter\w*|sturm\w*|maltempo|tempesta",
+    'fog': r"fog|niebla|neblina|nevoeiro|brouillard|nebel|nebbia",
+    'slide': r"landslides?|mudslides?|rockslides?|landslips?|deslizamientos? de tierra|derrumbes?|deslizamentos? de terra|glissements? de terrain|erdrutsch\w*|fran[ae]|smottament[oi]",
     'drought': r"droughts?|sequías?|secas?|sécheresse|dürre\w*|siccità",
     'fire': r"(?:wild|bush|forest|brush|grass|scrub)[ -]?fires?(?! (?:risk|danger|season|prevention|warning|conditions?|weather)\b)|incendios? (?:forestal(?:es)?|de vegetación)|inc[êe]ndios? floresta(?:l|is)|queimadas?|(?:feux?|incendies?) de (?:forêts?|brousse|végétation)|waldbr[äa]nde?n?|buschfeuer|buschbr[äa]nde?n?|incendi?o? boschiv[io]",
     'air': r"air quality|air pollution|smog|(?:toxic|hazardous|unhealthy) air|(?:toxic|hazardous|unhealthy|thick) haze|(?:wild|bush|forest)?fire smoke|smoke from|(?:dust|sand) ?storms?|saharan dust|aqi|pm ?2[.,]?5|calima|polvo (?:del sahara|sahariano)|(?:calidad|contaminación) del aire|qualidade do ar|poluição do ar|(?:qualité|pollution) de l.air|pollution atmosphérique|feinstaub\w*|luftqualität|luftverschmutzung|saharastaub|qualità dell.aria|inquinamento (?:dell.aria|atmosferico)|polveri sottili",
     'volcano': r"volcano(?:es)?|volcanic|volcaniques?|volcánic[oa]s?|volcán|volcanes|vulcão|volcans?|vulkan\w*|vulcano|erupt(?:s|ed|ing)?|[eé]ruptions?|erupción|erupção|eruzione",  # only with the topic, because violence erupts too
+    'quake': r"(?:earth)?quakes?|tsunamis?|aftershocks?|sismos?|terremotos?|temblor(?:es)?|séismes?|tremblements? de terre|erdbeben|nachbeben|terremot[oi]|scoss[ae]",  # the same
 }
 UNUSUAL = (
     r"record(?!ed|ing|er)(?:.breaking|s)?|unprecedented|historic|rare|rarest|unusual(?:ly)?|unseasonal(?:ly)?|unseasonabl[ey]|once.in|worst|heaviest|hottest|coldest|wettest|warmest|strongest|deadliest|deadly|"
@@ -60,7 +70,7 @@ HARM = (
 # Titles about something else, or about another time.
 OTHER = (
     r"review|recap|look back|year in|of the year|of 2\d{3}|ago|anniversary|remember\w*|nostradamus|vanga|horoscope|film|movie|album|season tickets|match|cricket|football|nfl|nba|stocks?|shares|markets?|price|prices|recipes?|poll|election|trump|top \d+|"
-    r"ice (?:agents?|raids?|detention|custody|deaths?)|museum|book|insurance|study|scientists|researchers|report finds|retrospectiva|resumen del año|balance|rückblick|bilan|rétrospective|estudio|estudo|étude|studie|studio"
+    r"ice (?:agents?|raids?|detention|custody|deaths?)|museum|book|insurance|study|(?<!baffle )(?<!baffles )(?<!puzzle )(?<!puzzles )scientists|researchers|report (?:finds|says)|(?:hottest|warmest|coldest|wettest|driest) years?|klimabilanz|rekordsommer|lawsuits?|sues|sued|before (?:the )?(?:deadly|fatal)|retrospectiva|resumen del año|balance|rückblick|bilan|rétrospective|estudio|estudo|étude|studie|studio"
 )
 # Fires, bad air and volcanoes that are over, but still in court. Only for those kinds, and the English words only in English.
 PAST = r"arrest(?:ed|s)?|charged|accused|suspects?|arsonist|trial|judge|lawsuits?|sued|pleads?|sentenced|convicted|jailed|years? after"
@@ -70,12 +80,23 @@ MIGHT = re.compile(
     r"(?<!\w)(?:riesgo|peligro|risco|perigo|rischio|pericolo|risques?|danger|risk) (?:(?:muy|molto|très|very|extrem\w+|extrêmes?|estrem\w+|alt[oa]|máxim[oa]|massim[oa]|élevé|elevado|sévère) )*(?:de |di |d.|of )(?:los |the )?"
     r"(?:incendi\w*|inc[êe]ndi\w*|feux?|(?:wild|bush|forest )fires?)(?: (?:forestal(?:es)?|floresta(?:l|is)|boschiv[io]|de forêts?))?", re.I
 )
+# Where the weather is only a way to say something else, and where it is only what goes on at the time.
+FIGURE = (
+    r"(?:tributes?|donations?|messages?|memes?|complaints?|calls?|fans|tourists|reactions?|offers?) (?:flood|pour|rain)\w*(?: in)?|flood(?:s|ed|ing)? (?:social media|the (?:market|internet|web|zone))|floodlights?|(?:political|perfect|media|diplomatic|legal) storms?|"
+    r"weather(?:s|ed|ing)? the storm|storm(?:s|ed|ing)? (?:the|into|out of)|(?:airport|runway|parliament|capitol) storm(?:s|ed|ing)|(?:protesters?|protestors?|activists?|crowds?|fans|mob) storm\w*|storm of (?:criticism|protest\w*|controversy|outrage)|by storm|brainstorm\w*|"
+    r"(?:tormentas?|tempestades?|temp[eê]tes?|tempest[ae]) (?:pol[ií]tic\w+|perfect\w+|perfeita|parfaite|perfetta|medi[aá]tic\w+|judicial(?:es)?|politiques?|médiatiques?|politiche)|"
+    r"(?:floods?|storms?|deluge|avalanches?|blizzards?|lluvias?|avalanchas?|chuvas?|pluies?|piogge|pioggia|valang[ah]e?|flut|tormentas?|olas?|ondas?) (?:de|di|of|von) (?:cr[ií]tic\w+|critiques|critiche|denuncias|demandas|querellas|memes|lawsuits?|complaints?|calls|messages|donations|tributes|refugees|tourists|protestas|robos|goles|likes)"
+)
+AMID = r"(?:en plena|en medio de|em meio a|em plen[ao]|amid|during|mitten in|en pleine?|in pien[ao]|nel pieno|in eisiger|bei eisiger|in freezing|in bitter|nights? in)\b.{0,60}"
+YEARLY = r"20\d\d|next year|global(?:ly)?|worldwide|earth.s|planet|año que viene|próximo ano|nächstes jahr"  # of heat: about the climate, and not the weather of now
 SPAN = r"(?<!\w)(?:{})(?!\w)"
 WEATHER = {kind: re.compile(SPAN.format(words), re.I) for kind, words in WEATHER.items()}
-UNUSUAL, HARM, OTHER, PAST, JUICIO = (re.compile(SPAN.format(words), re.I) for words in (UNUSUAL, HARM, OTHER, PAST, JUICIO))
-FAMILIES = {'fire', 'air'}, {'volcano'}, {'heat', 'drought'}, {'cold', 'snow', 'rain', 'wind', 'storm'}  # what goes together
-ERUPTING = re.compile('VOLCAN|ERUPTION')  # in the topics
-HARMFUL = {'fire', 'air', 'volcano'}
+UNUSUAL, HARM, OTHER, PAST, JUICIO, YEARLY, FIGURE, AMID = (re.compile(SPAN.format(words), re.I) for words in (UNUSUAL, HARM, OTHER, PAST, JUICIO, YEARLY, FIGURE, AMID))
+STRANGE = {*incidents.STRANGE, *incidents.ANIMALS}
+ECHO = {'turbulence': 1, 'gas': .25, 'sinkhole': .25}  # how big another group of the same kind can be, next to the biggest, to be left out. Of animals .5
+FAMILIES = {'fire', 'air'}, {'volcano'}, {'quake'}, {'heat', 'drought'}, {'cold', 'snow', 'rain', 'flood', 'wind', 'storm', 'tornado', 'slide'}, {'fog'}, *({kind} for kind in sorted(STRANGE))  # what goes together
+SURE = {'volcano': re.compile('VOLCAN|ERUPTION'), 'quake': re.compile('EARTHQUAKE|TSUNAMI')}  # what has to be in the topics too
+HARMFUL = {'fire', 'air', 'volcano', 'quake'}
 VAST = {'US', 'CA', 'RS', 'CH', 'BR', 'AS', 'IN', 'AR', 'MX', 'KZ', 'ID', 'CG', 'AG', 'SU'}  # countries, by their FIPS code, that are too big for a name alone to be a place
 # The country that a site is from, by the end of its address. Also with FIPS codes.
 HOME = dict(pair.split(':') for pair in (
@@ -91,19 +112,47 @@ CALLED = {
     'SP': 'espana|espanha|espagne|spanien|spagna', 'SW': 'suecia|suede|schweden|svezia', 'SZ': 'suiza|suica|suisse|schweiz|svizzera', 'TH': 'tailandia|thailande', 'TU': 'turquia|turquie|turkei|turchia',
     'UK': 'reino unido|royaume-uni|grossbritannien|regno unito', 'UP': 'ucrania|ucraina',
 }
+# What countries are called on the page, by their FIPS code. GDELT has them only as: Russian, or Slovak Republic.
+COUNTRIES = dict(pair.split(':') for pair in (
+    "AA:Aruba;AC:Antigua and Barbuda;AE:the United Arab Emirates;AF:Afghanistan;AG:Algeria;AJ:Azerbaijan;AL:Albania;AM:Armenia;AN:Andorra;AO:Angola;AR:Argentina;AS:Australia;AU:Austria;AV:Anguilla;BA:Bahrain;BB:Barbados;BC:Botswana;BD:Bermuda;BE:Belgium;"
+    "BF:the Bahamas;BG:Bangladesh;BH:Belize;BK:Bosnia and Herzegovina;BL:Bolivia;BM:Myanmar;BN:Benin;BO:Belarus;BP:the Solomon Islands;BR:Brazil;BT:Bhutan;BU:Bulgaria;BX:Brunei;BY:Burundi;CA:Canada;CB:Cambodia;CD:Chad;CE:Sri Lanka;CF:the Republic of the Congo;"
+    "CG:the Democratic Republic of the Congo;CH:China;CI:Chile;CJ:the Cayman Islands;CM:Cameroon;CN:the Comoros;CO:Colombia;CS:Costa Rica;CT:the Central African Republic;CU:Cuba;CV:Cape Verde;CW:the Cook Islands;CY:Cyprus;DA:Denmark;DJ:Djibouti;DO:Dominica;"
+    "DR:the Dominican Republic;EC:Ecuador;EG:Egypt;EI:Ireland;EK:Equatorial Guinea;EN:Estonia;ER:Eritrea;ES:El Salvador;ET:Ethiopia;EZ:Czechia;FG:French Guiana;FI:Finland;FJ:Fiji;FK:the Falkland Islands;FM:Micronesia;FO:the Faroe Islands;FP:French Polynesia;FR:France;"
+    "GA:the Gambia;GB:Gabon;GG:Georgia;GH:Ghana;GI:Gibraltar;GJ:Grenada;GK:Guernsey;GL:Greenland;GM:Germany;GP:Guadeloupe;GQ:Guam;GR:Greece;GT:Guatemala;GV:Guinea;GY:Guyana;GZ:Gaza;HA:Haiti;HK:Hong Kong;HO:Honduras;HR:Croatia;HU:Hungary;IC:Iceland;ID:Indonesia;IM:the Isle of Man;"
+    "IN:India;IR:Iran;IS:Israel;IT:Italy;IV:Ivory Coast;IZ:Iraq;JA:Japan;JE:Jersey;JM:Jamaica;JO:Jordan;KE:Kenya;KG:Kyrgyzstan;KN:North Korea;KR:Kiribati;KS:South Korea;KU:Kuwait;KV:Kosovo;KZ:Kazakhstan;LA:Laos;LE:Lebanon;LG:Latvia;LH:Lithuania;LI:Liberia;LO:Slovakia;LS:Liechtenstein;"
+    "LT:Lesotho;LU:Luxembourg;LY:Libya;MA:Madagascar;MB:Martinique;MC:Macau;MD:Moldova;MF:Mayotte;MG:Mongolia;MI:Malawi;MJ:Montenegro;MK:North Macedonia;ML:Mali;MN:Monaco;MO:Morocco;MP:Mauritius;MR:Mauritania;MT:Malta;MU:Oman;MV:the Maldives;MX:Mexico;MY:Malaysia;MZ:Mozambique;"
+    "NC:New Caledonia;NG:Niger;NH:Vanuatu;NI:Nigeria;NL:the Netherlands;NO:Norway;NP:Nepal;NS:Suriname;NU:Nicaragua;NZ:New Zealand;OD:South Sudan;PA:Paraguay;PE:Peru;PK:Pakistan;PL:Poland;PM:Panama;PO:Portugal;PP:Papua New Guinea;PS:Palau;PU:Guinea-Bissau;QA:Qatar;RE:Réunion;RI:Serbia;"
+    "RM:the Marshall Islands;RO:Romania;RP:the Philippines;RQ:Puerto Rico;RS:Russia;RW:Rwanda;SA:Saudi Arabia;SC:Saint Kitts and Nevis;SE:the Seychelles;SF:South Africa;SG:Senegal;SI:Slovenia;SL:Sierra Leone;SN:Singapore;SO:Somalia;SP:Spain;ST:Saint Lucia;SU:Sudan;SV:Svalbard;SW:Sweden;SY:Syria;"
+    "SZ:Switzerland;TD:Trinidad and Tobago;TH:Thailand;TI:Tajikistan;TN:Tonga;TO:Togo;TP:São Tomé and Príncipe;TS:Tunisia;TT:East Timor;TU:Turkey;TW:Taiwan;TX:Turkmenistan;TZ:Tanzania;UG:Uganda;UK:the UK;UP:Ukraine;US:the US;UV:Burkina Faso;UY:Uruguay;UZ:Uzbekistan;VC:Saint Vincent and the Grenadines;"
+    "VE:Venezuela;VI:the British Virgin Islands;VM:Vietnam;VQ:the US Virgin Islands;WA:Namibia;WE:the West Bank;WS:Samoa;WZ:Eswatini;YM:Yemen;ZA:Zambia;ZI:Zimbabwe"
+).split(';'))
+STATES = dict(pair.split(':') for pair in (
+    "AL:Alabama;AK:Alaska;AZ:Arizona;AR:Arkansas;CA:California;CO:Colorado;CT:Connecticut;DE:Delaware;DC:Washington, DC;FL:Florida;GA:Georgia;HI:Hawaii;ID:Idaho;IL:Illinois;IN:Indiana;IA:Iowa;KS:Kansas;KY:Kentucky;LA:Louisiana;ME:Maine;MD:Maryland;MA:Massachusetts;MI:Michigan;"
+    "MN:Minnesota;MS:Mississippi;MO:Missouri;MT:Montana;NE:Nebraska;NV:Nevada;NH:New Hampshire;NJ:New Jersey;NM:New Mexico;NY:New York;NC:North Carolina;ND:North Dakota;OH:Ohio;OK:Oklahoma;OR:Oregon;PA:Pennsylvania;PR:Puerto Rico;RI:Rhode Island;SC:South Carolina;SD:South Dakota;"
+    "TN:Tennessee;TX:Texas;UT:Utah;VT:Vermont;VA:Virginia;WA:Washington;WV:West Virginia;WI:Wisconsin;WY:Wyoming"
+).split(';'))
 TOPIC = re.compile(r'NATURAL_DISASTER|WEATHER|HEATWAVE|SNOW|FIRE|POLLUTION|SMOG|VOLCANO')
 
 
 def kinds(title, english, topics):
-    """The kinds of weather that a title calls unusual, and the fires, bad air and volcanoes that it says are unusual or do harm."""
+    """What a title is about, or nothing if it is not worth a circle: the kinds of weather that it calls unusual, or that did what is second
+    here, and the fires, bad air, volcanoes and earthquakes that it says are unusual or do harm. Or else a gas leak and the like."""
     if english:
         title = re.sub(r'\bnevadas?\b', '', title, flags=re.I)  # which is snow in Spanish, and here the state
-    title = MIGHT.sub(' ', title)
-    unusual, over = UNUSUAL.search(title), (PAST if english else JUICIO).search(title)
-    if not (unusual or HARM.search(title)) or OTHER.search(title):
-        return []
-    found = [kind for kind, words in WEATHER.items() if (not over if kind in HARMFUL else unusual) and words.search(title)]
-    return [kind for kind in found if kind != 'volcano' or ERUPTING.search(topics)]
+    title = FIGURE.sub(' ', MIGHT.sub(' ', title))
+    if OTHER.search(title):
+        return [], []
+    strange = incidents.strange(title)
+    if strange or not TOPIC.search(topics):
+        return strange, []
+    unusual, over, did = UNUSUAL.search(title), (PAST if english else JUICIO).search(title), incidents.effects(title)
+    if not (unusual or did or HARM.search(title)):
+        return [], []
+    found = [kind for kind, words in WEATHER.items() if (not over if kind in HARMFUL else unusual or did) and words.search(title)]
+    found = [kind for kind in found if (kind not in SURE or SURE[kind].search(topics)) and not (kind == 'heat' and YEARLY.search(title))]
+    if not unusual:  # the power can also fail in a heat wave for another reason
+        found = [kind for kind in found if kind not in ('heat', 'cold') or WEATHER[kind].search(AMID.sub(' ', title))]
+    return found, did if found else []
 
 
 def plain(text):
@@ -111,30 +160,53 @@ def plain(text):
     return ''.join(c for c in unicodedata.normalize('NFKD', text.lower()) if not unicodedata.combining(c))
 
 
-def place(places, title, english, site=''):
-    """Where an article is mostly about: latitude and longitude, or None. A place in the title counts most, and after
+def called(level, name, country, region):
+    """A place of GDELT in words, such as: in Asansol, India. Or None for a country that is not in the list. Some regions are claimed by several, so those go without."""
+    near = COUNTRIES.get(country)
+    if level == '1' or not near:
+        return near and f'in {near}'
+    if level == '2':
+        return region[2:] in STATES and f'in {STATES[region[2:]]}, US' or None  # and not: Hawaiian
+    names = [one.strip() for one in name.split(',')][:2 if country == 'US' and level == '3' else 1]
+    names = [re.sub(r"(?<= )(?:Of|The|And|De|Del|La|Do|Da|Dos|Des|Du)(?= )", lambda word: word[0].lower(), one.strip(' -')) for one in names]
+    if re.match(r'gaza|rafah|khan yunis|khan younis|(?:azad )?kashmir|jammu|srinagar|ladakh|crimea|sevastopol|simferopol', names[0], re.I):
+        return f'in {names[0]}'
+    return f"in {', '.join(names)}, {near.removeprefix('the ')}"
+
+
+def place(places, title, english, site='', flight=False):
+    """Where an article is mostly about: latitude, longitude, whether the title names it, and what it is called. Or None. A place in the title counts most, and after
     that the one the text names most often. When that is only a country, and not the one that the site is from, it has to
-    be in the title, because small places are easily taken for another country."""
+    be in the title, because small places are easily taken for another country. Where a flight came from or was going to counts little."""
     spots, title = {}, plain(title)
     for number, one in enumerate(places.split(';')):
         part = one.split('#')
         if len(part) < 9 or not part[5] or not part[6]:
             continue
-        level, name, country, region = part[0], plain(part[1].split(',')[0]), part[2], part[3]
+        level, (name, *around), country, region = part[0], [plain(one.strip()) for one in part[1].split(',')], part[2], part[3]
         if region == 'USNV' and not english and re.search(r'\bnevad', title):  # which is snow in Spanish
             continue
         home = HOME.get(site.rsplit('.', 1)[-1], country if english else None)
-        spot = spots.setdefault(region if level != '1' else country, {'count': 0, 'names': {}, 'vague': True})
+        spot = spots.setdefault(region if level != '1' else country, {'count': 0, 'names': {}, 'called': {}, 'vague': True, 'said': False})
         named = name in title or re.search(rf"\b(?:{CALLED.get(country, name)})\b", title)
         spot['vague'] = spot['vague'] and level == '1' and (country in VAST or country != home and not named)
-        weight = 1 + 8 * (len(name) > 3 and name in title) + .5 * (number == 0)
+        said = len(name) > 3 and name in title
+        if flight and re.search(rf"\b(?<!diverted )(?<!diverts )(?:to|from|for|para|a|de|desde|nach|von|aus|vers|per|da|di)\s+{re.escape(name)}\b|\b{re.escape(name)}.bound", title):
+            said, around = False, []
+            count = .3
+        else:
+            count = 1
+        weight = count + 8 * said + 4 * (len(around) > 1 and len(around[-2]) > 3 and around[-2] in title) + .5 * (number == 0)  # the second is the state or province
+        spot['said'] = spot['said'] or weight > 4
         spot['count'] += weight * (.6 if level == '1' else 1)
         at = float(part[5]), float(part[6])
         spot['names'][at] = spot['names'].get(at, 0) + weight
+        spot['called'][at] = called(level, part[1], country, region)
     if not spots:
         return None
     best, total = max(spots.values(), key=lambda s: s['count']), sum(s['count'] for s in spots.values())
-    return max(best['names'], key=best['names'].get) if best['count'] >= .3 * total and not best['vague'] else None
+    at = max(best['names'], key=best['names'].get)
+    return (*at, best['said'], best['called'][at]) if best['count'] >= .3 * total and not best['vague'] else None
 
 
 def stories(data):
@@ -143,7 +215,7 @@ def stories(data):
     found = []
     for line in archive.read(archive.namelist()[0]).decode('utf-8', 'replace').split('\n'):
         row = line.split('\t')
-        if len(row) < 27 or not TOPIC.search(row[7]):
+        if len(row) < 27:
             continue
         title = re.search(r'<PAGE_TITLE>(.*?)</PAGE_TITLE>', row[26])
         one = story(html.unescape(title[1]) if title else '', row[1], row[3], row[4], row[7], row[10], not row[25])
@@ -155,11 +227,11 @@ def stories(data):
 def story(title, when, site, url, topics, places, english):
     title = re.sub(r'\s+', ' ', title).strip()
     title = re.sub(r'\s+[|–—-]\s+[^|–—-]{2,40}$', '', title)  # the name of the site
-    what = kinds(title, english, topics)
-    at = what and 20 <= len(title) <= 220 and re.match(r'https?://', url) and place(places, title, english, site)
+    what, did = kinds(title, english, topics) if 20 <= len(title) <= 220 else ([], [])
+    at = what and re.match(r'https?://', url) and place(places, title, english, site, 'turbulence' in what)
     if not at:
         return None
-    return {'at': f'{when[:4]}-{when[4:6]}-{when[6:8]}T{when[8:10]}:{when[10:12]}:00Z', 'site': site, 'url': url, 'title': title, 'english': english, 'kinds': what, 'unusual': bool(UNUSUAL.search(title)), 'place': [round(at[1], 2), round(at[0], 2)]}
+    return {'at': f'{when[:4]}-{when[4:6]}-{when[6:8]}T{when[8:10]}:{when[10:12]}:00Z', 'site': site, 'url': url, 'title': title, 'english': english, 'kinds': what, 'did': did, 'unusual': bool(did or STRANGE & set(what) or UNUSUAL.search(title)), 'place': [round(at[1], 2), round(at[0], 2)], 'said': at[2], 'where': at[3]}
 
 
 def ask(url):
@@ -185,6 +257,41 @@ def newest(kind):
     return None, None
 
 
+def of_day(day):
+    """All stories of a day that is over. Raises an error if too many of the lists cannot be had, or not in time."""
+    until, start = time.monotonic() + TIME, dt.datetime.combine(day, dt.time(), UTC)
+    names = [f'{start + EVERY * number:%Y%m%d%H%M%S}{kind}' for number in range(dt.timedelta(days=1) // EVERY) for kind in SORTS.values()]
+    for source in SOURCES:
+        if one_list(source + names[0]) is not None or one_list(source + names[-1]) is not None:
+            break
+    else:
+        raise ValueError('the news cannot be had')
+    found, missing = {}, 0
+    with concurrent.futures.ProcessPoolExecutor() as pool:  # most of the time goes into reading them, not into waiting
+        try:
+            for some in pool.map(one_list, [source + name for name in names], timeout=until - time.monotonic()):
+                found |= {one['url']: one for one in some or ()}
+                missing += some is None
+                if missing > len(names) / 10:
+                    raise ValueError(f'more than {missing} of {len(names)} lists of the news are missing')
+        finally:
+            pool.shutdown(cancel_futures=True)
+    return list(found.values())
+
+
+def one_list(address):
+    """The stories of one list, or None if it cannot be had."""
+    try:
+        return stories(ask(f'{address}.gkg.csv.zip'))
+    except urllib.error.HTTPError as error:
+        return [] if error.code == 404 else None  # now and then there is none
+    except zipfile.BadZipFile:
+        return []
+    except (OSError, http.client.HTTPException) as error:
+        print(f'news: {address}: {error!r}')
+        return None
+
+
 def read(now, work):
     """The stories in the lists that have come out since the last time. work: what this has to remember until the next time, which is
     changed: the time of the newest list of each sort, and the names of those that could not be read. Returns None if there is
@@ -204,15 +311,7 @@ def read(now, work):
         source = sources[SORTS['translated'] if name.endswith(SORTS['translated']) else SORTS['english']]
         if source is None or time.monotonic() > until:
             return None
-        try:
-            return stories(ask(f'{source}{name}.gkg.csv.zip'))
-        except urllib.error.HTTPError as error:
-            return [] if error.code == 404 else None  # now and then there is none
-        except zipfile.BadZipFile:
-            return []
-        except (OSError, http.client.HTTPException) as error:
-            print(f'news: {name}: {error!r}')
-            return None
+        return one_list(source + name)
 
     names = [name for name in dict.fromkeys(names) if now - dt.datetime.strptime(name[:14], '%Y%m%d%H%M%S').replace(tzinfo=UTC) <= BACK]
     names.sort(reverse=True)  # the latest first, should the time not be enough for all
@@ -241,9 +340,25 @@ def spread(some):
     return min(len({one['site'] for one in some}), 2 * len(copies))
 
 
+def middle(some):
+    """The place that most of some stories are about. One that is named in the title counts for more, because GDELT can take a name for a place elsewhere."""
+    count = {}
+    for one in some:
+        spot = tuple(one['place'])
+        count[spot] = count.get(spot, 0) + (4 if one.get('said') else 1)
+    return max(count, key=count.get)
+
+
+def common(some):
+    """The kinds that some stories are about, what most of them have first, and without what only a few have beside that."""
+    kinds = [kind for one in some for kind in one['kinds']]
+    most = max(map(kinds.count, set(kinds)))
+    return sorted({kind for kind in kinds if kinds.count(kind) >= most / 4}, key=lambda kind: (kinds.count(kind), kind), reverse=True)
+
+
 def groups(some):
     """The stories that belong together, because they are about the same sort of thing at places near each other. The biggest first."""
-    left, found = [one for one in some if one['unusual']], []
+    left, found = list(some), []
     while left:
         spots = [one['place'] for one in left]
         fits = np.array([[bool(family & set(one['kinds'])) for one in left] for family in FAMILIES])  # one story can fit several
@@ -252,4 +367,14 @@ def groups(some):
         members = [left[i] for i in most]
         found.append(members)
         left = [one for i, one in enumerate(left) if i not in set(most.tolist())]
-    return sorted(found, key=spread, reverse=True)
+    # What is rare is hardly ever in two places at a time. So a few stories from elsewhere are likely about the same, only misplaced, such as at
+    # the place that the plane was going to. Those are left out.
+    first, kept = {}, []
+    for members in sorted(found, key=spread, reverse=True):
+        kind, size = common(members)[0], spread(members)
+        if kind in incidents.ANIMALS and not any(one['said'] for one in members):
+            continue  # no title names the place, so it is a guess
+        if kind not in STRANGE or size > first.setdefault(kind, 0) * ECHO.get(kind, .5):
+            kept.append(members)
+            first[kind] = max(first.get(kind, 0), size)
+    return kept

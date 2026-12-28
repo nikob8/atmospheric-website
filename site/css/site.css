@@ -138,6 +138,9 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 #card a { display: inline-block; margin-top: 8px; }
 #card .report p { margin-top: 6px; line-height: 1.3; }
 #card .report .news { margin-top: 12px; }
+#card .timing b { display: inline-block; margin-right: 4px; padding: 0 8px; border: 1px solid #ff6a5f; border-radius: 10px; font-weight: inherit; color: #ff8f86; } /* like the marks on the globe: full, hollow or pale */
+#card .now b { color: #000; background: #ff6a5f; }
+#card .over b { color: var(--quiet); border-color: #5b646c; }
 #card .news a { display: inline; color: var(--ink); text-decoration-color: #5b646c; }
 #card .news small { display: block; margin-top: 2px; font-size: 14px; color: var(--quiet); }
 #card-action { min-height: 36px; margin-top: 10px; padding: 0 12px; color: var(--ink); background: none; border: 1px solid #5b646c; border-radius: 8px; }
