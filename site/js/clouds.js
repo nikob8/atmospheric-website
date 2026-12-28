@@ -11,6 +11,7 @@ import { surface } from './surface.js';
 
 const RAD = Math.PI / 180, HOUR = 3600000;
 const LAST = 24 * HOUR; // an older picture is not shown at all
+const ONWARD = 3 * HOUR; // how long after the newest picture the clouds may be carried on
 const AGAIN = 50000; // before another try, when the hours before did not arrive
 const mercator = lat => Math.asinh(Math.tan(lat * RAD));
 const image = (words, format) => picture(new Blob([Uint8Array.from(atob(words), c => c.charCodeAt(0))], { type: 'image/webp' }), format);
@@ -31,7 +32,7 @@ export class Clouds extends Film {
       frame: { value: new Vector3() }, shown: { value: 0 }, sun: shared.sun, daylight: shared.daylight, scale: shared.scale,
     },
     paint: `
-      uniform sampler2D map, next, flow; // part of the way from one picture to the next, along the flow
+      uniform sampler2D map, next, flow; // part of the way from one picture to the next, along the flow, and beyond that if part is more than 1
       uniform vec3 frame, sun; // of the frame: its west, its top, and its height on a Mercator map
       uniform float reach, part, shown, daylight, scale;
       ${DAYLIGHT}
@@ -122,9 +123,12 @@ export class Clouds extends Film {
   get ready() { return this.there && this.led === null; }
   get times() { return [...this.steps.map(step => step.time), this.time]; }
 
+  /** How far the radar is past the newest picture, which comes an hour or two late. The clouds are carried on until there, the way they went in the hour before it. */
+  get beyond() { return this.there && this.led !== null ? Math.min(ONWARD, Math.max(0, this.led - this.time)) : 0; }
+
   /** Set the pictures for a moment of the film. */
   show() {
-    const { uniforms: u } = this.mesh.material, steps = this.there ? this.steps : [], { moment, back } = this.now;
+    const { uniforms: u } = this.mesh.material, steps = this.there ? this.steps : [], { back } = this.now, moment = this.now.moment + this.beyond;
     this.moment = moment;
     u.map.value = this.newest;
     u.next.value = u.flow.value = null;
@@ -133,7 +137,7 @@ export class Clouds extends Film {
     const i = back ? 0 : Math.max(0, steps.findLastIndex(step => step.time <= moment)), step = steps[i], after = steps[i + 1];
     u.flow.value = step.flow;
     u.next.value = back ? step.map : after?.map ?? this.newest;
-    u.part.value = back || (moment - step.time) / ((after?.time ?? this.time) - step.time);
+    u.part.value = back || (moment - step.time) / ((after?.time ?? this.time) - step.time); // more than 1 beyond the newest
     if (back) return;
     u.map.value = step.map;
     u.reach.value = step.reach;
@@ -167,9 +171,9 @@ export class Clouds extends Film {
   get filmNote() {
     if (!this.filming || !this.wanted) return '';
     if (this.paused) return 'Stands still, like the radar';
-    if (this.led !== null) return 'In step with the radar';
     if (!this.time || this.hidden || Date.now() - this.time > LAST) return ''; // the note of the clouds says why
     if (!this.steps.length) return this.busy || !this.tried ? 'Loading' : 'Not available right now';
+    if (this.led !== null) return `In step with the radar. Estimated after ${clock(this.time)}`;
     const hours = Math.round((this.time - this.steps[0].time) / HOUR), span = hours > 1 ? `${hours} hours` : 'hour';
     return this.feed.fresh ? `The past ${span} in a loop` : `The ${span} up to ${clock(this.time)}, in a loop`;
   }
