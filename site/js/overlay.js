@@ -2,6 +2,8 @@
 // take turns, the most important first, and leave a box around whatever they
 // draw so that nothing later lands on it.
 
+import { toVector } from './view.js';
+
 export const FONT = size => `400 ${size}px Barlow, "Helvetica Neue", Arial, sans-serif`;
 
 export const overlaps = (box, taken) => taken.some(t => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1]);
@@ -30,6 +32,18 @@ export class Overlay {
       pen.globalAlpha = 1;
     }
     this.blank = !wanted.length;
+  }
+}
+
+/** The places that show at a zoom level, each with where it is on the screen. places: sorted by `from`, the level at which each appears. up is its vector. */
+export function* around(places, view, level) {
+  // Most of them are far away, and a look at the angle to them is enough to skip them.
+  const [x, y, z] = toVector(view.lon, view.lat), edge = view.hit(-100, -50)?.[2] ?? 1 / view.dist;
+  for (const place of places) {
+    if (place.from > level) break;
+    if (place.up[0] * x + place.up[1] * y + place.up[2] * z < edge) continue;
+    const at = view.project(place.lon, place.lat);
+    if (at.facing > .2) yield [place, at];
   }
 }
 

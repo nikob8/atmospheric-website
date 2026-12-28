@@ -2,7 +2,7 @@
 // most important first, and never overlap each other. tools/build_outlines.py and
 // tools/build_cities.py make the files.
 
-import { FONT, overlaps, write } from './overlay.js';
+import { FONT, around, overlaps, write } from './overlay.js';
 import { toVector } from './view.js';
 
 const RAD = Math.PI / 180;
@@ -91,22 +91,12 @@ export class Names {
   }
 
   paint(pen, view, taken) {
-    const shown = this.strength(view), perDegree = view.scale * RAD, level = Math.log2(perDegree * 360 / 256) - .8;
+    const shown = this.strength(view), perDegree = view.scale * RAD, { level } = view, near = places => around(places, view, level);
     const wanted = { areas: this.on, cities: this.cities, counties: this.on && this.counties };
     for (const file of this.files) {
       if (file.state === 'idle' && wanted[file.list] && level >= file.load && performance.now() > file.retry) this.load(file);
     }
 
-    // Most places are far away, and a look at the angle to them is enough to skip them.
-    const [x, y, z] = toVector(view.lon, view.lat), edge = view.hit(-100, -50)?.[2] ?? 1 / view.dist;
-    const near = function* (places) {
-      for (const place of places) {
-        if (place.from > level) break; // sorted by when they appear
-        if (place.up[0] * x + place.up[1] * y + place.up[2] * z < edge) continue;
-        const at = view.project(place.lon, place.lat);
-        if (at.facing > .2) yield [place, at];
-      }
-    };
     // A name goes where it covers the fewest dots of cities, rather those of small ones, and none that appeared before it.
     // It stays where it was if that is as good, or names would jump about as the globe turns.
     const cities = wanted.cities ? [...near(this.lists.cities)] : [], dots = cities.map(([{ from }, { x, y }], n) => ({ x, y, from, n }));
@@ -153,8 +143,18 @@ export class Names {
 
     for (const [n, [place, at]] of cities.entries()) {
       const { x, y } = at;
-      if (overlaps([x - 5, y - 5, x + 5, y + 5], taken)) continue; // another name is on its dot
+      const over = taken.filter(box => overlaps([x - 5, y - 5, x + 5, y + 5], [box])), under = over[0]?.station;
+      if (over.some(box => !box.station)) continue; // another name is on its dot
       const half = this.ready(place), long = 12 + half * 2;
+      if (under) { // the weather station of the city: the name goes around it, without the dot
+        const [left, top, right, bottom] = under, wide = half * 2 + 10, spots = [];
+        for (const from of [(left + right - wide) / 2, x - 8, x + 8 - wide]) { // beneath it and above it
+          spots.push([from, bottom, from + wide, bottom + 17, from + 5, bottom + 8], [from, top - 17, from + wide, top, from + 5, top - 8]);
+        }
+        const box = pick(place, [...spots, [right, y - 9, right + wide, y + 9, right + 5, y], [left - wide, y - 9, left, y + 9, left + 5 - wide, y]]);
+        if (box) draw(place, box[4], box[5], at.facing);
+        continue;
+      }
       // The box around the dot and the name, and where the name starts: to the right of the dot, to the left, beneath, above, and at the corners.
       const spots = [
         [x - 5, y - 9, x + long, y + 9, x + 7, y], [x - long, y - 9, x + 5, y + 9, x + 5 - long, y],

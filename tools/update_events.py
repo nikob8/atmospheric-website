@@ -46,10 +46,14 @@ NUMBER = re.compile(rf"(twenty|thirty|forty)?-?({UNITS.replace(' ', '|')})?(-[a-
 
 
 def get(url):
+    return fetch(url).decode('utf-8')
+
+
+def fetch(url):
     for wait in (5, None):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'globe-updater/1'}), timeout=30) as answer:
-                return answer.read().decode('utf-8')
+                return answer.read()
         except (OSError, http.client.HTTPException):  # the second is a download cut short
             if wait is None:
                 raise
