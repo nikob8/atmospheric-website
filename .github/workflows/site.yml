@@ -17,7 +17,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 54
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
@@ -117,8 +117,8 @@ jobs:
           restore-keys: aviation-
       - name: Work out new ones, if there is a new forecast
         if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: timeout 4m /tmp/python/bin/python tools/update_aviation.py site/data/aviation || { rm -rf site/data/aviation/making; exit 1; }
+        timeout-minutes: 6
+        run: timeout 5m /tmp/python/bin/python tools/update_aviation.py site/data/aviation || { rm -rf site/data/aviation/making; exit 1; }
       - name: Keep these for the next time
         if: ${{ !cancelled() && hashFiles('site/data/aviation/index.json') != '' && steps.aviation.outputs.cache-matched-key != format('aviation-{0}', hashFiles('site/data/aviation/index.json')) }}
         uses: actions/cache/save@v5

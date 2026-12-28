@@ -82,7 +82,7 @@ export class Reports {
   about({ report }) {
     const r = this.visible() && this.list.find(r => r.report === report);
     if (!r) return null;
-    const how = [r.often, TYPES[r.type]].filter(Boolean).join(' '), up = r.height ? ` at ${feet(r.height)}` : '';
+    const how = r.strength ? [r.often, TYPES[r.type]].filter(Boolean).join(' ') : '', up = r.height ? ` at ${feet(r.height)}` : '';
     return {
       title: NAMES[r.strength],
       lines: [

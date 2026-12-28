@@ -66,13 +66,13 @@ function start() {
   const onRadar = seen => seen ? [seen.title.includes('radar') ? seen.title : `${seen.title} on radar`] : [];
   /**
    * The warnings and watches at a place, and the small warning that was tapped, with what the radars see and the weather.
-   * Fires go before those that are not urgent. Or else only the radars and the weather.
+   * Fires go before those that are not urgent. Or else only the radars and the weather. sign: the warning for aircraft whose sign was tapped, which goes before all but the urgent ones.
    */
-  const about = (place, near, tapped) => {
+  const about = (place, near, tapped, sign) => {
     const name = where(place);
     return () => {
-      const alert = describe([...warnings.at(place, tapped), ...watches.at(place), ...sigmets.at(place)]);
-      const event = (alert?.urgent ? alert : fires.about(place, near)) ?? alert;
+      const alert = describe([...warnings.at(place, tapped), ...watches.at(place), ...sigmets.at(place, sign)]);
+      const event = (alert?.urgent || sign ? alert : fires.about(place, near)) ?? alert;
       if (event?.beside) return event; // the weather would be that of another place
       const more = weather.lines(place), seen = radar.about(place, name, more);
       if (!event) return seen ?? weather.about(place, name);
@@ -92,7 +92,7 @@ function start() {
       const alert = describe([...warnings.at(station, tapped), ...watches.at(station), ...sigmets.at(station)]), more = weather.lines(station), when = more.pop();
       const echo = onRadar(radar.about(station)), rest = [...echo, ...when ? [`${when}:`, ...more] : []]; // said first, or it could be taken for what the station reports
       if (alert?.urgent) return { ...alert, lines: [...alert.lines, `${said.title}:`, ...said.lines, ...rest] };
-      return { ...said, lines: [...alert ? [`${alert.title}. ${alert.when}`] : [], ...said.lines, ...rest] };
+      return { ...said, lines: [...alert ? [`${alert.title}${alert.also ? `, ${alert.also}` : ''}. ${alert.when}`] : [], ...said.lines, ...rest] };
     };
   };
   let moving = 0;
@@ -111,10 +111,11 @@ function start() {
     tapped(p) {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
       const near = reach / view.scale, warning = warnings.tapped(p, view, reach);
-      const event = unusual.at(p, view, reach), storm = cyclones.at(p, view, reach);
+      const event = unusual.at(p, view, reach), storm = cyclones.at(p, view, reach), sign = sigmets.signed(p, view, reach);
       const [station] = [stations, reports].map(source => ({ source, ...source.at(p, view, reach) })).filter(({ item }) => item).sort((a, b) => a.away - b.away);
-      if (event && !(storm?.away < event.away + 3 || station?.away < event.away)) { travel(event.item, unusual.describer(event.item, reveal), true); return; }
-      card.show(storm ? cyclones.describer(storm.item) : station ? report(station.source, station.item, warning) : place && about(place, near, warning));
+      if (event && !(storm?.away < event.away + 3 || station?.away < event.away || sign?.away < event.away)) { travel(event.item, unusual.describer(event.item, reveal), true); return; }
+      const signed = sign && !(station?.away <= sign.away) && sign.item;
+      card.show(storm ? cyclones.describer(storm.item) : signed ? about(signed, near, warning, signed) : station ? report(station.source, station.item, warning) : place && about(place, near, warning));
       forget();
       if (!place || $('card').hidden) return;
       const box = $('card').getBoundingClientRect();

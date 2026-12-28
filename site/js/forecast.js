@@ -30,7 +30,7 @@ const MODELS = [
   { id: 'aigfs', name: 'AIGFS', kinds: [], weather: true, good: 14 },
   { id: 'geos-fp', name: 'GEOS-FP', kinds: ['haze'], weather: true, good: 30 },
   { id: 'geos-cf', name: 'GEOS-CF', kinds: ['pm25', 'ozone', 'no2', 'so2', 'co'], good: 38 },
-  { id: 'aviation', name: 'GFS', kinds: ['', 10, 18, 24, 30, 34, 39].map(height => `turbulence${height}`).concat(['', 5, 10, 14, 18, 24].map(height => `icing${height}`)), good: 14 },
+  { id: 'aviation', name: 'GFS', kinds: ['', 10, 18, 24, 30, 34, 39].map(height => `turbulence${height}`).concat(['', 5, 10, 14, 18, 24].map(height => `icing${height}`), 'terrain'), good: 14 },
 ];
 
 /** Unpacks files away from the page, so that it stays smooth. */
@@ -404,7 +404,7 @@ export class Forecast {
       const had = this.cache.get(name), now = performance.now();
       if (had instanceof Field) had.used = now;
       if (had && !(now > had.retry)) continue;
-      const shape = { ...model.index.fields[kind], sharp: !LINES.test(kind) && kind !== 'ground', kinds: kind === 'precipitation' && NONE };
+      const shape = { ...model.index.fields[kind], sharp: !LINES.test(kind) && !['ground', 'terrain'].includes(kind), kinds: kind === 'precipitation' && NONE };
       const loading = { failed: had?.failed, busy: time };
       const here = () => this.cache.get(name) === loading; // still wanted
       this.cache.set(name, loading);

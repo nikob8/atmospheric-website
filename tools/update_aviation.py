@@ -13,13 +13,16 @@ index.json      as the one that update_weather.py makes, without centres
 <run>/<field>-<hour>.bin
                 One field, written by pack() in update_weather.py, with rows from the north pole to the south pole, and
                 columns east from 0°, every half degree. The number behind a name is the height in thousands of feet.
-                Without one, it is the most at any of the heights looked at. 0 is under the ground.
+                Without one, it is the most at any of the heights looked at.
                 turbulence34    how fast the energy of the air's motion passes to ever smaller eddies there, as a cube root
                                 (EDR, in m^(2/3)/s). It is what aircraft measure. At least 0.06, because less is all smooth.
                 icing10         how likely it is that ice forms on an aircraft there, in % on a scale of its own. It does
                                 not say how much ice. At least 10.
                 motion700, motion500, motion300
                                 how far the weather has moved since the map before, as in update_weather.py
+<run>/terrain.bin
+                The height of the ground in the model, in metres. Where it is above one of the heights, that is under the ground, and
+                the number there is that of the closest place where it is not, so that the page can blend what is beside it.
 """
 import concurrent.futures
 import datetime as dt
@@ -61,7 +64,7 @@ SMOOTH, LEAST = .06, 10  # the lowest numbers to write: no turbulence, and no ic
 ROUGHNESS = {'every': 1, 'step': .01, 'zero': 0, 'low': 0, 'high': 3}
 CHANCE = {'every': 1, 'step': 2, 'zero': 0, 'low': 0, 'high': 100}
 FIELDS = {**{f'turbulence{height}': ROUGHNESS for height in ('', *ROUGH)}, **{f'icing{height}': CHANCE for height in ('', *ICY)},
-          **{f'motion{level}': weather.FIELDS[f'motion{level}'] for level in STEER}}
+          **{f'motion{level}': weather.FIELDS[f'motion{level}'] for level in STEER}, 'terrain': {**weather.FIELDS['ground'], 'every': 1}}
 
 
 def latitudes():
@@ -86,6 +89,19 @@ def soften(field, there=None):
     if there is None:
         return spread(field)
     return spread(field * there) / np.maximum(spread(there), 1e-3)
+
+
+def beside(field, there):
+    """A field with the number of the closest place that is not under the ground wherever one is."""
+    import cv2
+    import numpy as np
+    if there.all():
+        return field
+    field, there = (np.pad(values, ((0, 0), (WIDTH // 8, WIDTH // 8)), 'wrap') for values in (field, there))
+    _, closest = cv2.distanceTransformWithLabels((~there).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    numbers = np.zeros(closest.max() + 1, field.dtype)
+    numbers[closest[there]] = field[there]
+    return numbers[closest][:, WIDTH // 8:-WIDTH // 8]
 
 
 def signs(levels, east, north, kelvin, heights, ground):
@@ -121,7 +137,7 @@ def signs(levels, east, north, kelvin, heights, ground):
 
 
 def turbulence(levels, *fields):
-    """EDR at each level but the first and the last, and 0 under the ground. This is how NOAA's Graphical Turbulence Guidance
+    """EDR at each level but the first and the last. It means nothing under the ground. This is how NOAA's Graphical Turbulence Guidance
     works: count each sign from its usual value in units of how much it varies, take the mean, and give that the spread
     of what aircraft measure. fields: as signs() takes them."""
     import numpy as np
@@ -130,7 +146,7 @@ def turbulence(levels, *fields):
         usual, there = USUAL['low' if level >= 500 else 'high'], (heights[i + 1] > ground).astype('f4')
         mean = sum((np.log(np.maximum(values[i], 1e-14)) - usual[name][0]) / usual[name][1] for name, values in found.items()) / len(found)
         middle, spread = usual['edr']
-        rough.append(np.exp(middle + spread * soften(mean, there) / usual['mean']) * there)
+        rough.append(np.exp(middle + spread * soften(mean, there) / usual['mean']))
     return np.stack(rough)
 
 
@@ -156,13 +172,16 @@ def make(source, run, hour, folder):
     ground, (east, north) = values['HGT:surface'], [stack(part, ALOFT) for part in weather.WIND]
     rough = turbulence(ALOFT, east, north, stack('TMP', ALOFT), stack('HGT', ALOFT), ground)
     icy = icing(stack('TMP', CLOUDY) - 273.15, stack('RH', CLOUDY), stack('VVEL', CLOUDY))
-    above = 44331 * (1 - (np.array(CLOUDY, 'f4') / 1013.25) ** .1903) > ground[..., None]  # in the standard atmosphere, which is close enough
-    icy = np.where(np.moveaxis(above, -1, 0), np.maximum(icy, LEAST), 0)
-    rough = np.where(rough > 0, np.maximum(rough, SMOOTH), 0)
-    for name, found, heights, levels in ('turbulence', rough, ROUGH, ALOFT[1:-1]), ('icing', icy, ICY, CLOUDY):
-        (folder / f'{name}-{hour}.bin').write_bytes(pack([found.max(0)], **FIELDS[name]))
-        for height, level in heights.items():
-            (folder / f'{name}{height}-{hour}.bin').write_bytes(pack([found[levels.index(level)]], **FIELDS[f'{name}{height}']))
+    for name, found, least, heights, levels in ('turbulence', rough, SMOOTH, ROUGH, ALOFT[1:-1]), ('icing', icy, LEAST, ICY, CLOUDY):
+        high = 44331 * (1 - (np.array(levels, 'f4') / 1013.25) ** .1903)  # in the standard atmosphere, as the page has it
+        there = high[:, None, None] > ground
+        if name == 'turbulence':
+            there &= stack('HGT', levels) > ground  # in cold air a level is lower than that
+        maps = {'': np.where(there, found, 0).max(0), **{height: beside(found[levels.index(level)], there[levels.index(level)]) for height, level in heights.items()}}
+        for height, values in maps.items():
+            (folder / f'{name}{height}-{hour}.bin').write_bytes(pack([np.maximum(values, least)], **FIELDS[f'{name}{height}']))
+    if hour == HOURS[0]:
+        (folder / 'terrain.bin').write_bytes(pack([ground], **FIELDS['terrain']))
     np.save(folder / f'{hour}.npy', np.stack([motion.turning(spin(east[ALOFT.index(level)], north[ALOFT.index(level)]), level) for level in STEER]))
 
 
@@ -177,13 +196,14 @@ def moves(folder, hours):
 
 def shapes():
     """What the page has to know to read each field."""
-    steer = weather.shapes()
-    return {name: steer[name] if name.startswith('motion') else {'width': WIDTH, 'height': HEIGHT, 'step': f['step'], 'zero': 0, 'parts': 1} for name, f in FIELDS.items()}
+    steer, still = weather.shapes(), {'still': True}
+    return {name: steer[name] if name.startswith('motion') else {'width': WIDTH, 'height': HEIGHT, 'step': f['step'], 'zero': 0, 'parts': 1} | (still if name == 'terrain' else {})
+            for name, f in FIELDS.items()}
 
 
 def files():
     """The names of all files of a run."""
-    return {f'{name}-{hour}.bin' for name in FIELDS for hour in (HOURS[1:] if name.startswith('motion') else HOURS)}
+    return {'terrain.bin'} | {f'{name}-{hour}.bin' for name in FIELDS if name != 'terrain' for hour in (HOURS[1:] if name.startswith('motion') else HOURS)}
 
 
 def build(source, run, folder):
@@ -203,19 +223,28 @@ def main(path):
     path, now = pathlib.Path(path), dt.datetime.now(UTC)
     path.mkdir(parents=True, exist_ok=True)
     last, have = held(path, lambda last, run: last['hours'] == list(HOURS) and last['fields'] == shapes() and files())
+    runs = []
     for source in SOURCES:
+        try:
+            runs.append((weather.newest(source, now, FILE, HOURS), source))
+        except Exception as error:  # whatever went wrong, there is another copy
+            print(f'aviation: {source}: {error!r}', file=sys.stderr)
+    runs = sorted(runs, key=lambda found: found[0], reverse=True)
+    late = not have or now - have > LATE
+    if have and runs and runs[0][0] <= have and not late:
+        print(f'aviation: already has the newest run, {have:%d %b %H:%M} UTC')
+        return
+    for run, source in runs:
+        if have and run <= have:
+            break
         began = time.monotonic()
         try:
-            run = weather.newest(source, now, FILE, HOURS)
-            if have and run <= have:
-                print(f'aviation: already has the newest run, {have:%d %b %H:%M} UTC')
-                return
             size = renew(path, run, last, functools.partial(build, source, run))
             print(f'aviation: run of {run:%d %b %H:%M} UTC, {len(HOURS)} times, {size / 1e6:.0f} MB, in {time.monotonic() - began:.0f} s')
             return
-        except Exception as error:  # whatever went wrong, there is another copy
+        except Exception as error:
             print(f'aviation: {source}: {error!r}', file=sys.stderr)
-    if not have or now - have > LATE:
+    if late:
         sys.exit('aviation: could not get a new forecast')
     print(f'::warning::Kept the turbulence and icing of {have:%d %b %H:%M} UTC, because newer ones did not arrive whole.')
 

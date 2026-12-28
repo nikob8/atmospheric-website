@@ -24,7 +24,7 @@ flight-warnings.json
         as in the outlines, and may go on past 180 degrees. What a warning does not say is left out.
         kind            turbulence, waves, which is turbulence over mountains, or icing
         from, until     in seconds since 1970
-        base, top       in feet. A base of 0 is the ground
+        base, top       in feet. A base of 0 is the ground, and one without a top goes up from there
         to, speed       where it goes, such as NE, and how fast, in knots. A speed of 0 without `to` is that it stays
         change          1 it is getting stronger, 0 not, -1 weaker
         by              the airspace that it is for
@@ -50,20 +50,24 @@ OFTEN = {'OCNL': 'occasional', 'INT': 'intermittent', 'CONT': 'continuous'}
 KINDS = {'TURB': 'turbulence', 'MTW': 'waves', 'ICE': 'icing', 'ICING': 'icing'}
 COMPASS = 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'
 CHANGE = {'INTSF': 1, 'NC': 0, 'WKN': -1}
+KNOT = 1.852  # in km/h
+PLACE = r'\b([NS])(\d\d)(\d\d)? ?([EW]?)(\d{3})(\d\d)?\b'  # N4139 W00025
+LEVEL = r'(?:FL ?)?(?:SFC|\d{3,5})(?:FT)?'  # FL350, 3000FT, or SFC, the ground
 
 
 def reports(text, now):
     """The reports about turbulence, each as a row of the file with its time in place of `before`."""
-    rows, found = csv.reader(text.splitlines()), []
+    rows, found = csv.reader(text.splitlines(), quoting=csv.QUOTE_NONE), []
     head = next((row for row in rows if 'raw_text' in row), None)  # there may be some lines before it
     if not head:
         raise ValueError('not a list of reports')
     layers = [i for i, name in enumerate(head) if name == 'turbulence_type']  # up to two, each with intensity, base, top and frequency beside it
     many = 0
     for row in rows:
-        if len(row) != len(head):
+        if len(row) < len(head):
             continue
         many += 1
+        row = [*row[:len(head) - 1], ','.join(row[len(head) - 1:])]  # the last one is the report, with all the commas that the pilot used
         r = dict(zip(head, row))
         said = [(STRENGTH[row[i + 1]], row[i], *(number(row[i + k]) for k in (2, 3)), OFTEN.get(row[i + 4])) for i in layers if row[i + 1] in STRENGTH]
         lon, lat, height = number(r['longitude'], 2), number(r['latitude'], 2), number(r['altitude_ft_msl'])
@@ -75,6 +79,8 @@ def reports(text, now):
             continue
         strength, kind, base, top, often = max(said, key=lambda s: s[0])
         raw = r['raw_text']
+        if len(said) == 2 and re.search(r'/TB [^/]*\b(?:(?:LGT|LT|LIGHT) MOD|MOD(?:ERATE)? (?:BORDERLINE )?SEV)', raw):
+            strength = sum(s[0] for s in said) // 2  # LGT MOD is what others write as LGT-MOD, and not two layers
         aircraft = re.search(r'/TP ([A-Z0-9]{2,4})\b', raw)
         found.append([lon, lat, when, height or None, base, top, strength, often, kind or None, aircraft and aircraft[1], raw])
     if many < 20:  # there are about a thousand, most of them automatic, from over the oceans, and without a word on turbulence
@@ -107,24 +113,45 @@ def ring(points):
     return text if count > 3 else None
 
 
-def height(text):
-    """In feet: SFC is the ground, FL350 is 35,000 ft, and 2000 is that."""
-    return 0 if text == 'SFC' else int(text[2:]) * 100 if text.startswith('FL') else int(text)
+def present(text):
+    """The part of a warning that is about now, and whether there was more: some also say where it will be, after a last FCST AT."""
+    text = ' '.join(text.split())
+    text = text[max(0, text.find(' SEV ')):]
+    before, _, after = text.rpartition(' FCST AT ')
+    return (before, True) if after and len(re.findall(PLACE, before)) > 1 else (text, False)
 
 
-def current(item):
-    """The same warning for where it is now. When its text also says where it will be, the source has only that."""
-    text = ' '.join(item.get('rawSigmet', '').split())
-    if ' FCST AT ' not in text or ' WI ' not in text:
-        return item
-    text = text.split(' FCST AT ')[0].split(' WI ', 1)[-1]
-    place = lambda half, sign, whole, minutes: (1 if half == sign else -1) * (int(whole) + int(minutes or 0) / 60)
-    points = [{'lat': place(p[0], 'N', p[1], p[2]), 'lon': place(p[3], 'E', p[4], p[5])} for p in re.findall(r'\b([NS])(\d\d)(\d\d)? ([EW])(\d{3})(\d\d)?\b', text)]
-    levels = re.search(r'\b(SFC|FL\d{3}|\d{4,5})/(FL)?(\d{3,5})', text)
-    if len(points) < 3 or not levels:
-        return item
-    base, _, top = levels.groups()
-    return {**item, 'coords': points, 'base': height(base), 'top': height(f'FL{top}' if len(top) == 3 else top)}
+def outlines(text):
+    """The areas in the text of a warning that has them as a list of places, as the source has them."""
+    turn = lambda half, whole, minutes: (-1 if half in ('S', 'W') else 1) * (int(whole) + int(minutes or 0) / 60)
+    lists = (re.match(rf'(?:{PLACE}[ -]*)+', part) for part in re.split(r'\bWI (?=[NS]\d)', text)[1:])
+    return [[{'lat': turn(*p[:3]), 'lon': turn(*p[3:])} for p in re.findall(PLACE, places[0])] for places in lists if places]
+
+
+def levels(text):
+    """From where and up to where a warning is, in feet, each None where it does not say."""
+    def feet(level, unit=''):
+        count = int(re.sub(r'\D', '', level) or 0)
+        return count if 'FT' in level or 'FL' not in level and (unit or count > 999) else 100 * count  # 180 is FL180 where there is no FT
+    text = re.sub(PLACE, '', text)
+    if found := re.search(rf'\b(TOP )?({LEVEL})(?:-\d{{3}})?/(?:{LEVEL}-)?({LEVEL})\b', text):  # SFC/FL060-120 goes up to FL120, and with TOP both are for the top
+        top, low, high = found.groups()
+        return None if top else feet(low, 'FT' in high), feet(high)
+    if found := re.search(rf'\bBTN (?:({LEVEL})|\w+) AND ({LEVEL})\b', text):
+        return feet(found[1]) if found[1] else None, feet(found[2])
+    if found := re.search(rf'\b(TOP |TOPS )?(ABV|BLW|TOP|TOPS) ({LEVEL})\b', text):
+        above = found[2] == 'ABV'
+        return (None, None) if above and found[1] else (feet(found[3]), None) if above else (None, feet(found[3]))
+    found = re.search(r'\bFL ?\d{3}\b', text)
+    return (feet(found[0]),) * 2 if found else (None, None)
+
+
+def end(item, text):
+    """When a warning ends: as its text says, because the source has some that go on for hours after that."""
+    said, begin = re.search(r'\bVALID (?:\d{6}/|UNTIL )(\d\d)(\d\d)(\d\d)\b', text), dt.datetime.fromtimestamp(item['validTimeFrom'], UTC)
+    days = (begin.replace(hour=0, minute=0, second=0) + dt.timedelta(days=days) for days in range(3))
+    ends = [day + dt.timedelta(hours=int(said[2]), minutes=int(said[3])) for day in days if said and day.day == int(said[1])]
+    return min([item['validTimeTo'], *(int(one.timestamp()) for one in ends if one > begin)])
 
 
 def name(item):
@@ -134,24 +161,39 @@ def name(item):
 
 
 def area(item):
-    """A warning as in the file, or None when it is of something else, or without an area."""
-    kind, item = KINDS.get(item['hazard']), current(item)
-    if not kind or item.get('airSigmetType', 'SIGMET') != 'SIGMET' or not item.get('coords'):
+    """A warning as in the file, or None when it is of something else, or not severe."""
+    kind, us = KINDS.get(item['hazard']), 'rawAirSigmet' in item  # the one source has other names for the same than the other
+    if not kind or (item['airSigmetType'] != 'SIGMET' if us else item['qualifier'] != 'SEV'):
         return None
-    outline = ring(item['coords'])
-    if not outline:
-        return None
-    if 'rawAirSigmet' in item:  # the one source has other names for the same than the other
-        states = re.search(r'VALID UNTIL \d+\s+([A-Z]{2}(?: [A-Z]{2})*)\b', item['rawAirSigmet'])
-        low, high = ([item[f'{end}{i}'] for i in (1, 2) if item[f'{end}{i}'] is not None] for end in ('altitudeLow', 'altitudeHi'))
-        more = {'base': min(low, default=None), 'top': max(high, default=None), 'by': f"the US ({states[1].replace(' ', ', ')})" if states else 'the US'}
+    raw = item['rawAirSigmet' if us else 'rawSigmet']
+    text, later = present(raw)
+    parts = item.get('coords') or []
+    if parts and isinstance(parts[0], dict):
+        parts = [parts]
+    # The source knows the borders of the airspaces, which the text may leave to them. But when that says where it will be too, the source has only that,
+    # and an area across 180 degrees is cut in two there.
+    rings = [] if later else [outline for outline in map(ring, parts) if outline]
+    if not rings or any(abs(point['lon']) == 180 for part in parts[1:] for point in part):
+        rings = [outline for outline in map(ring, outlines(text)) if outline] or rings
+    if not rings:
+        if len(parts) == 1 and len(parts[0]) == 1:  # what one aircraft has met
+            return None
+        raise ValueError(f'no area: {text}')
+    base, top = levels(text)
+    if us:
+        states = re.search(r'VALID UNTIL \d+\s+([A-Z]{2}(?: [A-Z]{2})*)\b', raw)
+        more = {'by': f"the US ({states[1].replace(' ', ', ')})" if states else 'the US'}
         if item.get('movementSpd'):
             more |= {'to': COMPASS[round(item['movementDir'] / 45) % 8], 'speed': item['movementSpd']}
     else:
-        way, speed = item.get('dir'), number(item.get('spd') or 0)
-        more = {'base': item['base'], 'top': item['top'], 'change': CHANGE.get(item.get('chng')), 'by': name(item)}
-        more |= {'speed': 0} if way == '-' else {'to': way, 'speed': speed or None}
-    return {'kind': kind, 'from': item['validTimeFrom'], 'until': item['validTimeTo'], **{key: value for key, value in more.items() if value is not None}, 'rings': [outline]}
+        moves, change = re.search(r'\bMOV (?:TO )?([NSEW]{1,3})\b(?: (\d+)(?:[-/]\d+)?(KT|KMH))?', text), re.findall(r'\b(INTSF|NC|WKN)\b', text)
+        more = {'change': CHANGE[change[-1]] if change else None, 'by': name(item)}
+        if moves:
+            more |= {'to': moves[1], 'speed': round(int(moves[2]) / (KNOT if moves[3] == 'KMH' else 1)) if moves[2] else None}
+        elif re.search(r'\bSTNR\b', text):
+            more |= {'speed': 0}
+    more = {key: value for key, value in {'base': base, 'top': top, **more}.items() if value is not None}
+    return {'kind': kind, 'from': item['validTimeFrom'], 'until': end(item, raw), **more, 'rings': rings}
 
 
 def warnings(world, us, now):
