@@ -146,20 +146,21 @@ export class Card {
   /**
    * ask: a function that returns { title, lines, link }, or null when there is nothing (more) to say. Or null, to close. It may
    * also have timing, { stage, name, text }, to say first whether it is now, coming or over, links, a list of { text, by, at, url } to
-   * read more, and action, { text, go }, for a button.
+   * read more, quote, one of these with what somebody wrote, and lang and tongue, the code and the name of the language if that is not English, and action, { text, go }, for a button.
    */
   show(ask) {
     this.ask = ask;
     this.shown = null;
     this.refresh();
+    $('card-lines').scrollTop = 0;
   }
 
   /** Ask again, so that an open card never shows something that is over. */
   refresh() {
-    const about = this.ask?.(), key = JSON.stringify(about ?? null), read = (about?.links ?? []).filter(({ url }) => /^https?:\/\//.test(url));
+    const about = this.ask?.(), key = JSON.stringify(about ?? null), read = [about?.quote, ...about?.links ?? []].filter(one => /^https?:\/\//.test(one?.url));
     if (about?.action) $('card-action').onclick = about.action.go;
     if (key === this.shown) { // keep keyboard focus where it is
-      if (about) $('card-lines').querySelectorAll('small').forEach((age, i) => { age.textContent = `${read[i].by}, ${ago(read[i].at)}`; });
+      if (about) $('card-lines').querySelectorAll('time').forEach((age, i) => { age.textContent = ago(read[i].at); });
       return;
     }
     if (!about && $('card').hidden) return;
@@ -170,10 +171,13 @@ export class Card {
       const safe = about.link?.url.startsWith('https://');
       const time = about.timing && make('p', '', { className: `timing ${about.timing.stage}` });
       time?.append(make('b', about.timing.name), ` ${about.timing.text}`);
-      $('card-lines').replaceChildren(...time ? [time] : [], ...about.lines.map(line => make('p', line)), ...read.map(({ text, by, at, url }) => {
-        const item = make('p', '', { className: 'news' }), age = make('small', `${by}, ${ago(at)}`);
+      $('card-lines').replaceChildren(...time ? [time] : [], ...about.lines.map(line => make('p', line)), ...read.map(one => {
+        const { text, by, at, url } = one, own = one === about.quote; // the link of a quote is who wrote it
+        const item = make('p', '', { className: own ? 'quote' : 'news' }), from = make('small', ''), age = make('time', ago(at)), link = make('a', own ? by : text, { href: url, target: '_blank', rel: 'noopener' });
         age.setAttribute('aria-live', 'off'); // it changes every minute
-        item.append(make('a', text, { href: url, target: '_blank', rel: 'noopener' }), age);
+        from.append(own ? link : by, one.lang ? `, in ${one.tongue}, ` : ', ', age);
+        if (one.lang) from.append(' · ', make('a', 'Translate', { href: `https://translate.google.com/?sl=${one.lang}&tl=en&op=translate&text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener' }));
+        item.append(own ? make('q', text, { lang: one.lang ?? 'en' }) : link, from);
         return item;
       }));
       $('card-lines').classList.toggle('report', !!about.links);

@@ -1,5 +1,5 @@
 // Unusual events: places where the weather or the air goes beyond what has been there at this time of year, where satellites see more
-// fires than ever around the date, strong earthquakes, and where many news sites say that something out of the ordinary is going on.
+// fires than ever around the date, strong earthquakes, and where many news sites, or forecasters, say that something out of the ordinary is going on.
 // Those of now have a red circle with rings that spread from it, those that are forecast a hollow one, and those of the last three weeks
 // a small pale dot. Each has a card. tools/update_unusual.py finds them, and describes its file.
 
@@ -24,6 +24,7 @@ const depth = x => tidy(`${round(x)} cm (${round(x / INCH * 10)} in)`); // of sn
 const speed = x => tidy(`${round(x * KMH)} km/h (${round(x * MPH)} mph)`);
 const count = x => (x < 100 ? round(x) : round(x / 10) * 10).toLocaleString('en');
 const particles = x => tidy(`${round(x).toLocaleString('en')} µg/m³`);
+const time = minutes => tidy(minutes < 90 ? `${minutes} minutes` : `${(minutes / 60).toFixed(1).replace('.0', '')} hours`);
 // What the United States call the air by its PM2.5 of a day. Under the first, nothing gets a circle.
 const verdict = x => x < 55.5 ? 'unhealthy for sensitive people' : x < 125.5 ? 'unhealthy' : x < 225.5 ? 'very unhealthy' : 'hazardous';
 const heat = { than: 'More than ever', most: 'most', layer: 'fires', value: (x, normal) => `About ${count(x)} hot spots seen by each satellite all around there. ${count(normal) === '0' ? 'None' : `About ${count(normal)}`} would be normal`, record: count };
@@ -33,30 +34,32 @@ const foul = {
 };
 
 // The kinds. name: for what the forecast shows, and short: for the menu, and for what only the news says. than: how it
-// compares with all there was, and most: what the record is. layer: what to switch on to see it. value: what the forecast says, or what was seen.
+// compares with all there was, and most: what the record is. rare: for what only forecasters write about, if it is not name. layer: what to switch on to see it. value: what the forecast says, or what was seen.
 const KINDS = {
   heat: { name: 'Unusual heat', short: 'Heat', than: 'Hotter than ever', most: 'hottest', layer: 'temperature', value: (x, normal) => `Up to ${degrees(x)}, ${apart(x - normal)} above normal`, record: degrees },
   warmth: { name: 'Unusual warmth', short: 'Warmth', than: 'Warmer than ever', most: 'warmest', layer: 'temperature', value: (x, normal) => `Up to ${degrees(x)}, ${apart(x - normal)} above normal`, record: degrees },
   cold: { name: 'Unusual cold', short: 'Cold', than: 'Colder than ever', most: 'coldest', layer: 'temperature', value: (x, normal) => `Down to ${degrees(x)}, ${apart(normal - x)} below normal`, record: degrees },
-  rain: { name: 'Unusually heavy rain', short: 'Heavy rain', than: 'More than ever', most: 'most', layer: 'precipitation', value: x => `About ${water(x)} in a day all around there, and more in places`, record: water },
-  snow: { name: 'Unusually heavy snow', short: 'Heavy snow', than: 'More than ever', most: 'most', layer: 'precipitation', value: x => `About ${depth(x)} of fresh snow in a day all around there, and more in places`, record: depth },
+  rain: { name: 'Unusually heavy rain', short: 'Heavy rain', rare: 'Unusual rain', than: 'More than ever', most: 'most', layer: 'precipitation', value: x => `About ${water(x)} in a day all around there, and more in places`, record: water },
+  snow: { name: 'Unusually heavy snow', short: 'Heavy snow', rare: 'Unusual snow', than: 'More than ever', most: 'most', layer: 'precipitation', value: x => `About ${depth(x)} of fresh snow in a day all around there, and more in places`, record: depth },
   wind: { name: 'Unusually strong wind', short: 'Strong wind', than: 'Stronger than ever', most: 'strongest', layer: 'wind', value: x => `Wind of ${speed(x)}, and more in gusts`, record: speed },
   low: { name: 'Unusually deep low', short: 'Deep low', than: 'Lower than ever', most: 'lowest', layer: 'pressure', value: (x, normal) => `Pressure down to ${round(x)} mb, ${round(normal - x)} mb below normal`, record: x => `${round(x)} mb` },
   high: { name: 'Unusually high pressure', short: 'High pressure', than: 'Higher than ever', most: 'highest', layer: 'pressure', value: (x, normal) => `Pressure up to ${round(x)} mb, ${round(x - normal)} mb above normal`, record: x => `${round(x)} mb` },
   fire: { ...heat, name: 'Unusually many fires', short: 'Fires', action: 'Show the fires' },
   volcano: { ...heat, name: 'Unusually active volcano', short: 'Volcano', action: 'Show its heat' },
   smoke: { ...foul, name: 'Unusually thick smoke', short: 'Smoke' },
-  dust: { ...foul, name: 'Unusually thick dust', short: 'Dust' },
+  dust: { ...foul, name: 'Unusually thick dust', short: 'Dust', rare: 'Unusual dust' },
   air: { ...foul, name: 'Unusually bad air', short: 'Bad air' },
-  storm: { short: 'Storm', layer: 'precipitation' },
-  flood: { short: 'Flooding', layer: 'precipitation' },
+  storm: { short: 'Storm', rare: 'Unusual storm', layer: 'precipitation' },
+  ice: { short: 'Ice storm', rare: 'Unusual ice', layer: 'precipitation' },
+  flood: { short: 'Flooding', rare: 'Unusual flooding', layer: 'precipitation' },
   tornado: { short: 'Tornado' },
-  drought: { short: 'Drought' },
+  drought: { short: 'Drought', rare: 'Unusual dryness' },
   fog: { short: 'Thick fog' },
   slide: { short: 'Landslide' },
   quake: { name: 'Strong earthquake', short: 'Earthquake', value: x => `Magnitude ${x.toFixed(1)}` },
   gas: { short: 'Gas leak or explosion' },
   sinkhole: { short: 'Sinkhole' },
+  delay: { name: 'Long flight delays', short: 'Flight delays', layer: 'precipitation' },
   turbulence: { short: 'Plane in turbulence', place: 'The circle is where most articles place it, often where the flight started or was going to, and not where it happened' },
   whales: { short: 'Unusual whale or dolphin event' },
   sharks: { short: 'Unusual shark event' },
@@ -76,11 +79,13 @@ const DID = {
 };
 const BY = { heat: 'heat', cold: 'cold', snow: 'snow', rain: 'heavy rain', flood: 'flooding', wind: 'strong wind', storm: 'a storm', tornado: 'a tornado', fog: 'fog' };
 
+const TONGUES = { de: 'German', nl: 'Dutch', es: 'Spanish' }; // of what forecasters write, if it is not English
+
 const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const list = words => words.length < 2 ? words.join() : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
 
-/** Of a moment: how many days it is from today, by the calendar of UTC. */
-const ahead = when => Math.floor(when / DAY) - Math.floor(Date.now() / DAY);
+/** Of a moment: how many days it is from today, by the calendar of UTC, or of a place where midnight is shift milliseconds before that of UTC. */
+const ahead = (when, shift = 0) => Math.floor((when + shift) / DAY) - Math.floor((Date.now() + shift) / DAY);
 const from = days => days < 1 ? 'later today' : days < 2 ? 'tomorrow' : `in ${days} days`;
 const since = days => days < 1 ? 'today' : days < 2 ? 'yesterday' : days < 14 ? `${days} days ago` : `${Math.round(days / 7)} weeks ago`;
 
@@ -89,17 +94,29 @@ const NOW = 0, COMING = 1, OVER = 2;
 const place = event => event.kind === KINDS.turbulence ? '' : ` ${event.where}`;
 const stage = event => event.until <= Date.now() ? OVER : event.from > Date.now() ? COMING : NOW;
 
-/** The last moment of an event. The day of an earthquake is only that of the quake itself, and not of the 24 hours that it stays new. */
-const end = event => event.kind === KINDS.quake ? event.from : event.until - 1;
+/** The last moment of an event. The day of an earthquake is only that of the quake itself, and not of the 24 hours that it stays new, and nobody may have said how long something lasts. */
+const end = event => event.kind === KINDS.quake || open(event) ? event.from : event.until - 1;
 
-/** When an event is, in words: { stage, name, text }. The days are those of UTC, and until is when the last one ends. */
+/** When an event is, in words: { stage, name, text }. The days are those of UTC, or of the place for flights and what only forecasters write about, and until is when the last one ends. */
 function timing(event) {
-  const first = date.format(event.from), last = date.format(end(event)), days = first === last ? first : `${first.slice(-3) === last.slice(-3) ? parseInt(first) : first} to ${last}`, now = stage(event);
-  if (now === OVER) return { stage: 'over', name: 'Past', text: `${since(-ahead(end(event)))}, ${days}` };
-  if (now === COMING) return { stage: 'coming', name: 'Forecast', text: `${from(ahead(event.from))}, ${days}` };
+  const off = shift(event), first = date.format(event.from + off), last = date.format(end(event) + off), days = first === last ? first : `${first.slice(-3) === last.slice(-3) ? parseInt(first) : first} to ${last}`, now = stage(event);
+  if (now === OVER) return { stage: 'over', name: 'Past', text: `${since(-ahead(end(event), off))}, ${days}` };
+  if (now === COMING) return { stage: 'coming', name: 'Forecast', text: `${from(ahead(event.from, off))}, ${days}` };
   const peak = Date.parse(event.peak), counted = event.kind.layer === 'fires' && peak < Date.now() - 3 * HOUR; // it was not counted again since
-  return { stage: 'now', name: 'Now', text: event.value === undefined ? 'in the news' : counted ? `in the 24 hours up to ${clock(peak)}` : event.kind === KINDS.quake || event.kind.layer === 'fires' ? 'in the last 24 hours' : ahead(end(event)) < 1 ? 'today' : `until ${last}` };
+  return { stage: 'now', name: 'Now', text: event.value === undefined && !foretold(event) && event.kind !== KINDS.delay ? 'in the news' : counted ? `in the 24 hours up to ${clock(peak)}` : event.kind === KINDS.quake || event.kind.layer === 'fires' ? 'in the last 24 hours' : open(event) ? `as of ${first}` : ahead(end(event), off) < 1 ? 'today' : `until ${last}` };
 }
+
+/** Whether only forecasters write about it. */
+const foretold = ({ kind, value, reports, said }) => value === undefined && !reports && !!said && kind !== KINDS.delay;
+
+/** Whether nobody says how long it lasts: for what has happened, the file has the day after that was written. */
+const open = event => foretold(event) && event.until === Date.parse(event.said.at) + DAY;
+
+/** How far the calendar of the place is ahead of that of UTC, for events that are not of whole days of UTC. The days that forecasters name end at midnight there. */
+const shift = event => open(event) || event.kind === KINDS.delay ? Math.round(event.at[0] / 15) * HOUR : foretold(event) ? Math.round(event.until / DAY) * DAY - event.until : 0;
+
+/** What the menu calls it. */
+const brief = event => foretold(event) ? event.kind.rare ?? event.kind.name : event.kind.short;
 
 /** What the weather was that cut the power and so on, if that is what most headlines are about. */
 const cause = ({ kind, led, did = [] }) => led && DID[did[0]] && BY[Object.keys(BY).find(name => KINDS[name] === kind)];
@@ -157,14 +174,14 @@ export class Unusual {
 
   title(event) {
     const { kind, value, did } = event, by = cause(event);
-    return `${by ? `${DID[did[0]].title} ${by}` : value === undefined ? kind.short : kind.name}${place(event)}`;
+    return `${by ? `${DID[did[0]].title} ${by}` : foretold(event) ? kind.rare ?? kind.name : value === undefined && kind !== KINDS.delay ? kind.short : kind.name}${place(event)}`;
   }
 
   /** For the menu: the most unusual ones, in few words. */
-  get rows() { return this.list.slice(0, ROWS).map(event => ({ event, name: `${event.kind.short}${place(event)}`, detail: stage(event) === COMING ? from(ahead(event.from)) : 'now' })); }
+  get rows() { return this.list.slice(0, ROWS).map(event => ({ event, name: `${brief(event)}${place(event)}`, detail: stage(event) === COMING ? from(ahead(event.from, shift(event))) : 'now' })); }
 
   /** The same for those that are over, the latest first. */
-  get pastRows() { return this.past.slice(0, PAST_ROWS).map(event => ({ event, name: `${event.kind.short}${place(event)}`, detail: since(-ahead(end(event))) })); }
+  get pastRows() { return this.past.slice(0, PAST_ROWS).map(event => ({ event, name: `${brief(event)}${place(event)}`, detail: since(-ahead(end(event), shift(event))) })); }
 
   /** The one after the event that was opened last, in the order of the menu, and after the last one the first. What is past is left out. Or null. */
   get next() {
@@ -192,9 +209,11 @@ export class Unusual {
   }
 
   describe(event, show) {
-    const { kind, name, day, value, normal, record, year, since, rate, depth, alert, link, did = [], also = [], models = [], checked = [], reports, news = [] } = event, over = stage(event) === OVER, lines = [];
+    const { kind, name, day, value, normal, record, year, since, rate, depth, alert, link, did = [], also = [], models = [], checked = [], reports, news = [], said, offices, flights = [] } = event, over = stage(event) === OVER, lines = [];
     const quake = kind === KINDS.quake, often = rate < 1.5 ? 'one' : (rate < 20 ? round(rate) : rate < 200 ? round(rate / 10) * 10 : round(rate / 100) * 100).toLocaleString('en');
-    if (value === undefined) {
+    if (kind === KINDS.delay) { // the airports below say it all
+    } else if (foretold(event)) lines.push(over ? 'Only forecasters wrote about it' : 'Only forecasters write about it so far');
+    else if (value === undefined) {
       lines.push(`${reports} news sites ${over ? 'reported' : 'report'} it`);
       if (kind.place) lines.push(kind.place);
     } else if (quake) {
@@ -210,13 +229,16 @@ export class Unusual {
     }
     const effects = did.filter((what, i) => DID[what] && !(cause(event) && i === 0)).map(what => DID[what].about);
     if (effects.length) lines.push(`In the news there: ${list(effects)}`);
+    for (const { name, average, least, longest, why, way } of flights) lines.push(`Flights ${way} ${name} ${over ? 'waited' : 'wait'} ${least === undefined ? `${time(average)} on average and up to` : `${longest < 90 ? least : time(least)} to`} ${time(longest)}, because of ${why}`);
+    if (offices > 1) lines.push(`${offices} forecast offices ${over ? 'called' : 'call'} the weather there out of the ordinary`);
     // What peaks before the time bar begins or after it ends can still be seen there, at the first or the last hour that it has.
     const action = show && kind.layer && !over;
-    if (action && Date.parse(event.peak) - Date.now() > AHEAD) lines.push('The time bar does not reach the peak yet, only the hours before it');
+    if (action && (Date.parse(event.peak) || event.from) - Date.now() > AHEAD) lines.push('The time bar does not reach the peak yet, only the hours before it');
     return {
       title: this.title(event), timing: timing(event), lines,
+      quote: said && { text: said.text, by: said.by, at: new Date(said.at), url: said.url, ...said.lang && { lang: said.lang, tongue: TONGUES[said.lang] } },
       links: news.map(({ title, site, url, at }) => ({ text: title, by: site, at: new Date(at), url })),
-      link: link && { text: 'Report of GDACS', url: link },
+      link: link ? { text: 'Report of GDACS', url: link } : flights.length && !over ? { text: 'Airport delays of the FAA', url: 'https://nasstatus.faa.gov/' } : null,
       action: action ? { text: kind.action ?? (value === undefined ? 'Show the forecast there' : 'Show it in the forecast'), go: () => show(event) } : null,
     };
   }
