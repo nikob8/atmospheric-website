@@ -10,7 +10,9 @@ one picture an hour, GMGSI, about 40 minutes after the hour. It shows how warm
 the Earth looks from space. A cloud looks colder than the ground below it, so
 this compares the picture with the temperature of the ground and the sea in the
 GFS weather model at the same hour. Without that, Siberia in winter would look
-like one big cloud. When anything goes wrong, the last files are left as they are.
+like one big cloud. Low clouds are hardly colder than the ground, so those are
+taken for clouds only where the model has some too. When anything goes wrong, the
+last files are left as they are.
 
 clouds.json     {updated, west, north, south, picture}: updated is when the
                 satellites looked. picture is a WebP image in base64, black
@@ -40,7 +42,7 @@ import pathlib
 import re
 import sys
 
-from update_weather import FILE, SOURCES, UTC, get, messages, newest, read
+from update_weather import FILE, SOURCES, UTC, blur, get, messages, newest, read
 
 BUCKET = 'https://noaa-gmgsi-pds.s3.amazonaws.com/'
 PAST = 5  # hours of movement
@@ -49,10 +51,11 @@ MOST = PAST + 2  # pictures to fetch, so that one may be missing or damaged
 FASTEST = 300  # km/h, so that a cloud that comes or goes is not taken for one that moved
 WIDTH, QUALITY = 4096, 55
 AROUND = 5000  # columns in a full circle, though most files leave out the last one
-SMALL = 1250, 750  # to find the movement in
+SMALL = 2500, 1500  # to find the movement in
 FLOW = 625, 375  # to write it down in
 FADE = 62, 70  # degrees from the equator where the clouds start to fade, and where they are gone
-GROUND, LAND, ICE = 'TMP:surface', 'LAND:surface', 'ICEC:surface'
+GROUND, LAND, ICE, SKY = 'TMP:surface', 'LAND:surface', 'ICEC:surface', 'TCDC:entire atmosphere'
+LOW = .6  # how much cloud a low one is at most, when it is not colder than that
 
 
 def pictures(now):
@@ -101,27 +104,29 @@ def at(field, lat, lon):
 
 
 def ground(when):
-    """The temperature of the ground and the sea at that hour, and how much of each place is land or ice."""
+    """The temperature of the ground and the sea at that hour, how much of each place is land or ice, and how
+    likely clouds are there, 0 to 1, by the model."""
     for source in SOURCES:
         try:
             run = newest(source, when)
-            found = messages(source + FILE.format(run, round((when - run).total_seconds() / 3600)), [GROUND, LAND, ICE])
+            found = messages(source + FILE.format(run, round((when - run).total_seconds() / 3600)), [GROUND, LAND, ICE, SKY])
             fields = {name: read(message, when) for name, message in found.items()}
-            return fields[GROUND], fields[LAND] + fields[ICE]
+            return fields[GROUND], fields[LAND] + fields[ICE], blur(fields[SKY] / 100, 3) ** 2  # smooth, since the model has them a little beside
         except Exception as error:  # whatever went wrong, there is another copy
             print(f'clouds: {source}: {error!r}', file=sys.stderr)
     raise ValueError('no ground temperature')
 
 
-def cover(warmth, lat, lon, temperature, solid):
+def cover(warmth, lat, lon, temperature, solid, likely):
     """How much cloud, 0 to 1. Even a clear sky looks a few degrees colder than the ground, because of the
     moisture in the air, and more so over land, where the model knows the temperature less well, most of
-    all where the sun bakes it."""
+    all where the sun bakes it. Where clouds are likely, half of that is enough for a low one."""
     import numpy as np
     below, land = at(temperature, lat, lon), np.clip(at(solid, lat, lon), 0, 1)
-    colder = below - warmth - 6 - land * (3 + .4 * np.clip(below - 300, 0, None))
-    colder = np.clip(np.nan_to_num(colder, nan=0), 0, None)
-    amount = 1 - np.exp(-colder ** 2 / (28 * (colder + 6)))
+    doubt, chance = 6 + land * (3 + .4 * np.clip(below - 300, 0, None)), np.clip(at(likely, lat, lon), 0, 1)
+    beyond = lambda doubt: np.clip(np.nan_to_num(below - warmth - doubt, nan=0), 0, None)
+    much = lambda colder, soft: 1 - np.exp(-colder ** 2 / (soft * (colder + 6)))
+    amount = 1 - (1 - much(beyond(doubt), 28)) * (1 - LOW * chance * much(beyond(doubt * (1 - chance / 2)), 6))
     t = np.clip((np.abs(lat) - FADE[0]) / (FADE[1] - FADE[0]), 0, 1)
     return amount * (1 - t * t * (3 - 2 * t))[:, None]
 
@@ -151,9 +156,10 @@ def movement(before, after, hours, lat):
     import cv2
     import numpy as np
     from PIL import Image
-    edge = 100  # columns from the other side, for clouds that cross it
+    edge = 200  # columns from the other side, for clouds that cross it
     a, b = (np.pad(np.asarray(image), ((0, 0), (edge, edge)), 'wrap') for image in (before, after))
     follow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    follow.setPatchSize(16)  # with the usual 8, fast clouds are missed
     flow = (follow.calc(a, b, None) - follow.calc(b, a, None))[:, edge:-edge] / 2 / SMALL[0]  # in widths of the picture
     most = FASTEST * hours / (40075 * np.cos(np.radians(lat)))
     flow /= np.maximum(1, np.hypot(flow[..., 0], flow[..., 1]) / most[:, None])[..., None]
@@ -165,7 +171,7 @@ def movement(before, after, hours, lat):
 
 
 def make(when, url):
-    """One picture: what clouds.json says about it, and a small copy to find the movement in."""
+    """One picture: what clouds.json says about it, and a small one of how cold it looks, to find the movement in."""
     import numpy as np
     from PIL import Image
     warmth, lat, lon = look(get(url))
@@ -173,13 +179,14 @@ def make(when, url):
     if lost > .02:
         raise ValueError(f'{lost:.0%} of the picture is missing')
     image = picture(cover(warmth, lat, lon, *ground(when)))
+    cold = picture(np.clip((290 - np.nan_to_num(warmth, nan=290)) / 80, 0, 1))  # whatever the model says of the ground
     half = (mercator(lat[0]) - mercator(lat[-1])) / (len(lat) - 1) / 2  # from the middle of the first row to its edge
     edge = lambda y: round(float(np.degrees(np.arctan(np.sinh(y)))), 4)
     return {
         'updated': f'{when:%Y-%m-%dT%H:%M:%SZ}', 'west': round(float(lon[0] - 180 / AROUND), 4),
         'north': edge(mercator(lat[0]) + half), 'south': edge(mercator(lat[-1]) - half),
         'picture': webp(image, quality=QUALITY, method=5),
-    }, image.resize(SMALL, Image.BOX)
+    }, cold.resize(SMALL, Image.BOX)
 
 
 def past(made):
