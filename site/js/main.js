@@ -166,7 +166,7 @@ function start() {
     if (!box.checked) box.click();
     if (layer !== 'fires') {
       film().rest();
-      (used = weather.forecast).look(layer === 'air' ? 'geos-cf' : 'gfs', event.peak ? Date.parse(event.peak) : Date.now()); // the news has no hour
+      (used = weather.forecast).look(layer === 'air' ? 'geos-cf' : 'gfs', event.peak ? Date.parse(event.peak) : Math.max(Date.now(), event.from)); // the news has no hour
       timebar.refresh();
     }
     const wide = view.width >= 700, dist = layer === 'fires' ? Math.min(view.dist, 1 + view.focal * RAD / 180) : view.dist; // a degree is 180 pixels

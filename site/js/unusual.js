@@ -1,5 +1,5 @@
 // Unusual events: places where the weather or the air goes beyond what has been there at this time of year, where satellites see more
-// fires than ever around the date, strong earthquakes, and where many news sites say that something out of the ordinary is going on.
+// fires than ever around the date, strong earthquakes, and where many news sites, or forecasters, say that something out of the ordinary is going on.
 // Those of now have a red circle with rings that spread from it, those that are forecast a hollow one, and those of the last three weeks
 // a small pale dot. Each has a card. tools/update_unusual.py finds them, and describes its file.
 
@@ -33,25 +33,26 @@ const foul = {
 };
 
 // The kinds. name: for what the forecast shows, and short: for the menu, and for what only the news says. than: how it
-// compares with all there was, and most: what the record is. layer: what to switch on to see it. value: what the forecast says, or what was seen.
+// compares with all there was, and most: what the record is. rare: for what only forecasters write about, if it is not name. layer: what to switch on to see it. value: what the forecast says, or what was seen.
 const KINDS = {
   heat: { name: 'Unusual heat', short: 'Heat', than: 'Hotter than ever', most: 'hottest', layer: 'temperature', value: (x, normal) => `Up to ${degrees(x)}, ${apart(x - normal)} above normal`, record: degrees },
   warmth: { name: 'Unusual warmth', short: 'Warmth', than: 'Warmer than ever', most: 'warmest', layer: 'temperature', value: (x, normal) => `Up to ${degrees(x)}, ${apart(x - normal)} above normal`, record: degrees },
   cold: { name: 'Unusual cold', short: 'Cold', than: 'Colder than ever', most: 'coldest', layer: 'temperature', value: (x, normal) => `Down to ${degrees(x)}, ${apart(normal - x)} below normal`, record: degrees },
-  rain: { name: 'Unusually heavy rain', short: 'Heavy rain', than: 'More than ever', most: 'most', layer: 'precipitation', value: x => `About ${water(x)} in a day all around there, and more in places`, record: water },
-  snow: { name: 'Unusually heavy snow', short: 'Heavy snow', than: 'More than ever', most: 'most', layer: 'precipitation', value: x => `About ${depth(x)} of fresh snow in a day all around there, and more in places`, record: depth },
+  rain: { name: 'Unusually heavy rain', short: 'Heavy rain', rare: 'Unusual rain', than: 'More than ever', most: 'most', layer: 'precipitation', value: x => `About ${water(x)} in a day all around there, and more in places`, record: water },
+  snow: { name: 'Unusually heavy snow', short: 'Heavy snow', rare: 'Unusual snow', than: 'More than ever', most: 'most', layer: 'precipitation', value: x => `About ${depth(x)} of fresh snow in a day all around there, and more in places`, record: depth },
   wind: { name: 'Unusually strong wind', short: 'Strong wind', than: 'Stronger than ever', most: 'strongest', layer: 'wind', value: x => `Wind of ${speed(x)}, and more in gusts`, record: speed },
   low: { name: 'Unusually deep low', short: 'Deep low', than: 'Lower than ever', most: 'lowest', layer: 'pressure', value: (x, normal) => `Pressure down to ${round(x)} mb, ${round(normal - x)} mb below normal`, record: x => `${round(x)} mb` },
   high: { name: 'Unusually high pressure', short: 'High pressure', than: 'Higher than ever', most: 'highest', layer: 'pressure', value: (x, normal) => `Pressure up to ${round(x)} mb, ${round(x - normal)} mb above normal`, record: x => `${round(x)} mb` },
   fire: { ...heat, name: 'Unusually many fires', short: 'Fires', action: 'Show the fires' },
   volcano: { ...heat, name: 'Unusually active volcano', short: 'Volcano', action: 'Show its heat' },
   smoke: { ...foul, name: 'Unusually thick smoke', short: 'Smoke' },
-  dust: { ...foul, name: 'Unusually thick dust', short: 'Dust' },
+  dust: { ...foul, name: 'Unusually thick dust', short: 'Dust', rare: 'Unusual dust' },
   air: { ...foul, name: 'Unusually bad air', short: 'Bad air' },
-  storm: { short: 'Storm', layer: 'precipitation' },
-  flood: { short: 'Flooding', layer: 'precipitation' },
+  storm: { short: 'Storm', rare: 'Unusual storm', layer: 'precipitation' },
+  ice: { short: 'Ice storm', rare: 'Unusual ice', layer: 'precipitation' },
+  flood: { short: 'Flooding', rare: 'Unusual flooding', layer: 'precipitation' },
   tornado: { short: 'Tornado' },
-  drought: { short: 'Drought' },
+  drought: { short: 'Drought', rare: 'Unusual dryness' },
   fog: { short: 'Thick fog' },
   slide: { short: 'Landslide' },
   quake: { name: 'Strong earthquake', short: 'Earthquake', value: x => `Magnitude ${x.toFixed(1)}` },
@@ -98,8 +99,11 @@ function timing(event) {
   if (now === OVER) return { stage: 'over', name: 'Past', text: `${since(-ahead(end(event)))}, ${days}` };
   if (now === COMING) return { stage: 'coming', name: 'Forecast', text: `${from(ahead(event.from))}, ${days}` };
   const peak = Date.parse(event.peak), counted = event.kind.layer === 'fires' && peak < Date.now() - 3 * HOUR; // it was not counted again since
-  return { stage: 'now', name: 'Now', text: event.value === undefined ? 'in the news' : counted ? `in the 24 hours up to ${clock(peak)}` : event.kind === KINDS.quake || event.kind.layer === 'fires' ? 'in the last 24 hours' : ahead(end(event)) < 1 ? 'today' : `until ${last}` };
+  return { stage: 'now', name: 'Now', text: event.value === undefined && !foretold(event) ? 'in the news' : counted ? `in the 24 hours up to ${clock(peak)}` : event.kind === KINDS.quake || event.kind.layer === 'fires' ? 'in the last 24 hours' : ahead(end(event)) < 1 ? 'today' : `until ${last}` };
 }
+
+/** Whether only forecasters write about it. */
+const foretold = ({ value, reports, said }) => value === undefined && !reports && !!said;
 
 /** What the weather was that cut the power and so on, if that is what most headlines are about. */
 const cause = ({ kind, led, did = [] }) => led && DID[did[0]] && BY[Object.keys(BY).find(name => KINDS[name] === kind)];
@@ -157,7 +161,7 @@ export class Unusual {
 
   title(event) {
     const { kind, value, did } = event, by = cause(event);
-    return `${by ? `${DID[did[0]].title} ${by}` : value === undefined ? kind.short : kind.name}${place(event)}`;
+    return `${by ? `${DID[did[0]].title} ${by}` : foretold(event) ? kind.rare ?? kind.name : value === undefined ? kind.short : kind.name}${place(event)}`;
   }
 
   /** For the menu: the most unusual ones, in few words. */
@@ -186,9 +190,10 @@ export class Unusual {
   }
 
   describe(event, show) {
-    const { kind, name, day, value, normal, record, year, since, rate, depth, alert, link, did = [], also = [], models = [], checked = [], reports, news = [] } = event, over = stage(event) === OVER, lines = [];
+    const { kind, name, day, value, normal, record, year, since, rate, depth, alert, link, did = [], also = [], models = [], checked = [], reports, news = [], said, offices } = event, over = stage(event) === OVER, lines = [];
     const quake = kind === KINDS.quake, often = rate < 1.5 ? 'one' : (rate < 20 ? round(rate) : rate < 200 ? round(rate / 10) * 10 : round(rate / 100) * 100).toLocaleString('en');
-    if (value === undefined) {
+    if (foretold(event)) lines.push('Only forecasters write about it so far');
+    else if (value === undefined) {
       lines.push(`${reports} news sites ${over ? 'reported' : 'report'} it`);
       if (kind.place) lines.push(kind.place);
     } else if (quake) {
@@ -206,9 +211,10 @@ export class Unusual {
     if (effects.length) lines.push(`In the news there: ${list(effects)}`);
     // What peaks before the time bar begins or after it ends can still be seen there, at the first or the last hour that it has.
     const action = show && kind.layer && !over;
-    if (action && Date.parse(event.peak) - Date.now() > AHEAD) lines.push('The time bar does not reach the peak yet, only the hours before it');
+    if (action && (Date.parse(event.peak) || event.from) - Date.now() > AHEAD) lines.push('The time bar does not reach the peak yet, only the hours before it');
     return {
       title: this.title(event), timing: timing(event), lines,
+      quote: said && { text: said.text, by: `${said.by}${offices > 1 ? `, and ${offices - 1} other office${offices > 2 ? 's' : ''}` : ''}`, at: new Date(said.at), url: said.url },
       links: news.map(({ title, site, url, at }) => ({ text: title, by: site, at: new Date(at), url })),
       link: link && { text: 'Report of GDACS', url: link },
       action: action ? { text: kind.action ?? (value === undefined ? 'Show the forecast there' : 'Show it in the forecast'), go: () => show(event) } : null,

@@ -55,6 +55,7 @@ import zlib
 
 import numpy as np
 
+import discussions
 import news
 import normals
 import past
@@ -75,6 +76,7 @@ DAYS = 6  # to look at, today included
 HOURS = 0, 6, 12, 18
 SHOWN, ALONE = 20, 10  # how many events at most that were found here, and of the news alone
 HARM = 8  # sites that have to report harm from a fire, bad air or a volcano for an event of the news alone
+TOLD_OF = 6  # the same for what only forecasters write about
 WERE, WERE_ALONE = 40, 30  # the same for those that are over
 ENOUGH = 150  # seconds after the start to stop looking at the days that are over, and go on with those the next time
 COMMON = 100  # an event is left out if there are more than so many of them in a year, after weighing where and when it is
@@ -620,22 +622,45 @@ def within(event):
     return FELT if event['kind'] == 'quake' else WIDE if event['kind'] in COVER else NEAR
 
 
-def join(events, stories, now, seen):
-    """Give the events their headlines, and make events of what else is in the news a lot. seen: from possible()."""
+def known_on(there):
+    """The events of a day that is over, as far as they have been found, for the forecasters' words about them. there: what is kept of that day."""
+    lists = {source: events for source, events in there.items() if source in ('forecast', 'news') and isinstance(events, list)}
+    return lists.get('forecast', []) + [group | {'kind': group['kinds'][0]} for group in lists.get('news', []) if group['kinds']]
+
+
+def spoken(work):
+    """What forecasters wrote lately."""
+    return [one for found in work.get('said', {}).get('offices', {}).values() for one in found]
+
+
+def quoted(event, written):
+    """An event with the best that a forecaster wrote about it, if there is anything, and on how many offices wrote that it is out of the ordinary."""
+    said, offices = discussions.quote(event, written) or (None, 0)
+    return event | {'said': said, 'offices': offices}
+
+
+def join(events, stories, now, seen, written):
+    """Give the events their headlines and what forecasters wrote, and make events of what else is in the news a lot, or what only
+    forecasters write about. seen: from possible(). written: from discussions.py."""
     left, whole = list(stories), []
     for event in events:
         near = [s for s in left if TOLD[event['kind']] & set(s['kinds']) and news.apart(s['place'], [event['at'], *event['spots']]).min() < within(event)]
         if moment(event['from']) - now > dt.timedelta(days=2):
             near = []  # what is in the news now is something else
         left = [s for s in left if not any(s is one for one in near)]
-        reports = news.spread(near) if near else 0
-        if event['rank'] <= COMMON * (1 + reports):  # what is in the news is worth more
+        reports, event = news.spread(near) if near else 0, quoted(event, written)
+        if event['rank'] <= COMMON * (1 + reports + event['offices']):  # what is in the news, or what forecasters call rare, is worth more
             whole.append(event | {'news': headlines(near), 'reports': reports, 'did': did(near)})
-    whole.sort(key=lambda event: event['rank'] / (1 + event['reports']))
+    whole.sort(key=lambda event: event['rank'] / (1 + event['reports'] + event['offices']))
     alone = [summary(group) for group in news.groups(left)]
     alone = [group | {'kind': kind_of(group, seen), 'until': iso(moment(group['until']) + news.FRESH)} for group in alone if now - moment(group['until']) < news.FRESH]
-    alone = [group for group in alone if group['kind'] and enough(group)]
-    return whole[:SHOWN] + alone[:ALONE]
+    alone = [quoted(group, written) for group in alone if group['kind'] and enough(group)][:ALONE]
+    whole = whole[:SHOWN] + alone
+    return whole + [event | {'where': place_of(event['at'])} for event in discussions.alone(written, whole, now)][:TOLD_OF]
+
+
+def place_of(at):
+    return normals.where(round(90 - at[1]), round(at[0]) % 360)
 
 
 def bygone(work, now, current):
@@ -682,12 +707,13 @@ def bygone(work, now, current):
                 return True
         return False
 
-    return [event for event in whole if not goes_on(event)][:WERE] + [event for event in alone if not goes_on(event)][:WERE_ALONE]
+    written = spoken(work) + [one for there in work['past'].values() if isinstance(there.get('said'), list) for one in there['said']]
+    return [quoted(event, written) for event in [event for event in whole if not goes_on(event)][:WERE] + [event for event in alone if not goes_on(event)][:WERE_ALONE]]
 
 
 def shown(event):
     """An event without what only this program needs."""
-    event = {key: value for key, value in event.items() if key not in ('rank', 'spots', 'kinds', 'sites') and (value or key not in ('did', 'led', 'also'))}
+    event = {key: value for key, value in event.items() if key not in ('rank', 'spots', 'kinds', 'sites') and (value or key not in ('did', 'led', 'also', 'said', 'offices'))}
     event['news'] = [{key: value for key, value in story.items() if key not in ('english', 'kinds')} for story in event['news']]
     return event
 
@@ -715,7 +741,7 @@ def main(folder):
         (folder / name).write_text(json.dumps(what, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 
     def save():
-        now_or_soon = join(together(event for event in [*(event for some in work['found'].values() for event in some), *work['quakes'].values()] if moment(event['until']) > now), work['stories'], now, work.get('possible', {}))
+        now_or_soon = join(together(event for event in [*(event for some in work['found'].values() for event in some), *work['quakes'].values()] if moment(event['until']) > now), work['stories'], now, work.get('possible', {}), spoken(work))
         over = bygone(work, now, now_or_soon)
         events = [shown(event) for event in now_or_soon + over]
         identify(events, before)
@@ -760,6 +786,10 @@ def main(folder):
         work['quakes'] = quakes(now, work['quakes'])
     except Exception as error:
         failed('the earthquakes', error)
+    try:
+        discussions.read(now, work.setdefault('said', {}), [event for some in work['found'].values() for event in some])
+    except Exception as error:
+        failed('what forecasters write', error)
     runs = {model: load(folder / model / 'index.json').get('updated') for model in (*MODELS, 'geos-cf')}
     today, burning = str(now.date()), load(folder / 'fires.json').get('updated')
     look('fires', burning, OLD, burning, lambda: fires(folder, work['volcanoes'], work['found'].get('fires', [])))
@@ -770,7 +800,7 @@ def main(folder):
     fires_of = fires_of_week(work['volcanoes'])
     past.fill(work['past'], now, {  # what the first two need is there before the day is over
         'forecast': (0, lambda day: likely(weather_of(day, work['past'][str(day)]))), 'air': (0, lambda day: likely(air_of(day))),
-        'fires': (6, lambda day: likely(fires_of(day))), 'news': (1, lambda day: news_of(day)),
+        'fires': (6, lambda day: likely(fires_of(day))), 'news': (1, lambda day: news_of(day)), 'said': (1, lambda day: discussions.of_day(day, known_on(work['past'][str(day)]))),
     }, began + ENOUGH, lambda: write('unusual-work.json', work))
     events = save()
     print(f"{len(events)} events, {len(work['stories'])} stories, {len(work['news'].get('missed', []))} lists still to read, from {work['basis']}")
