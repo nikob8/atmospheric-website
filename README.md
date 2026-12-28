@@ -151,11 +151,11 @@ rain or snow in between would have it when the real map has none, or the other w
 hours between those are a mixture, and the card says so.
 
 - **Temperature and dew point** are brought from the height of the ground in the model to that of the airport, with 5 °C for each kilometre. For the one station in ten where the two are more than 200 m apart, that brings the
-  mistake in the temperature from 3.4 to 2.9 °C. The list of stations has the height of about 20 small airports in the US in feet where it should be in metres, and those are put right.
+  mistake in the temperature from 3.4 to 2.9 °C. The list of stations has the height of 20 small airports in the US in feet where it should be in metres, and those are put right.
 - **Clouds** are those low down, and half of those at middle heights. High ones are left out, because automatic stations hardly see them. That fits what airports report much better than all clouds together. A ceiling is
-  the height above the airport of what covers more than half of the sky. One of a few hundred feet is mostly fog in the model: of those up to 300 ft, one in four was reported as 500 ft or less.
+  how high above the airport the clouds are that cover more than half of the sky, or above the ground in the model where that is lower. One of a few hundred feet is mostly fog in the model: of those up to 300 ft, one in four was reported as 500 ft or less.
 - **Gusts** are given from 20 knots on, when they are at least 5 knots above the wind.
-- **Rain and snow** show from 0.1 mm an hour on, as on the maps, and only as rain, snow, freezing rain or ice pellets. Where the airport is lower than the ground in the model and so 3 °C or more, snow is taken for rain, and freezing rain from 1 °C on.
+- **Rain and snow** show from 0.1 mm an hour on, as on the maps, and only as rain, snow, freezing rain or ice pellets. At 3 °C or more, snow is taken for rain, and freezing rain from 1 °C on. Most of that is at airports that are lower than the ground in the model.
 - **Fog, mist, how far one can see, and thunderstorms** are not in it. In the same test, all ways that were tried to find fog or thunderstorms in GFS were wrong about nine times in ten or more.
 
 Tested on 32 forecasts of GFS, for the 20th of each month of 2026, against what about 5,000 airports then reported: 61,000 reports, most of them compared with three forecasts. What is above was chosen with other days. The numbers are how far

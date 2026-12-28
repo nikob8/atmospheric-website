@@ -341,7 +341,7 @@ export class Weather {
   /** The weather at a place as lines, to add to a card about something else there. */
   lines(place, said) {
     const words = this.words(place, said).map(([main, rest]) => `${main} ${rest}`.trim());
-    return words.length ? [...words, this.when] : [];
+    return words.length ? [...words, this.when(said)] : [];
   }
 
   /** The card about the weather at a place, or null when there is none. name: how to call the place. */
@@ -349,12 +349,13 @@ export class Weather {
     const [first, ...others] = this.words(place);
     if (!first) return null;
     const [title, rest] = first;
-    return { title, lines: [rest && rest[0].toUpperCase() + rest.slice(1), ...others.map(pair => pair.join(' ').trim()), name, this.when].filter(Boolean) };
+    return { title, lines: [rest && rest[0].toUpperCase() + rest.slice(1), ...others.map(pair => pair.join(' ').trim()), name, this.when()].filter(Boolean) };
   }
 
-  get when() {
-    const { names, shown, filling } = this.forecast;
-    return `${names.join(' and ')} ${until(shown.time, filling)}`;
+  /** From which models the words are, and for when. said: as words() takes it. */
+  when(said = []) {
+    const { names, filled } = this.forecast.origin(said.map(name => ({ falls: 'precipitation', air: this.layers.air.showing })[name] ?? name));
+    return `${names.join(' and ')} ${until(this.forecast.shown.time, filled)}`;
   }
 
   // Highs and lows, and the numbers on the height and thickness lines, on the flat canvas

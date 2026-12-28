@@ -38,6 +38,10 @@ SHAPES = {
     'sites': {'parts': 5, 'still': True},  # the same for all hours
 }
 LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+IN_FEET = {  # small airports in the US whose height the list has in feet, although it says metres. Once it has another number, that is taken as it is
+    'K1O2': 1379, 'K4V9': 1774, 'K8A1': 615, 'K8D4': 775, 'K98D': 1874, 'K9K7': 1615, 'KBFZ': 1032, 'KC24': 8680, 'KEOD': 593, 'KEOP': 660, 'KI93': 735,
+    'KK61': 1416, 'KLLR': 572, 'KN24': 7700, 'KN40': 560, 'KN66': 1763, 'KO26': 3680, 'KO61': 1286, 'KU96': 4388, 'KXNI': 6370,
+}
 LAPSE = .005  # °C that a metre up costs. 5 °C a kilometre fits the airports best, for the dew point too
 KNOTS, FEET = 1.94384, 3.28084
 GUST = 20, 5  # knots of a gust, and how many more than the wind, from which on it is mentioned
@@ -60,26 +64,31 @@ def known(lon, lat):
     return None not in (lon, lat) and abs(lon) <= 180 and abs(lat) <= 90
 
 
+def metres(name, height):
+    """How high a station is, from what the list has, or None. Where it does not know, that is 9999."""
+    return None if height is None or height > 9000 else height / FEET if IN_FEET.get(name) == round(height) else height
+
+
 def prepare(folder):
-    """Find the stations, write sites.bin, and leave for sample() in places.npy where they are, how high, and whether that may be in feet. Those are
-    all that report now and then, and not only now, because some airports are closed at night."""
+    """Find the stations, write sites.bin, and leave where they are and how high for sample() in places.npy. Those are all that report now and
+    then, and not only now, because some airports are closed at night."""
     import numpy as np
     try:  # what update_stations.py has just made
-        sites = {row[0]: (row[4], row[5], None, False, False) for row in json.loads((folder.parents[2] / 'stations.json').read_text(encoding='utf-8'))['stations']}
+        sites = {row[0]: (row[4], row[5], None, False) for row in json.loads((folder.parents[2] / 'stations.json').read_text(encoding='utf-8'))['stations']}
     except (OSError, ValueError):
         sites = {}
     try:
         found = json.loads(gzip.decompress(fetch(STATIONS)))
-        sites |= {s['id']: (s['lon'], s['lat'], s['elev'] if (s['elev'] or 0) < 9000 else None, 'TAF' in s['siteType'], s['country'] == 'US' and s['wmoId'] is None)
+        sites |= {s['id']: (s['lon'], s['lat'], metres(s['id'], s['elev']), 'TAF' in s['siteType'])
                   for s in found if ('METAR' in s['siteType'] or s['id'] in sites) and known(s['lon'], s['lat'])}
     except Exception as error:  # then those that report now will do. Their heights are not known
         print(f'station forecast: the list of stations: {error!r}', file=sys.stderr)
     if len(sites) < 1000:
         raise ValueError(f'only {len(sites)} stations')
     sites = {name: site for name, site in sorted(sites.items()) if len(name) == 4 and set(name) <= set(LETTERS) and known(*site[:2])}
-    np.save(folder / 'places.npy', np.array([[lon, lat, np.nan if up is None else up, unsure] for lon, lat, up, _, unsure in sites.values()], float).T)
+    np.save(folder / 'places.npy', np.array([[lon, lat, np.nan if up is None else up] for lon, lat, up, _ in sites.values()], float).T)
     letters = [[LETTERS.index(name[i]) + 1 for name in sites] for i in range(4)]
-    (folder / 'sites.bin').write_bytes(pack(np.array([*letters, [taf for *_, taf, _ in sites.values()]], int)))
+    (folder / 'sites.bin').write_bytes(pack(np.array([*letters, [taf for *_, taf in sites.values()]], int)))
 
 
 def dew_point(humidity, pressure):
@@ -94,7 +103,7 @@ def sample(folder, hour, ground, celsius, dew, wind, pressure, rate, kind, cloud
     gusts in m/s, the pressure in hPa, and the precipitation in mm an hour and as a number from KINDS. clouds is how much of the sky those low
     down and at middle heights cover, from 0 to 1 each, and ceiling the height above the sea of what covers more than half of it, in m, or no number."""
     import numpy as np
-    lon, lat, height, unsure = np.load(folder / 'places.npy')
+    lon, lat, height = np.load(folder / 'places.npy')
     rows, columns = ground.shape
     x, y = lon % 360 * columns / 360, (90 - lat) * (rows - 1) / 180
     left, top = np.floor(x).astype(int), np.minimum(np.floor(y).astype(int), rows - 2)
@@ -103,8 +112,6 @@ def sample(folder, hour, ground, celsius, dew, wind, pressure, rate, kind, cloud
     at = lambda field: sum(field[place] * weight for place, weight in corners)
     none = np.full(lon.shape, np.nan)
     land = at(ground)
-    # The list has the height of about 20 small airports in the US in feet, and says that it is in metres. Those fit the ground of the model much better as feet.
-    height = np.where((unsure == 1) & (height - land > 400) & (abs(height / FEET - land) < .4 * (height - land)), height / FEET, height)
     pole = np.where(lat < -89, -1, 1)  # the station there is listed at 180°, and calls the way to Greenwich north
     warmer = np.nan_to_num(land - height) * LAPSE
     found = {'temperature': at(celsius) + warmer, 'dew': none if dew is None else np.minimum(at(dew), at(celsius)) + warmer, 'east': at(wind[0]) * KNOTS * pole, 'north': at(wind[1]) * KNOTS * pole}

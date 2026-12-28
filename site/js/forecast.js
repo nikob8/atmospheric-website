@@ -391,10 +391,8 @@ export class Forecast {
     return from ? [from, to].some(file => file && !!this.cache.get(file.name)?.failed) : index !== null || feed.failed;
   }
 
-  /** Whether a model in use has no map of its own for the wanted time, so that it is made from those before and after. And the same for what is showing. */
+  /** Whether a model in use has no map of its own for the wanted time, so that it is made from those before and after. */
   get filled() { return [...this.kinds].some(kind => kind !== 'sites' && this.owner(kind).usable && !this.owner(kind).made(kind, this.times[this.wanted])); }
-
-  get filling() { return !!this.shown && Object.entries(this.shown.fields).some(([kind, moment]) => moment && !TABLES.includes(kind) && !moment.from.still && !moment.from.model.made(kind, this.shown.time)); }
 
   /** Whether the last try to fetch the wanted time failed. A model without a forecast does not count: the menu says so, and the others go on. */
   get failed() { return this.usable && [...this.kinds].some(kind => this.owner(kind).usable && this.broken(kind, this.times[this.wanted])); }
@@ -524,8 +522,17 @@ export class Forecast {
   /** Whether a kind is showing, from the right model, or cannot be for now. */
   settled(kind) { return !this.shown || this.shown.fields[kind]?.from.model === this.owner(kind) || this.broken(kind, this.times[this.wanted]); }
 
-  /** The names of the models that the maps that are showing are from. After another one was picked, that takes a moment to change. */
-  get names() { return [...new Set(this.models.filter(model => Object.entries(this.shown?.fields ?? {}).some(([kind, moment]) => !TABLES.includes(kind) && moment?.from.model === model)).map(({ name }) => name))]; }
+  /**
+   * Of the maps that are showing, but for those of some kinds: { names, filled }, the names of their models, and whether one of them is made from those before
+   * and after. After another model was picked, the names take a moment to change.
+   */
+  origin(without) {
+    const maps = Object.entries(this.shown?.fields ?? {}).filter(([kind, moment]) => moment && !TABLES.includes(kind) && !without.includes(kind)).map(([kind, { from }]) => ({ kind, from }));
+    return {
+      names: [...new Set(this.models.filter(model => maps.some(({ from }) => from.model === model)).map(({ name }) => name))],
+      filled: maps.some(({ kind, from }) => !from.still && !from.model.made(kind, this.shown.time)),
+    };
+  }
 
   /**
    * The two Moments to draw for a kind, and how far the first has turned into the second. Or null. While time goes on from one map
