@@ -31,9 +31,10 @@ unusual.json    {updated, since, events}, the most unusual first. updated is whe
                 models, checked which models agree, out of those that could be asked. Fires have neither
                 name            that of the volcano
 unusual-work.json
-                What this program needs the next time: what was found, the stories of the last day and a half, and what news.py
-                has to remember.
+                What this program needs the next time: what was found, the stories of the last day and a half, what news.py
+                has to remember, and where the weather is such that the news about snow, heat and cold can be true.
 """
+import base64
 import concurrent.futures
 import datetime as dt
 import json
@@ -51,7 +52,7 @@ from polyline import decode
 from update_weather import FILE, SOURCES, UTC, get, read
 
 EONET = 'https://eonet.gsfc.nasa.gov/api/v3/events?category=volcanoes&status=open'
-VERSION = 2  # of the work file. Another one is not used
+VERSION = 3  # of the work file. Another one is not used
 DAYS = 6  # to look at, today included
 HOURS = 0, 6, 12, 18
 SHOWN, ALONE = 18, 6  # how many events at most that were found here, and of the news alone
@@ -75,6 +76,9 @@ TOLD = {
 # Which kinds can be one event, if their middles are not too far apart. Any two kinds of weather can too.
 ONE = {'fire', 'smoke', 'air'}, {'volcano', 'smoke', 'dust', 'air'}, {'dust', 'wind', 'low'}
 SORTS = {'smoke': 'air', 'dust': 'air', 'volcano': 'fire'}  # what is the same but for its cause
+# What a model can hardly miss, so headlines alone are not enough for it, and within how many km of the stories it has to be.
+CHECKED = {'snow': 150, 'heat': 300, 'cold': 300}
+FLAKES = 5  # mm of water in a day, about 5 cm of snow, that somewhere there has to get before it is called heavy
 NAMES = {'rain': 'flood'}  # what a kind in the news is called here
 FELL, SNOWY = 'APCP:surface', 'CSNOW:surface'
 MOMENT = {'kelvin': 'TMP:2 m above ground', 'pressure': 'PRMSL:mean sea level', 'east': 'UGRD:10 m above ground', 'north': 'VGRD:10 m above ground'}
@@ -238,12 +242,38 @@ def tell(kind, event, days, fields):
     }, number, np.divmod(cells, 360)
 
 
-def forecast(run, folder, now):
+def possible(days, weather):
+    """For each kind in CHECKED, the cells where the weather is like that on any of the days, packed into a text."""
+    fields = {kind: np.zeros((181, 360), bool) for kind in CHECKED}
+    for day, values in zip(days, weather):
+        fields['snow'] |= values['snow'] >= FLAKES
+        fields['heat'] |= normals.correct('warmest', day, values['warmest']) > normals.normal('warmest', day)[0]
+        fields['cold'] |= normals.correct('coldest', day, values['coldest']) < normals.normal('coldest', day)[0]
+    return {kind: base64.b64encode(zlib.compress(np.packbits(field).tobytes())).decode() for kind, field in fields.items()}
+
+
+def kind_of(stories, seen):
+    """What to call what some stories are about: what most of them name, if the weather there is like that. None if it is nothing then.
+    seen: from possible(), or empty if there is nothing to compare with yet."""
+    kinds = [kind for story in stories for kind in story['kinds']]
+    cells = np.stack(np.meshgrid(np.arange(360), 90 - np.arange(181)), -1).reshape(-1, 2)
+    away = np.min([news.apart(spot, cells) for spot in {tuple(story['place']) for story in stories}], 0)
+    for kind in sorted(set(kinds), key=lambda one: (kinds.count(one), one), reverse=True):
+        if kind not in CHECKED or kind not in seen:
+            return kind
+        if np.unpackbits(np.frombuffer(zlib.decompress(base64.b64decode(seen[kind])), np.uint8))[:len(cells)][away < CHECKED[kind]].any():
+            return kind
+    return 'storm' if 'snow' in kinds else None  # so it is not snow, but something is going on
+
+
+def forecast(run, folder, now, work):
     """The unusual weather in a run of GFS."""
     first = now.date()
-    days = [first + dt.timedelta(days=ahead) for ahead in range(DAYS)]
+    days = [first + dt.timedelta(days=ahead) for ahead in range(-1, DAYS)]
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         weather = list(pool.map(lambda day: day_of_gfs(run, day), days))
+    work['possible'] = possible(days[:3], weather[:3])  # from yesterday to tomorrow, like the news
+    days, weather = days[1:], weather[1:]
     others = []
     for name in MODELS:
         if name != 'gfs':
@@ -419,8 +449,8 @@ def identify(events, before):
     return events
 
 
-def join(events, stories, now):
-    """Give the events their headlines, and make events of what else is in the news a lot."""
+def join(events, stories, now, seen):
+    """Give the events their headlines, and make events of what else is in the news a lot. seen: from possible()."""
     left, whole = list(stories), []
     for event in events:
         near = [s for s in left if TOLD[event['kind']] & set(s['kinds']) and news.apart(s['place'], [event['at'], *event['spots']]).min() < (WIDE if event['kind'] in COVER else NEAR)]
@@ -438,10 +468,11 @@ def join(events, stories, now):
         latest = max(moment(s['at']) for s in group)
         if now - latest > news.FRESH:
             continue
+        kind = kind_of(group, seen)
+        if not kind:
+            continue
         spots = [tuple(s['place']) for s in group]
         east, north = max(set(spots), key=spots.count)
-        kinds = [kind for s in group for kind in s['kinds']]
-        kind = max(set(kinds), key=lambda one: (kinds.count(one), one))
         row, column = round(90 - north), round(east) % 360
         alone.append({
             'kind': NAMES.get(kind, kind), 'at': [east, north], 'where': normals.where(row, column),
@@ -467,7 +498,7 @@ def main(folder):
         (folder / name).write_text(json.dumps(what, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 
     def save():
-        shown = identify(join(together(event for some in work['found'].values() for event in some if moment(event['until']) > now), work['stories'], now), before)
+        shown = identify(join(together(event for some in work['found'].values() for event in some if moment(event['until']) > now), work['stories'], now, work.get('possible', {})), before)
         looked = [work['done'][what] for what in ('forecast', 'fires', 'air') if what in work['done']]
         if looked:
             write('unusual.json', {'updated': max(looked), 'since': normals.FIRST, 'events': shown})
@@ -508,7 +539,7 @@ def main(folder):
     look('fires', burning, OLD, burning, lambda: fires(folder, work['volcanoes'], work['found'].get('fires', [])))
     look('air', runs['geos-cf'], STALE, [today, runs['geos-cf'], runs['geos-fp']], lambda: air(folder, now))
     save()
-    look('forecast', runs['gfs'], OLD, [today, *(runs[model] for model in MODELS)], lambda: forecast(moment(runs['gfs']), folder, now))
+    look('forecast', runs['gfs'], OLD, [today, *(runs[model] for model in MODELS)], lambda: forecast(moment(runs['gfs']), folder, now, work))
     shown = save()
     print(f"{len(shown)} events, {len(work['stories'])} stories, {len(work['news'].get('missed', []))} lists still to read, from {work['basis']}")
     late = [what for what in ('forecast', 'fires', 'air', 'news') if what not in work['done'] or now - moment(work['done'][what]) > OLD]
