@@ -37,10 +37,12 @@ export class Clouds extends Film {
       uniform float reach, part, shown, daylight, scale;
       ${DAYLIGHT}
       ${LOOK}
+      vec2 move(vec2 at) { return (textureLod(flow, at, 0.).rg * 255. - 128.) * reach; }
       vec4 paint(vec3 p, float h, float edge) {
         float up = clamp(p.y, -.99, .99), high = .5 * log((1. + up) / (1. - up));
         vec2 at = vec2((atan(p.x, p.z) - frame.x) / 6.283185307, (frame.y - high) / frame.z);
-        vec2 way = part > 0. && reach > 0. ? (textureLod(flow, at, 0.).rg * 255. - 128.) * reach : vec2(0.);
+        vec2 way = part > 0. && reach > 0. ? move(at) : vec2(0.);
+        if (part > 1.) for (int i = 0; i < 2; i++) way = move(at - (part - 1.) * way); // the movement is carried on too
         float cloud = look(map, at - part * way, p);
         if (part > 0.) cloud = mix(cloud, look(next, at + (1. - part) * way, p), smoothstep(.15, .85, part));
         vec3 c = mix(vec3(.50, .56, .64), vec3(.86, .90, .95), cloud) * mix(1., mix(.38, 1., day(p, sun)), daylight);
