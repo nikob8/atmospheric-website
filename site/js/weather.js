@@ -19,6 +19,7 @@ const KMH = 3.6, KNOTS = 1.94384, MPH = 2.23694, INCH = 25.4, FOOT = .3048;
 const DRY = amount(.1); // under this, nothing falls
 const CLEAR = .05; // optical depth under which dust and smoke are not worth a word
 const LINES = '#d9c8ff', COLD = '#8fc0ff', WARM = '#ff9d8a'; // the numbers on the lines
+export const FLUFF = 10; // how many times as deep as its water fresh snow is taken to be. README.md says when it is more or less
 const FREEZING = 5400; // metres of thickness: about where rain turns into snow, near sea level. The last blue line
 const EQUATOR = .06; // the sine of the latitude up to which turning one way or the other is not called cyclonic
 
@@ -48,6 +49,7 @@ const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest'
 const round = x => Math.round(x) || 0; // never minus zero
 const minus = text => text.replaceAll('-', '−');
 const digits = x => x < 9.95 ? x.toFixed(1) : `${round(x)}`;
+const inches = (mm, places) => { const x = mm / INCH, least = 10 ** -places; return `${x < least / 2 ? `under ${least}` : x.toFixed(places)} in`; };
 /** For which time a forecast is. filled: whether that is made from the maps before and after. */
 export const until = (time, filled) => `forecast for ${clock(time)}${filled ? ', interpolated' : ''}`;
 const parts = (x, under) => x < under ? `under ${under}` : x < 9.95 ? x.toFixed(1) : round(x).toLocaleString('en');
@@ -256,7 +258,7 @@ export class Weather {
   get key() {
     const { layers } = this, key = (ramp, values, unit, to = v => v) => ({ rows: [{ css: ramp.css }], unit, marks: values.map(v => ({ at: ramp.along(to(v)), text: minus(`${v}`) })) });
     if (this.live(layers.temperature)) return key(TEMPERATURE, [-40, -20, 0, 20, 40], '°C');
-    if (this.live(layers.precipitation)) return { ...key(KINDS[0].ramp, [.1, .5, 2, 10, 50], this.falling.over ? `mm/h, ${this.falling.over} h mean` : 'mm/h', amount), rows: KINDS.map(({ name, ramp }) => ({ name, css: ramp.css })) };
+    if (this.live(layers.precipitation)) return { ...key(KINDS[0].ramp, [.1, .5, 2, 10, 50], `mm/h of water${this.falling.over ? `, ${this.falling.over}\u00a0h\u00a0mean` : ''}`, amount), rows: KINDS.map(({ name, ramp }) => ({ name, css: ramp.css })) };
     if (this.live(layers.wind)) return LEVELS[layers.wind.showing].wind === JET ? key(JET, [0, 100, 200, 300], 'km/h', v => v / KMH) : key(WIND, [0, 40, 80, 120, 160], 'km/h', v => v / KMH);
     if (this.live(layers.upper)) return key(VORTICITY, [-20, 0, 20, 40], '10⁻⁵/s');
     if (this.live(layers.haze)) return { ...key(HAZE[0].ramp, [.1, .3, 1, 3], 'optical depth', depth), rows: HAZE.map(({ name, ramp }) => ({ name, css: ramp.css })) };
@@ -296,7 +298,10 @@ export class Weather {
     if (turbulence !== undefined) words.push(this.bumpy(turbulence));
     if (icing !== undefined) words.push(this.icy(icing));
     if (temperature !== undefined) words.push(minus(`${round(temperature)} °C`));
-    if (falls) words.push(falls.rate && falls.kind ? `${falls.kind} ${digits(falls.rate)} mm/h` : 'Dry');
+    if (falls) {
+      const { rate: fell, kind } = falls;
+      words.push(!fell || !kind ? 'Dry' : kind === 'Snow' ? `Snow ~${digits(fell * FLUFF / 10)} cm/h (${digits(fell)} mm water)` : `${kind} ${digits(fell)} mm/h`);
+    }
     if (buried) words.push('Under the ground');
     if (height !== undefined) words.push(`${round(height)} m`);
     if (vorticity !== undefined) words.push(minus(`vorticity ${round(this.cyclonic(vorticity, place))}`));
@@ -304,7 +309,7 @@ export class Weather {
     if (pressure !== undefined) words.push(`${round(pressure)} mb`);
     if (thickness !== undefined) words.push(`${round(thickness / 10)} dam`);
     if (!words.length) words.push(...this.beyond(place));
-    return words.join(', ');
+    return words.join(', ').replace(/(\d) /g, '$1\u00a0'); // a number stays on one line with its unit
   }
 
   /** What to say where a model has nothing because it ends before that, or an empty list. */
@@ -347,8 +352,10 @@ export class Weather {
     if (icing !== undefined) words.push([this.icy(icing), up('icing', icing >= ICING.steps[0])]);
     if (temperature !== undefined) words.push([minus(`${round(temperature)} °C (${round(temperature * 1.8 + 32)} °F)`), this.forecast.shown.fields.temperature.from.layer ? 'in the lowest layer of air in the model' : '']);
     if (falls) {
-      const snow = falls.kind === 'Snow' ? 'of water, as snow ' : '', inches = falls.rate / INCH;
-      words.push(falls.rate && falls.kind ? [falls.kind, `${digits(falls.rate)} mm an hour ${snow}(${inches < .005 ? 'under 0.01' : inches.toFixed(2)} in)${this.falling.over ? `, about the mean of the ${this.falling.over} hours around that time${this.guessed(this.falling) ? '. Its type is an estimate' : ''}` : ''}`] : ['No rain or snow', '']);
+      const { rate: fell, kind } = falls, water = inches(fell, 2), deep = fell * FLUFF; // in mm
+      const much = kind === 'Snow' ? `about ${digits(deep / 10)} cm an hour (${inches(deep, 1)}), from ${digits(fell)} mm of water (${water})` : `${digits(fell)} mm an hour (${water})`;
+      const mean = this.falling.over ? `, about the mean of the ${this.falling.over} hours around that time${this.guessed(this.falling) ? '. Its type is an estimate' : ''}` : '';
+      words.push(fell && kind ? [kind, much + mean] : ['No rain or snow', '']);
     }
     if (buried) words.push([`Under the ground at ${buried}`, 'The land here is higher than this level.']);
     if (height !== undefined) words.push([`${level} mb at ${round(height).toLocaleString('en')} m`, '']);

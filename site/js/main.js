@@ -28,7 +28,7 @@ import { Unusual } from './unusual.js';
 import { View } from './view.js';
 import { Warnings } from './warnings.js';
 import { Watches } from './watches.js';
-import { Weather } from './weather.js';
+import { FLUFF, Weather } from './weather.js';
 
 const $ = id => document.getElementById(id);
 const RAD = Math.PI / 180, HOUR = 3600000;
@@ -286,7 +286,7 @@ function start() {
     ] },
     { name: 'Weather', note: () => weather.forecast.note(), layers: [
       forecast('temperature', 'Temperature', () => weather.warmth, { not: ['radar', 'precipitation', 'wind', 'upper'] }),
-      forecast('precipitation', 'Precipitation', () => `Rain, snow, freezing rain or ice pellets. ${weather.estimate}Comes with pressure and thickness`, { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
+      forecast('precipitation', 'Precipitation', () => `Rain, snow, freezing rain or ice pellets. ${weather.estimate}Snow is taken to be ${FLUFF} times as deep as its water. Comes with pressure and thickness`, { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
       forecast('wind', 'Wind', () => weather.breeze, { not: ['radar', 'temperature', 'precipitation', 'upper'] }),
       forecast('upper', 'Height, vorticity and wind', () => `${aloft('upper')}. ${weather.windless}Height lines blue up to ${weather.cold / 10} dam, red above`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
       forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
