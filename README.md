@@ -83,8 +83,9 @@ The NGM is the [Nested Grid Model](https://github.com/nikob8/NGM_Rebirth), which
 own repository, on GitHub too: every three hours, from what GFS has for that time, and it puts a chart for every hour of two days
 [on its page](https://nikob8.github.io/NGM_Rebirth/). The job looks there for a new run each time, downloads its charts, 52 MB, and puts them on the grid of GFS, 41 MB, which takes
 less than a minute. The model is still being worked on, and nothing has to be done here for that: a new version of it shows from its next run on, also when its grids or its
-number of hours change. A new field needs a line in `tools/update_ngm.py`. If its charts are ever packed in another way, or a field that the globe shows is gone, the
-site keeps the last run, and the job goes on with a warning. `read()` in that file is what to change then.
+number of hours change. A new field needs a line in `sources()` in `tools/update_ngm.py`. If its charts are ever packed in another way, the site keeps the last run, and the job
+goes on with a warning: `read()` in that file is what to change then. The same happens when a field is gone that every run must have, those in `ALWAYS` and `NEEDED`.
+Any other that is gone is left out without a warning, and another model stands in for it.
 
 Dust, smoke and air quality come from two models of NASA. GEOS-FP makes a new forecast at 00 and 12 UTC, which is there
 9 to 15 hours later, and GEOS-CF one at 09 UTC, which is there about 11 hours later. GEOS-FP also has the weather, to compare
