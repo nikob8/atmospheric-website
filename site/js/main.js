@@ -289,6 +289,9 @@ function start() {
       forecast('precipitation', 'Precipitation', () => `Rain, snow, freezing rain or ice pellets. ${weather.estimate}Snow is taken to be ${FLUFF} times as deep as its water. Comes with pressure and thickness`, { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
       forecast('wind', 'Wind', () => weather.breeze, { not: ['radar', 'temperature', 'precipitation', 'upper'] }),
       forecast('upper', 'Height, vorticity and wind', () => `${aloft('upper')}. ${weather.windless}Height lines blue up to ${weather.cold / 10} dam, red above`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
+      forecast('combined', '500 mb height, wind and surface temperature', () => weather.stacked, {
+        short: '500\u00a0mb and temperature', not: ['radar', 'temperature', 'precipitation', 'wind', 'upper', 'pressure', 'thickness', 'turbulence', 'icing', 'haze', 'air', 'monitors'],
+      }),
       forecast('pressure', 'Pressure', 'At sea level, a line every 4 mb', { not: ['upper'] }),
       forecast('thickness', 'Thickness', '1000 to 500 mb, in dam. Blue up to 540, red above', { not: ['upper'], with: ['pressure'] }),
       { id: 'metar', name: 'Forecast METAR', note: () => expected.note, hidden: () => expected.hidden, key: FORECAST_KEY, on: false, set: on => { weather.set('metar', on); stations.lend(on); arrange(); timebar.refresh(); card.refresh(); } },
