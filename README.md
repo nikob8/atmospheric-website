@@ -226,16 +226,16 @@ files, and [OpenAQ](https://openaq.org/), which has them and many others in one 
 
 | Key | What it does |
 | --- | --- |
+| W, A, S, D | Turn the globe: north, west, south and east, for as long as they are down. Two at once go diagonally |
 | Left, right | One picture back or on, and stop there. With the focus in the player, only the radar moves. The radar goes in steps of ten minutes, the clouds from one satellite picture to the next, ten minutes or, further back, an hour apart, and the forecast in steps of an hour. While Radar is on, the clouds follow it. With pressure lines and clouds or radar together, it is one line of time: right from the newest picture goes into the forecast, and left from now goes into the past hours. |
 | B, E | The beginning of the forecast, which is now, and its end, up to 5 days ahead. Without a forecast, or with the focus in the player of the radar, the oldest and the newest picture of the radar, or of the clouds while Radar is off. What is playing stops there |
 | C | The next unusual event, with its card: those of now and of the next days, in the order of the menu, and after the last one the first again. After a click on one, it goes on from there |
 | Space | Pause whatever is playing, or play again what was last used |
 | M | Take the weather from the next model, of GFS, AIGFS, GEOS-FP and NGM, at the same place and time, or the closest time that it has. One that does not have the layer that is on is left out |
-| Up, down, and Shift with left or right | Turn the globe. When nothing can play, left and right do so without Shift |
 | +, −, 0 | Zoom in, zoom out, and the whole globe |
 | Enter | What is in the middle of the globe |
 
-For the keys that turn, zoom and ask, click the globe first. A button, a switch or a picker keeps its own keys while it has the focus: Space presses it, and the arrows pick a level or a model.
+They work anywhere on the page, and the menu has a list of them, `#keys` in `site/index.html`, but not on phones. A button, a switch or a picker keeps its own keys while it has the focus: Space and Enter press it, and the arrows pick a level or a model.
 
 ## Files
 

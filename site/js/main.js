@@ -1,7 +1,7 @@
 import { Color, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
 import { NAMES, describe, ink } from './alerts.js';
 import { Clouds } from './clouds.js';
-import { Controls } from './controls.js';
+import { Controls, letterOf } from './controls.js';
 import { Cyclones } from './cyclones.js';
 import { Daylight } from './daylight.js';
 import { clock } from './feed.js';
@@ -378,8 +378,7 @@ function start() {
     return { on: true, what: past.ready && (!ahead() || used !== forecast) ? [past] : ahead() ? [forecast] : [] };
   }
   addEventListener('keydown', e => {
-    const foreign = /^(?!\p{Script=Latin})\p{L}$/u.test(e.key); // on a Cyrillic or Greek keyboard, take the Latin letter of the same key
-    const letter = (foreign ? e.code.replace('Key', '') : e.key).toLowerCase();
+    const letter = letterOf(e);
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio' && !/^[mbec]$/.test(letter)) return; // the arrows pick a level or a model there
     const own = radar.ready && $('past').contains(e.target); // the player's keys are for the radar alone
     if (letter === 'm' && !e.repeat && ahead() && weather.forecast.choices) weather.forecast.pick();
@@ -395,7 +394,7 @@ function start() {
       used = what[0] ?? used;
     }
     e.preventDefault();
-    e.stopPropagation(); // the globe turns with the arrows too
+    e.stopPropagation(); // the slider of the radar listens too
   }, true);
 
   // Drawing

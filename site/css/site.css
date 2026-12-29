@@ -84,6 +84,11 @@ details > div { padding: 0 0 8px 12px; }
 #menu-panel details > p { margin: 0 0 14px; }
 #menu-panel details > div > p { margin: 4px 0; }
 details p:empty, ul:empty { display: none; }
+#keys dl { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 8px 14px; margin: 4px 0 14px; font-size: 14px; }
+#keys dt { white-space: nowrap; }
+#keys dd { margin: 0; color: var(--quiet); }
+kbd { display: inline-block; min-width: 22px; padding: 1px 5px; font: inherit; line-height: 18px; text-align: center; border: 1px solid #5b646c; border-radius: 5px; }
+@media (any-hover: none) { #keys { display: none; } } /* a phone has no keys */
 
 fieldset { border: 0; margin: 0; padding: 0; }
 ul { list-style: none; margin: 0 0 8px; padding: 0; }
