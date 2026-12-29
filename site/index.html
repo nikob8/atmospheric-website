@@ -15,7 +15,7 @@
 <body>
 <h1 class="hidden">Interactive black globe</h1>
 <main>
-  <canvas id="globe" tabindex="0" role="application" aria-label="Globe. Arrow keys rotate, plus and minus zoom, zero shows the whole globe, Enter describes what is in the middle. While clouds, radar or a forecast can play, left and right go one picture back or on, Shift with them rotates, and Space plays or pauses. B goes to the beginning of the forecast, and E to its end, or without a forecast to those of the radar or the clouds. C goes to the next unusual event."></canvas>
+  <canvas id="globe" tabindex="0" role="application" aria-label="Globe. W, A, S and D rotate, plus and minus zoom, zero shows the whole globe, Enter describes what is in the middle. While clouds, radar or a forecast can play, the left and right arrow keys go one picture back or on, and Space plays or pauses. B goes to the beginning of the forecast, and E to its end, or without a forecast to those of the radar or the clouds. C goes to the next unusual event."></canvas>
   <canvas id="names" aria-hidden="true"></canvas>
   <p id="message" role="status">Loading the globe</p>
 </main>
@@ -26,6 +26,21 @@
   </button>
   <form id="menu-panel" autocomplete="off" hidden>
     <div id="menu-rows"></div>
+    <details id="keys" name="group">
+      <summary>Keyboard shortcuts</summary>
+      <dl>
+        <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Turn the globe</dd>
+        <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom in or out</dd>
+        <dt><kbd>0</kbd></dt><dd>Whole globe</dd>
+        <dt><kbd>Enter</kbd></dt><dd>What is in the middle</dd>
+        <dt><kbd>C</kbd></dt><dd>Next unusual event</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back or on in time</dd>
+        <dt><kbd>B</kbd> <kbd>E</kbd></dt><dd>Beginning or end</dd>
+        <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
+        <dt><kbd>M</kbd></dt><dd>Next weather model</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Close card and menu</dd>
+      </dl>
+    </details>
     <details name="group">
       <summary>Sources</summary>
       <p>Weather from the <a href="https://registry.opendata.aws/noaa-gfs-bdp-pds/">GFS</a> and <a href="https://www.noaa.gov/news-release/noaa-deploys-new-generation-of-ai-driven-global-weather-models">AIGFS</a> models of NOAA, the GEOS-FP model of NASA and the <a href="https://github.com/nikob8/NGM_Rebirth">NGM re-creation</a>, dust, smoke and air quality from the experimental <a href="https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/">GEOS-FP and GEOS-CF</a> models of the Global Modeling and Assimilation Office at NASA Goddard, clouds from the satellites <a href="https://registry.opendata.aws/noaa-goes/">GOES</a> of NOAA, <a href="https://registry.opendata.aws/noaa-himawari/">Himawari</a> of the Japan Meteorological Agency and <a href="https://view.eumetsat.int/">Meteosat</a> (contains modified EUMETSAT Meteosat data <span id="year">2026</span>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), and from NOAA's <a href="https://www.ospo.noaa.gov/products/imagery/gmgsi/">satellite mosaic</a>, radar from <a href="https://www.rainviewer.com/">RainViewer</a>, fires from <a href="https://firms.modaps.eosdis.nasa.gov/">NASA FIRMS</a>, cyclones and strong earthquakes from <a href="https://www.gdacs.org/">GDACS</a>, turbulence and icing worked out from GFS, weather stations, reports of pilots and warnings for aircraft from the <a href="https://aviationweather.gov/">Aviation Weather Center</a> of the National Weather Service, measured air quality from US EPA <a href="https://www.airnow.gov/">AirNow</a> and the state, local, tribal and other agencies that run the monitors (preliminary data), and from the volunteers of <a href="https://sensor.community/">Sensor.Community</a>, news of unusual events from the <a href="https://www.gdeltproject.org/">GDELT Project</a>, what forecasters write about them from the National Weather Service, through <a href="https://mesonet.agron.iastate.edu/">Iowa State University</a>, the Joint Typhoon Warning Center, <a href="https://www.dwd.de/">Deutscher Wetterdienst</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), <a href="https://www.knmi.nl/">KNMI</a> (which has no part in this site and does not necessarily agree with it), © <a href="https://www.aemet.es/">AEMET</a>, Environment and Climate Change Canada (contains information licenced under the <a href="https://eccc-msc.github.io/open-data/licence/readme_en/">Data Server End-use Licence</a> of Environment and Climate Change Canada) and the <a href="https://www.hko.gov.hk/">Hong Kong Observatory</a>, through <a href="https://data.gov.hk/">DATA.GOV.HK</a> (the Government of Hong Kong owns the rights to these texts), airport delays from the <a href="https://nasstatus.faa.gov/">Federal Aviation Administration</a>, what is normal from <a href="https://doi.org/10.24381/cds.adbb2d47">ERA5</a> (contains modified Copernicus Climate Change Service information, 2026), FIRMS and GEOS-CF, active volcanoes from the <a href="https://volcano.si.edu/">Global Volcanism Program</a> of the Smithsonian Institution through <a href="https://eonet.gsfc.nasa.gov/">NASA EONET</a>, US warnings and watches from the National Weather Service through <a href="https://mesonet.agron.iastate.edu/">Iowa State University</a>, night lights of 2025 from <a href="https://doi.org/10.5067/VIIRS/VJ146A4.002">NASA Black Marble</a>, outlines and US counties from <a href="https://www.naturalearthdata.com/">Natural Earth</a>, cities from there and from <a href="https://www.geonames.org/">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, with some names changed).</p>
