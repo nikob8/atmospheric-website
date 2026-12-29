@@ -36,7 +36,7 @@ NOWHERE = '0.0.0.0'  # its answer for a site that is not safe
 INFECTED = 'https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt'  # not the one of hosts, which leaves out all sites that are well known
 AGAIN = dt.timedelta(hours=6)  # how often to ask
 TRUST = dt.timedelta(days=2)  # how long an answer counts if there is no newer one
-LARGEST = 20_000_000  # bytes to read of an answer
+LARGEST = 200_000_000  # bytes to read of an answer. The list has 40 million
 TIME = 25  # seconds for all sites together
 
 
@@ -82,7 +82,7 @@ EDITION = hashlib.sha256('\n'.join([*sorted(LINES), *sorted(READERS), ADVERTS.pa
 
 def ask(address, until, accept='*/*'):
     """An answer as text. until: when to stop waiting for it, by time.monotonic()."""
-    request, data = urllib.request.Request(address, headers={'User-Agent': 'globe-updater/1', 'Accept': accept}), b''
+    request, data = urllib.request.Request(address, headers={'User-Agent': 'globe-updater/1', 'Accept': accept}), bytearray()
     with urllib.request.urlopen(request, timeout=10) as answer:
         while part := answer.read1(65536):
             data += part
@@ -113,7 +113,7 @@ def infected(until, now):
         print('the list of infected sites does not say when it is from')
     elif now - when > TRUST:  # whoever makes it has stopped
         raise ValueError(f'the list of infected sites is from {when}')
-    hosts = re.findall(r'^\|\|([a-z0-9.-]+)(?=[/^:$?]|$)', text, re.M)
+    hosts = {host.lower() for host in re.findall(r'^(?:\|\|)?([a-z0-9._-]+)(?=[/^:$?]|$)', text, re.M | re.I)}  # with || those where only some addresses are bad
     if len(hosts) < 50:  # or an error page would make everything look clean
         raise ValueError(f'only {len(hosts)} sites in the list of infected ones')
     return sorted({site for site in map(outlet, hosts) if site})
