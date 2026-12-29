@@ -8,19 +8,19 @@ for the globe.
 Needs no keys, but the forecast of GFS that update_weather.py keeps in the folder beside it, for the height of the ground.
 The NGM runs in its own repository every three hours, by whatever its program is by then, and puts a chart for every hour of
 two days on its page. So a new version of it shows here from its next run on, by itself. Its grids and hours are read from what
-comes with each run, and may change. Does nothing when the folder already has the newest run. A new one is 37 MB to download,
-in 99 files, and 29 MB once shrunk.
+comes with each run, and may change. Does nothing when the folder already has the newest run. A new one is 52 MB to download,
+in 99 files, and 41 MB once shrunk.
 
 The folder is like the one that update_weather.py makes, and its maps are on the same grid and treated in the same way, so that
 the two can be compared. But:
 
 - The model ends at the equator: `south` in index.json is that latitude, and the page shows nothing beyond it. In the files the
   last row goes on to the south pole.
-- There are only some of the fields: height and vorticity only at 500 hPa. The charts also have the height at 700 hPa, but no vorticity
-  there. There is no motion either, because no map has to be made from those before and after.
-- `temperature` and `wind` are the mean of the lowest layer of the model, and not those 2 and 10 m above the ground. `layer` in their fields says so.
-- The wind higher up is in files of its own, which only the newest run has: `winds` in the list of runs says at which pressures. A run can
-  come without it, or without the wind near the ground, and then it is left out here too.
+- There is no motion, because no map has to be made from those before and after.
+- The wind, and height and vorticity at most levels, are in files of their own, which only the newest run has: it has `winds` in the list of
+  runs. A run can come without them, or without some of the fields in them, and then those are left out here too. sources() is where to look.
+- `temperature` and `wind` were the mean of the lowest layer of the model until the end of December 2026, and not those 2 and 10 m above the
+  ground. They still are for a run without the latter, and `layer` in their fields says so.
 - `precipitation` is the mean of the hour before and the one after, because the model has only totals. `over` says of how many
   hours, and `typed` that the model itself tells what falls.
 - `made` in index.json is when the run was made, and the name of its folder has that too. One from 00 or 12 UTC can come twice, the
@@ -45,10 +45,9 @@ from update_weather import HEIGHT, KINDS, UTC, WIDTH, calm, held, pack, renew
 
 SOURCE = 'https://nikob8.github.io/NGM_Rebirth/live/'
 FORMAT = 'ngm-frame-d8'  # how its page packs a chart: pack_fields() in tools/pack_web.py there
-ALOFT = *weather.LEVELS, weather.JET  # hPa at which the page shows the wind, when a run has it there
-FIELDS = 'temperature', 'wind', *(f'wind{level}' for level in ALOFT), 'pressure', 'precipitation', 'height500', 'thickness', 'vorticity500', 'ground'  # as in update_weather.py
-NEEDED = 'tsfc', 'mslp', 'z500', 'thick', 'avor500', 'precip', 'snow', 'sleet', 'frzrain'  # and what the NGM calls those that they are made from
-WIND = 'usfc', 'vsfc'  # the same for the wind near the ground, eastward and northward, when a run has it. At 850 hPa it is u850 and v850
+ALWAYS = 'temperature', 'pressure', 'precipitation', 'height500', 'thickness', 'vorticity500', 'ground'  # the fields that every run has here, as in update_weather.py
+NEEDED = 'mslp', 'thick', 'precip', 'snow', 'sleet', 'frzrain'  # and what the NGM calls those that some of them are made from. sources() has the others
+LOWEST = 'tsfc', 'usfc', 'vsfc'  # those that are the mean of its lowest layer
 NORTH = HEIGHT // 2 + 1  # rows of the grid of GFS from the pole to the equator, where the model has a wall
 EDGE, BLEND = 3, 4  # rows at the edge of an inner grid to leave out, as the page of the NGM does, and over how many more it takes over
 CALM = 12  # degrees north, up to where the model damps its weather to keep the wall quiet. No highs and lows are marked there
@@ -155,13 +154,15 @@ def turn(meta, east, north):
     return [up * np.cos(way) - across * np.sin(way), -across * np.cos(way) - up * np.sin(way)]
 
 
-def make(meta, ground, folder, hours, charts, blowing, aloft):
+def make(meta, ground, folder, hours, charts, found, more):
     """Write the files of one hour, and return its highs and lows. charts: that of the hour, and the ones before and after, which are at hours.
-    blowing: what winds() gives. aloft: the chart with those higher up, if there is one."""
+    found: what sources() gives. more: the other chart of the hour, if there is one."""
     import numpy as np
     now, before, after = (read(chart, meta) for chart in charts)
+    if more:
+        now |= read(more, meta)
     lat = np.radians(90 - np.arange(HEIGHT) / 4)[:, None]
-    fields = {name: regrid(now[name], meta) for name in ('tsfc', 'mslp', 'z500', 'thick', 'avor500')}
+    pressure = regrid(now['mslp'], meta)
     # How much fell in between as each kind. Rain is what is left of the total.
     fell = {name: regrid([b - a for a, b in zip(before[name], after[name])], meta, straight) for name in ('precip', 'snow', 'sleet', 'frzrain')}
     kinds = {'CSNOW': fell['snow'], 'CICEP': fell['sleet'], 'CFRZR': fell['frzrain']}
@@ -170,18 +171,19 @@ def make(meta, ground, folder, hours, charts, blowing, aloft):
     rate[NORTH:] = 0
     earth = 2 * 7.292115e-5 * np.sin(np.maximum(lat, 0))
     parts = {
-        'temperature': [fields['tsfc']], 'pressure': [calm(fields['mslp'], 1)], 'height500': [calm(fields['z500'], 8)],
-        'thickness': [weather.layer(0, fields['thick'], ground)], 'vorticity500': [fields['avor500'] - earth * 1e5],
+        'pressure': [calm(pressure, 1)], 'thickness': [weather.layer(0, regrid(now['thick'], meta), ground)],
         'precipitation': weather.falling(rate, np.stack([kinds[name] for name in names]).argmax(0) + 1),
     }
-    if aloft:
-        now |= read(aloft, meta)
-    for name, wind in blowing.items():
-        parts[name] = turn(meta, *(now[part] for part in wind))
+    for name, source in found.items():
+        if name.startswith('wind'):
+            parts[name] = turn(meta, *(now[part] for part in source))
+        else:
+            field = regrid(now[source[0]], meta)
+            parts[name] = [calm(field, 8) if name.startswith('height') else field - earth * 1e5 if name.startswith('vorticity') else field]
     for name, part in parts.items():
         (folder / f'{name}-{hours[2]}.bin').write_bytes(pack(part, **weather.FIELDS[name]))
-    found = weather.centres(fields['mslp'], np.where(lat > 0, ground, 9999))  # which looks for none where the land is high
-    return [centre for centre in found if centre[1] > CALM]
+    centres = weather.centres(pressure, np.where(lat > 0, ground, 9999))  # which looks for none where the land is high
+    return [centre for centre in centres if centre[1] > CALM]
 
 
 def land(path):
@@ -196,16 +198,22 @@ def land(path):
     return out
 
 
-def winds(names):
-    """The winds that can be made of the fields with these names, and of which two of them each."""
-    found = {'wind': WIND} | {f'wind{level}': (f'u{level}', f'v{level}') for level in ALOFT}
-    return {name: parts for name, parts in found.items() if set(parts) <= set(names)}
+def sources(names):
+    """Which numbers of the NGM each field is made from that needs no others: one, or two for a wind, eastward and northward. Only those that can be made
+    when it has the numbers with these names, and height only where there is vorticity too, because the page shows neither without the other."""
+    both = [level for level in weather.LEVELS if {f'z{level}', f'avor{level}'} <= set(names)]
+    found = [
+        ('temperature', ['tsfc']), ('temperature', ['t2m']), ('wind', ['usfc', 'vsfc']), ('wind', ['u10', 'v10']),  # the later one counts when it has both
+        *((f'wind{level}', [f'u{level}', f'v{level}']) for level in (*weather.LEVELS, weather.JET)),
+        *((f'height{level}', [f'z{level}']) for level in both), *((f'vorticity{level}', [f'avor{level}']) for level in both),
+    ]
+    return {name: source for name, source in found if set(source) <= set(names)}
 
 
-def shapes(over, blowing):
-    """What the page has to know to read each field. blowing: the winds that there are, by name."""
-    more = {'temperature': {'layer': True}, 'wind': {'layer': True}, 'precipitation': {'over': over, 'typed': True}}
-    return {name: about | more.get(name, {}) for name, about in weather.shapes().items() if name in FIELDS and (name in blowing or not name.startswith('wind'))}
+def shapes(over, names, low):
+    """What the page has to know to read the fields with these names. low: which of them are of the lowest layer."""
+    more = {'precipitation': {'over': over, 'typed': True}} | {name: {'layer': True} for name in low}
+    return {name: about | more.get(name, {}) for name, about in weather.shapes().items() if name in names}
 
 
 def files(hours, fields):
@@ -215,7 +223,8 @@ def files(hours, fields):
 def whole(last, run):
     """The files of a run, as held() in update_weather.py asks for them."""
     fields = last['fields']
-    return fields == shapes(fields['precipitation']['over'], fields) and files(last['hours'], fields)
+    known = set(ALWAYS) <= set(fields) and shapes(fields['precipitation']['over'], fields, [name for name in fields if fields[name].get('layer')])
+    return fields == known and files(last['hours'], fields)
 
 
 def build(run, path, folder):
@@ -224,27 +233,32 @@ def build(run, path, folder):
     # The address with when it was made, because a run can be made again, and the servers on the way keep files for ten minutes.
     name = lambda file: f"runs/{run['id']}/{file}.json?{run['made']}"
     meta = json.loads(ask(name('meta')))
-    missing = set(NEEDED) - set(meta['fields'])
-    if missing or meta['start'] != run['start']:
-        raise ValueError(f"no {missing}" if missing else f"started at {meta['start']} instead of {run['start']}")
-    blowing = winds([*meta['fields'], *(f'{part}{level}' for level in run.get('winds', []) for part in 'uv')])
+    if meta['start'] != run['start']:
+        raise ValueError(f"started at {meta['start']} instead of {run['start']}")
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         wanted = [(kind, hour) for kind in ('f', 'w') for hour in hours if kind == 'f' or run.get('winds')]
         charts = dict(zip(wanted, pool.map(lambda chart: ask(name('{}_{:03d}'.format(*chart))), wanted)))
+    there = {field for (_, hour), chart in charts.items() if hour == hours[0] for field in json.loads(chart)['fields']}
+    found = sources(there)
+    names = {'pressure', 'precipitation', 'thickness', 'ground', *found}
+    missing = set(NEEDED) - there | set(ALWAYS) - names
+    if missing:
+        raise ValueError(f'nothing for {missing}')
     if newest() != run:
         raise ValueError('a newer run came in the meantime')
     with concurrent.futures.ProcessPoolExecutor() as pool:
         jobs = []
         for i, hour in enumerate(hours):
             before, after = hours[max(0, i - 1)], hours[min(len(hours) - 1, i + 1)]
-            jobs.append(pool.submit(make, meta, ground, folder, (before, after, hour), [charts['f', at] for at in (hour, before, after)], blowing, charts.get(('w', hour))))
+            jobs.append(pool.submit(make, meta, ground, folder, (before, after, hour), [charts['f', at] for at in (hour, before, after)], found, charts.get(('w', hour))))
         try:
-            found = [job.result() for job in jobs]
+            centres = [job.result() for job in jobs]
         except Exception:
             pool.shutdown(cancel_futures=True)
             raise
     (folder / 'ground.bin').write_bytes(pack([ground], **weather.FIELDS['ground']))
-    return {'updated': run['start'], 'made': run['made'], 'folder': folder.name, 'south': 0, 'hours': hours, 'fields': shapes(2 * run['every'], blowing), 'centres': found}
+    fields = shapes(2 * run['every'], names, [name for name in found if set(found[name]) & set(LOWEST)])
+    return {'updated': run['start'], 'made': run['made'], 'folder': folder.name, 'south': 0, 'hours': hours, 'fields': fields, 'centres': centres}
 
 
 def main(path):
