@@ -1,105 +1,84 @@
 #!/usr/bin/env python3
-"""Fetch the newest satellite picture of the Earth's clouds, and those of the hours before:
-clouds.json and clouds-past.json.
+"""Fetch what the weather satellites have seen in the last hours, and find the clouds in it.
 
     pip install -r tools/requirements.txt
-    python3 tools/update_clouds.py site/data
+    python3 tools/update_clouds.py site/data/clouds
 
-Needs no keys. NOAA joins what the weather satellites over the equator see into
-one picture an hour, GMGSI, about 40 minutes after the hour. It shows how warm
-the Earth looks from space. A cloud looks colder than the ground below it, so
-this compares the picture with the temperature of the ground and the sea in the
-GFS weather model at the same hour. Without that, Siberia in winter would look
-like one big cloud. Low clouds are hardly colder than the ground, so those are
-taken for clouds only where the model has some too. When anything goes wrong, the
-last files are left as they are.
+Needs no keys. The satellites take a picture every 10 or 15 minutes, which is
+there 10 to 30 minutes later. tools/satellites.py joins them into one of the
+whole Earth, which says how warm it looks from space. A cloud looks colder than
+the ground below it, so this compares the picture with the temperature of the
+ground and the sea in the GFS weather model at the same time. Without that,
+Siberia in winter would look like one big cloud. Low clouds are hardly colder
+than the ground, so those are taken for clouds only where the model has some too.
 
-clouds.json     {updated, west, north, south, picture}: updated is when the
-                satellites looked. picture is a WebP image in base64, black
-                where it is clear and white for the thickest and highest clouds.
-                It goes once around the Earth, eastwards from the longitude
-                west, and its rows are evenly spaced on a Mercator map between
-                the latitudes north and south. The satellites do not see the
-                poles, so the clouds fade out towards the top and the bottom.
-clouds-past.json
-                {updated, steps: [{time, picture, reach, flow}]}: the same for up
-                to five hours before, oldest first, on the same map. updated is
-                that of the clouds.json it belongs to. flow is how the clouds move
-                from this picture to the next one, or from the last one to that in
-                clouds.json, so that the page can fill in the time between, and
-                carry the clouds on for the radar, which is newer. It is a
-                lossless WebP image, in which red less 128, times reach, is how far
-                they go east, as a share of the width of the picture. Green is the
-                same for how far they go south, as a share of its height.
+Only pictures that are not in the folder yet are made, and those in which a
+satellite was missing that is there now. The index changes only once the files
+that it names are there, so if anything goes wrong the last ones stay.
+
+index.json      {updated, made, west, north, south, pictures, late, before}: updated is the
+                time of the newest picture, and made when the index was written. All of the pictures go once around the Earth,
+                eastwards from the longitude west, and their rows are evenly spaced
+                on a Mercator map between the latitudes north and south. pictures
+                has one for every 10 minutes of the last two hours and one for every
+                hour of the three before, oldest first:
+                    time        when the satellites looked, within a few minutes
+                    picture     the name of its file
+                    flow        and of the one that says how its clouds move
+                    reach       what that is counted in, as below
+                    late        if some satellite's picture was not there yet: which,
+                                and the time of its last one. There the clouds are
+                                carried on from that, and it is made again later
+                late lists the areas where the newest picture goes back to one of
+                much earlier, each with the time of that. before has the files that
+                were in the index before this one, for pages that still have that.
+<time>-<id>.webp
+                Black where it is clear and white for the thickest and highest
+                clouds. The satellites do not see the poles, so the clouds fade out
+                towards the top and the bottom.
+<time>-<id>-flow.webp
+                How far the clouds go in an hour, as they went in the 20 minutes
+                before, so that the page can fill in the time from one picture to
+                the next, and carry the clouds on after the newest one. Red less
+                128, times reach, is how far they go east, as a share of the width
+                of the picture. Green is the same for south, and its height.
 """
-import base64
+import collections
 import concurrent.futures
 import datetime as dt
+import hashlib
 import io
-import itertools
 import json
 import pathlib
-import re
 import sys
 
-from update_weather import FILE, SOURCES, UTC, blur, get, messages, newest, read
+import numpy as np
 
-BUCKET = 'https://noaa-gmgsi-pds.s3.amazonaws.com/'
-PAST = 5  # hours of movement
-HOURS = PAST + 3  # to look in, because for much of an hour the newest picture is from two hours before
-MOST = PAST + 2  # pictures to fetch, so that one may be missing or damaged
-FASTEST = 300  # km/h, so that a cloud that comes or goes is not taken for one that moved
-WIDTH, QUALITY = 4096, 55
-AROUND = 5000  # columns in a full circle, though most files leave out the last one
-SMALL = 2500, 1500  # to find the movement in
-FLOW = 625, 375  # to write it down in
+import satellites
+from satellites import HEIGHT, LAT, LON, MINUTE, MOSAIC, SATELLITES, WIDTH
+from update_weather import FILE, SOURCES, UTC, blur, messages, newest, read
+
+RECENT, OLDER = 120, 300  # minutes back from the newest picture: with one every 10 minutes, and with one every hour
+BEFORE = 20  # minutes, over which the movement is found
+BACK = 240  # minutes to look for pictures in, so that there are two of MOSAIC, which come late
+LATE = 45  # minutes. From then on the page says that an area is behind
+QUALITY = 50
+FLOW = WIDTH // 12, HEIGHT // 12  # to write the movement down in
 FADE = 62, 70  # degrees from the equator where the clouds start to fade, and where they are gone
 GROUND, LAND, ICE, SKY = 'TMP:surface', 'LAND:surface', 'ICEC:surface', 'TCDC:entire atmosphere'
 LOW = .6  # how much cloud a low one is at most, when it is not colder than that
+AT_ONCE = 4  # pictures, so that not too much is in memory
+ENOUGH = 3  # pictures of a satellite that did not arrive, and none that did, until it is taken to be out of order
+HOUR = 60 * MINUTE
+EYES = {eye.name: eye for eye in (*SATELLITES, MOSAIC)}
 
 
-def pictures(now):
-    """The time and address of each picture of the last hours, newest first."""
-    for back in range(HOURS):
-        when = (now - dt.timedelta(hours=back)).replace(minute=0, second=0, microsecond=0)
-        try:
-            listing = get(f'{BUCKET}?list-type=2&prefix=GMGSI_LW/{when:%Y/%m/%d/%H}/').decode()
-        except Exception as error:  # the other hours may do
-            print(f'clouds: {when:%d %b %H:%M} UTC: {error!r}', file=sys.stderr)
-            continue
-        keys = sorted(re.findall(r'<Key>([^<>&]+\.nc)</Key>', listing))
-        if keys:
-            yield when, BUCKET + keys[-1]
-
-
-def look(data):
-    """How warm the Earth looks, in kelvin, with NaN where nothing was seen, and the latitudes and longitudes."""
-    import h5py
-    import numpy as np
-    with h5py.File(io.BytesIO(data)) as file:
-        shade, flag = file['data'][0], file['dqf'][0]
-        lat, lon = file['lat'][:, 0].astype(float), file['lon'][0].astype(float)
-    lon[0] -= 360 * (lon[0] > 0)  # the first column is written as 180 degrees east
-    rows, step = mercator(lat), 360 / AROUND
-    if not (AROUND - 1 <= len(lon) <= AROUND and np.allclose(np.diff(lon), step, atol=.001) and np.allclose(np.diff(rows), np.diff(rows).mean(), rtol=.01) and lat[0] > lat[-1]):
-        raise ValueError(f'not the expected grid: {shade.shape}, from {lat[0]}, {lon[0]} to {lat[-1]}, {lon[-1]}')
-    warmth = np.where(shade > 176, 418 - shade, 330 - shade / 2)  # the usual scale for shades of grey in infrared pictures
-    warmth[(flag > 0) | (shade < 0) | (shade >= 255)] = np.nan
-    return warmth, lat, lon
-
-
-def mercator(lat):
-    import numpy as np
-    return np.arcsinh(np.tan(np.radians(lat)))
-
-
-def at(field, lat, lon):
+def at(field):
     """A field of the weather model at the points of the picture."""
-    import numpy as np
-    y, x = (90 - lat) * 4, lon % 360 * 4
+    y, x = (90 - LAT) * 4, LON % 360 * 4
     top, left = np.floor(y).astype(int), np.floor(x).astype(int)
-    down, right = (y - top)[:, None], x - left
-    row = lambda r: field[r][:, left % 1440] * (1 - right) + field[r][:, (left + 1) % 1440] * right
+    down, right = np.float32(y - top)[:, None], np.float32(x - left)
+    row = lambda r: np.float32(field[r][:, left % 1440]) * (1 - right) + np.float32(field[r][:, (left + 1) % 1440]) * right
     return row(top) * (1 - down) + row(top + 1) * down
 
 
@@ -109,7 +88,7 @@ def ground(when):
     for source in SOURCES:
         try:
             run = newest(source, when)
-            found = messages(source + FILE.format(run, round((when - run).total_seconds() / 3600)), [GROUND, LAND, ICE, SKY])
+            found = messages(source + FILE.format(run, round((when - run) / HOUR)), [GROUND, LAND, ICE, SKY])
             fields = {name: read(message, when) for name, message in found.items()}
             return fields[GROUND], fields[LAND] + fields[ICE], blur(fields[SKY] / 100, 3) ** 2  # smooth, since the model has them a little beside
         except Exception as error:  # whatever went wrong, there is another copy
@@ -117,142 +96,250 @@ def ground(when):
     raise ValueError('no ground temperature')
 
 
-def cover(warmth, lat, lon, temperature, solid, likely):
+def cover(warmth, temperature, solid, likely):
     """How much cloud, 0 to 1. Even a clear sky looks a few degrees colder than the ground, because of the
     moisture in the air, and more so over land, where the model knows the temperature less well, most of
     all where the sun bakes it. Where clouds are likely, half of that is enough for a low one."""
-    import numpy as np
-    below, land = at(temperature, lat, lon), np.clip(at(solid, lat, lon), 0, 1)
-    doubt, chance = 6 + land * (3 + .4 * np.clip(below - 300, 0, None)), np.clip(at(likely, lat, lon), 0, 1)
+    below, land = at(temperature), np.clip(at(solid), 0, 1)
+    doubt, chance = 6 + land * (3 + .4 * np.clip(below - 300, 0, None)), np.clip(at(likely), 0, 1)
     beyond = lambda doubt: np.clip(np.nan_to_num(below - warmth - doubt, nan=0), 0, None)
     much = lambda colder, soft: 1 - np.exp(-colder ** 2 / (soft * (colder + 6)))
     amount = 1 - (1 - much(beyond(doubt), 28)) * (1 - LOW * chance * much(beyond(doubt * (1 - chance / 2)), 6))
-    t = np.clip((np.abs(lat) - FADE[0]) / (FADE[1] - FADE[0]), 0, 1)
+    t = np.clip((np.abs(LAT) - FADE[0]) / (FADE[1] - FADE[0]), 0, 1)
     return amount * (1 - t * t * (3 - 2 * t))[:, None]
 
 
-def picture(amount):
-    """As an image with the whole circle in it."""
-    import numpy as np
-    from PIL import Image
-    grey = np.rint(amount * 255).astype(np.uint8)
-    if grey.shape[1] < AROUND:
-        grey = np.hstack([grey, grey[:, -1:]])
-    edge = 8  # columns from the other side, so that the ends meet
-    image = Image.fromarray(np.pad(grey, ((0, 0), (edge, edge)), 'wrap'))
-    return image.resize((WIDTH, round(WIDTH * grey.shape[0] / AROUND)), Image.LANCZOS, (edge, 0, edge + AROUND, grey.shape[0]))
-
-
 def webp(image, **how):
+    from PIL import Image
     out = io.BytesIO()
-    image.save(out, 'WEBP', **how)
-    return base64.b64encode(out.getvalue()).decode()
+    Image.fromarray(image).save(out, 'WEBP', **how)
+    return out.getvalue()
 
 
-def movement(before, after, hours, lat):
-    """How the clouds move from one small picture to the next: the reach and the flow of clouds-past.json. The
-    movement is followed both ways and averaged, so that it suits the moments in between. hours is the time
-    between them, and lat has the latitudes of the rows of the pictures."""
-    import cv2
-    import numpy as np
-    from PIL import Image
-    edge = 200  # columns from the other side, for clouds that cross it
-    a, b = (np.pad(np.asarray(image), ((0, 0), (edge, edge)), 'wrap') for image in (before, after))
-    follow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
-    follow.setPatchSize(16)  # with the usual 8, fast clouds are missed
-    flow = (follow.calc(a, b, None) - follow.calc(b, a, None))[:, edge:-edge] / 2 / SMALL[0]  # in widths of the picture
-    most = FASTEST * hours / (40075 * np.cos(np.radians(lat)))
-    flow /= np.maximum(1, np.hypot(flow[..., 0], flow[..., 1]) / most[:, None])[..., None]
-    flow[..., 1] *= SMALL[0] / SMALL[1]
-    flow = cv2.resize(flow, FLOW, interpolation=cv2.INTER_AREA)
-    reach = max(float(np.abs(flow).max()) / 127, 1e-6)
-    steps = np.rint(flow / reach + 128).astype(np.uint8)
-    return {'reach': round(reach, 8), 'flow': webp(Image.fromarray(np.dstack([steps, steps[..., :1] * 0])), lossless=True, quality=60)}
+def plan(when, times):
+    """What to make a picture from: for each satellite, whether NOAA's mosaic stands in for it, and the times of the pictures
+    to take, as satellites.sources() says. times has those that are there, by satellite."""
+    parts = {}
+    for one in SATELLITES:
+        for eye in (one, MOSAIC):
+            if from_ := satellites.sources(times[eye.name], when, eye.gap, eye.ahead):
+                parts[one.name] = eye.name, from_
+                break
+        else:
+            raise ValueError(f'nothing from {one.name}')
+    return parts
 
 
-def make(when, url):
-    """One picture: what clouds.json says about it, and a small one of how cold it looks, to find the movement in."""
-    import numpy as np
-    from PIL import Image
-    warmth, lat, lon = look(get(url))
-    lost = np.isnan(warmth[np.abs(lat) < 60]).mean()
+def late(when, parts):
+    """The satellites of which that has no picture for that time or later, and the time of the last one."""
+    return {name: f'{from_[-1]:%Y-%m-%dT%H:%MZ}' for name, (_, from_) in parts.items() if from_[-1] < when}
+
+
+def make(when, parts, views, grounds):
+    """How much cloud there is at that time, in grey."""
+    seen = []
+    for one in SATELLITES:
+        eye, from_ = parts[one.name]
+        pictures = {t: views[eye, t] if eye == one.name else views[eye, t][:, one.columns] for t in from_}
+        seen.append((one, satellites.view(pictures, from_, when)))
+    warmth = satellites.join(seen)
+    lost = np.isnan(warmth[np.abs(LAT) < 60]).mean()
     if lost > .02:
         raise ValueError(f'{lost:.0%} of the picture is missing')
-    image = picture(cover(warmth, lat, lon, *ground(when)))
-    cold = picture(np.clip((290 - np.nan_to_num(warmth, nan=290)) / 80, 0, 1))  # whatever the model says of the ground
-    half = (mercator(lat[0]) - mercator(lat[-1])) / (len(lat) - 1) / 2  # from the middle of the first row to its edge
-    edge = lambda y: round(float(np.degrees(np.arctan(np.sinh(y)))), 4)
-    return {
-        'updated': f'{when:%Y-%m-%dT%H:%M:%SZ}', 'west': round(float(lon[0] - 180 / AROUND), 4),
-        'north': edge(mercator(lat[0]) + half), 'south': edge(mercator(lat[-1]) - half),
-        'picture': webp(image, quality=QUALITY, method=5),
-    }, cold.resize(SMALL, Image.BOX)
+    hour = when.replace(minute=0)
+    part = (when - hour) / HOUR
+    fields = grounds[hour] if not part else [a * (1 - part) + b * part for a, b in zip(grounds[hour], grounds[hour + HOUR])]
+    return np.uint8(np.rint(cover(warmth, *fields) * 255))
 
 
-def past(made):
-    """The steps of clouds-past.json from pictures in order of time, the last of which is the newest."""
-    import numpy as np
-    place = lambda data: [data[k] for k in ('west', 'north', 'south')]
-    newest = made[-1][0]
-    made = [m for m in made if place(m[0]) == place(newest)]
-    hours = lambda one, other: (moment(other) - moment(one)).total_seconds() / 3600
-    top, bottom = mercator(newest['north']), mercator(newest['south'])
-    lat = np.degrees(np.arctan(np.sinh(top + (bottom - top) * (np.arange(SMALL[1]) + .5) / SMALL[1])))
-    return {'updated': newest['updated'], 'steps': [
-        {'time': data['updated'], 'picture': data['picture'], **movement(small, after, hours(data, later), lat)}
-        for (data, small), (later, after) in zip(made, made[1:])
-    ]}
+def write(when, amount, earlier, folder):
+    """The files of one picture, and what the index says about them. earlier is the one from some minutes before."""
+    import cv2
+    flow = cv2.resize(satellites.follow(earlier, amount, BEFORE / 60), FLOW, interpolation=cv2.INTER_AREA) / np.float32([WIDTH, HEIGHT])
+    reach = max(float(np.abs(flow).max()) / 127, 1e-6)
+    steps = np.uint8(np.rint(flow / reach + 128))
+    image, way = webp(amount, quality=QUALITY, method=5), webp(np.dstack([steps, steps[..., :1] * 0]), lossless=True, quality=60)
+    name = f'{when:%d%H%M}-{hashlib.sha256(image + way).hexdigest()[:8]}'
+    names = {'picture': f'{name}.webp', 'flow': f'{name}-flow.webp'}
+    for file, data in zip(names.values(), (image, way)):
+        (folder / file).write_bytes(data)
+    return {'time': f'{when:%Y-%m-%dT%H:%M:%SZ}', **names, 'reach': round(reach, 8)}
 
 
-def moment(data):
-    return dt.datetime.fromisoformat(data['updated'].replace('Z', '+00:00'))
-
-
-def held(file):
-    """When the satellites looked, for a file we have, or None."""
+def held(folder):
+    """The index that is there, without pictures of which a file is missing."""
     try:
-        return moment(json.loads(file.read_text(encoding='utf-8')))
-    except (OSError, ValueError, KeyError):
-        return None
+        index = json.loads((folder / 'index.json').read_text(encoding='utf-8'))
+        index['pictures'] = [one for one in index['pictures'] if all((folder / one[k]).is_file() for k in ('picture', 'flow'))]
+        return index
+    except (OSError, ValueError, KeyError, TypeError):
+        return {'pictures': []}
 
 
-def steps(file, when):
-    """The hours in the clouds-past.json we have, if it belongs to the picture of that time."""
-    if held(file) != when:
-        return set()
-    return {moment({'updated': step['time']}) for step in json.loads(file.read_text(encoding='utf-8')).get('steps', [])}
+def moment(text):
+    return dt.datetime.fromisoformat(text.replace('Z', '+00:00'))
+
+
+def wanted(last):
+    """The times to have pictures of, newest first."""
+    first = last.replace(minute=0)
+    return [last - i * MINUTE for i in range(0, RECENT + 1, 10)] + [t for t in (first - i * HOUR for i in range(OLDER // 60 + 1)) if RECENT < (last - t) / MINUTE <= OLDER]
+
+
+def find(start, end):
+    """The addresses of all pictures between two times, by satellite and time."""
+    found = {}
+    with concurrent.futures.ThreadPoolExecutor(len(EYES)) as pool:
+        for eye, job in [(eye, pool.submit(eye.find, start, end)) for eye in EYES.values()]:
+            try:
+                found[eye.name] = job.result()
+            except Exception as error:  # the others may do
+                print(f'clouds: {eye.name}: {error!r}', file=sys.stderr)
+                found[eye.name] = {}
+    return found
+
+
+def look(name, addresses):
+    return EYES[name].look(addresses)
+
+
+def grey(file):
+    from PIL import Image
+    return np.asarray(Image.open(file).convert('L'))
+
+
+class Work:
+    """Makes the pictures. It keeps what is needed again."""
+
+    def __init__(self, folder, there, pool, waiting):
+        self.folder, self.there, self.pool, self.waiting, self.views, self.grounds, self.amounts, self.plans = folder, there, pool, waiting, {}, {}, {}, {}
+        self.failed = collections.Counter()
+
+    def each(self, jobs):
+        """The results of jobs that run side by side, by their key. One that fails is left out, and said."""
+        for key, job in jobs.items():
+            try:
+                yield key, job.result()
+            except Exception as error:
+                print(f'clouds: {" ".join(f"{part:%d %b %H:%M}" if isinstance(part, dt.datetime) else part for part in (key if isinstance(key, tuple) else (key,)))}: {error!r}', file=sys.stderr)
+
+    def gather(self, times):
+        """Fetch all that pictures of those times are made from. Returns for each time from what."""
+        while True:  # until what is planned is there, because a file may be damaged
+            plans = {}
+            for when in times:
+                try:
+                    plans[when] = plan(when, self.there)
+                except ValueError as error:
+                    print(f'clouds: {when:%d %b %H:%M}: {error}', file=sys.stderr)
+            need = {(eye, t) for parts in plans.values() for eye, from_ in parts.values() for t in from_} - self.views.keys()
+            if not need:
+                break
+            pool = lambda name: self.waiting if EYES[name].slow else self.pool
+            got = dict(self.each({(name, t): pool(name).submit(look, name, self.there[name][t]) for name, t in sorted(need)}))
+            self.views |= got
+            for eye, t in need - got.keys():
+                del self.there[eye][t]
+                self.failed[eye] += 1
+            for eye in {eye for eye, _ in need} - {eye for eye, _ in got}:
+                if self.failed[eye] >= ENOUGH:  # do not wait for each of its other pictures too
+                    print(f'clouds: {eye}: given up', file=sys.stderr)
+                    self.there[eye] = {t: addresses for t, addresses in self.there[eye].items() if (eye, t) in self.views}
+        hours = {hour for when in plans for hour in (when.replace(minute=0), (when + 59 * MINUTE).replace(minute=0))} - self.grounds.keys()
+        self.grounds |= self.each({hour: self.pool.submit(ground, hour) for hour in hours})
+        return plans
+
+    def picture(self, times):
+        """Find out how much cloud there is at those times."""
+        plans = self.gather([when for when in times if when not in self.amounts])
+        jobs = {}
+        for when, parts in plans.items():
+            views = {(eye, t): self.views[eye, t] for eye, from_ in parts.values() for t in from_}
+            jobs[when] = self.pool.submit(make, when, parts, views, self.grounds)
+        self.amounts |= self.each(jobs)
+        self.plans |= plans
+
+    def run(self, times):
+        """Make and write the pictures of some times. Returns what the index says about each."""
+        self.picture([when - back * MINUTE for back in (0, BEFORE) for when in times])
+        pairs = {when: [self.amounts.get(when - back * MINUTE) for back in (0, BEFORE)] for when in times}
+        jobs = {when: self.pool.submit(write, when, *pair, self.folder) for when, pair in pairs.items() if all(one is not None for one in pair)}
+        done = {}
+        for when, entry in self.each(jobs):
+            behind = late(when, self.plans[when])
+            done[when] = entry | ({'late': behind} if behind else {})
+        return done
 
 
 def main(folder):
-    now, newest, before = dt.datetime.now(UTC), pathlib.Path(folder) / 'clouds.json', pathlib.Path(folder) / 'clouds-past.json'
-    have, made, last = held(newest), {}, None
-    write = lambda file, data: file.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8')
-    there = list(itertools.islice(pictures(now), MOST))
-    if have and there and there[0][0] <= have and steps(before, have) >= {when for when, _ in there if dt.timedelta() < have - when <= dt.timedelta(hours=PAST)}:
-        print(f'clouds: already has the newest picture, {have:%d %b %H:%M} UTC')
-        return
-    with concurrent.futures.ProcessPoolExecutor(MOST) as pool:  # side by side, because most of the time goes into waiting when something is wrong
-        for when, job in [(when, pool.submit(make, when, url)) for when, url in there]:  # newest first
+    folder = pathlib.Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    now, old = dt.datetime.now(UTC), held(folder)
+    there = find(now - BACK * MINUTE, now)
+    last = max((t - t.minute % 10 * MINUTE for one in SATELLITES for t in there[one.name]), default=None)
+    have = {moment(one['time']): one for one in old['pictures']}
+    if last is None or have and last < max(have):
+        return keep(have, now)
+    todo = []
+    for when in wanted(last):
+        one = have.get(when)
+        if one and 'late' in one:  # it can be made better once there is more
             try:
-                made[when] = job.result()
-            except Exception as error:
-                print(f'clouds: {when:%d %b %H:%M} UTC: {error!r}', file=sys.stderr)
-                continue
-            if not last and (not have or when >= have):  # at once, in case the older ones take too long
-                last = when
-                print(f'clouds: {when:%d %b %H:%M} UTC, {write(newest, made[when][0]) // 1024} kB')
-    if last:
-        try:
-            size = write(before, past([made[when] for when in sorted(made) if last - when <= dt.timedelta(hours=PAST)]))
-            print(f'clouds: the hours before, {size // 1024} kB')
-        except Exception as error:  # the page can do without
-            print(f'clouds: no movement: {error!r}', file=sys.stderr)
+                one = one if late(when, plan(when, there)) == one['late'] else None
+            except ValueError:
+                pass
+        if not one:
+            todo.append(when)
+    if not todo:
+        print(f'clouds: already has all pictures up to {last:%d %b %H:%M} UTC')
         return
-    if have and now - have < dt.timedelta(hours=6):  # the next try is soon enough
-        print(f'::warning::Kept the clouds of {have:%d %b %H:%M} UTC, because a newer picture did not arrive.')
-        return
-    sys.exit('clouds: could not get a new picture')
+    earliest = min(todo) - (BEFORE + MOSAIC.gap) * MINUTE
+    if earliest < now - BACK * MINUTE:
+        there = find(earliest, now)
+    files = {one[k] for one in old['pictures'] for k in ('picture', 'flow')}
+    with concurrent.futures.ProcessPoolExecutor() as pool, concurrent.futures.ThreadPoolExecutor(8) as waiting:  # eight is what EUMETSAT allows
+        for i in range(0, len(todo), AT_ONCE):  # the newest first, and the index after each step, in case there is no time for the rest
+            work = work if i else Work(folder, there, pool, waiting)
+            for when, one in have.items():
+                if when + BEFORE * MINUTE in todo and when not in todo and when not in work.amounts:
+                    work.amounts[when] = grey(folder / one['picture'])
+            done = work.run(todo[i:i + AT_ONCE])
+            have |= done
+            if done:
+                save(folder, have, files)
+            print(f'clouds: {len(done)} pictures up to {max(done, default=last):%d %b %H:%M} UTC, {sum((folder / one["picture"]).stat().st_size for one in done.values()) // 1024} kB', flush=True)
+            still = {t for when in todo[i + AT_ONCE:] for t in (when, when - BEFORE * MINUTE)}
+            work.views = {key: view for key, view in work.views.items() if still and key[1] <= max(still) + 130 * MINUTE}
+    if last not in have:
+        keep(have, now)
 
+
+def keep(have, now):
+    """Say that there is no newer picture. That is an error only once the last one is old, because the next try is soon."""
+    if not have or now - max(have) > 3 * HOUR:
+        sys.exit('clouds: could not get a new picture')
+    print(f'::warning::Kept the clouds of {max(have):%d %b %H:%M} UTC, because a newer picture could not be made.')
+
+
+def save(folder, have, files):
+    """Write the index, and remove the files that neither it nor the one before has."""
+    if not have:
+        return
+    pictures = [have[when] for when in sorted(wanted(max(have))) if when in have]
+    newest, areas = pictures[-1], {one.name: one.area for one in SATELLITES}
+    behind = [[areas[name], time] for name, time in newest.get('late', {}).items() if moment(newest['time']) - moment(time) >= LATE * MINUTE]
+    named = {one[k] for one in pictures for k in ('picture', 'flow')}
+    top = round(float(LAT_TOP), 4)
+    index = {'updated': newest['time'], 'made': f'{dt.datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}', 'west': -180, 'north': top, 'south': -top, 'pictures': pictures, 'late': behind, 'before': sorted(files - named)}
+    making = folder / 'index.making'
+    making.write_text(json.dumps(index, separators=(',', ':')), encoding='utf-8')
+    making.replace(folder / 'index.json')
+    for file in folder.glob('*.webp'):
+        if file.name not in named | files:
+            file.unlink()
+
+
+LAT_TOP = np.degrees(np.arctan(np.sinh(satellites.TOP)))
 
 if __name__ == '__main__':
     main(sys.argv[1])
