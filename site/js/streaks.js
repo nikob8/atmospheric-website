@@ -3,8 +3,8 @@
 // They live on the Earth, not on the screen, so they turn and zoom with the globe.
 
 import {
-  CustomBlending, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer,
-  InterleavedBufferAttribute, MaxEquation, Mesh, OneFactor, ShaderMaterial,
+  AddEquation, CustomBlending, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer,
+  InterleavedBufferAttribute, MaxEquation, Mesh, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial,
 } from 'three';
 import { shared } from './lines.js';
 import { toVector } from './view.js';
@@ -15,6 +15,7 @@ const TICK = 1 / 30; // seconds between pieces
 const SPEED = 4.2;   // pixels a second for each metre a second of wind
 const ROOM = 330;    // square pixels of globe for each streak
 const FLOATS = 8;
+const LAP = .4;      // pixels that a piece goes on over the next
 
 export class Streaks {
   places = new Float32Array(MOST * 3);
@@ -34,14 +35,14 @@ export class Streaks {
     geometry.setAttribute('b', new InterleavedBufferAttribute(this.buffer, 3, 3));
     geometry.setAttribute('made', new InterleavedBufferAttribute(this.buffer, 2, 6)); // when, and how bright
     geometry.instanceCount = MOST * TRAIL;
-    this.uniforms = { screen: shared.screen, ratio: shared.ratio, tick: { value: 0 }, alpha: { value: 1 } };
+    this.uniforms = { screen: shared.screen, ratio: shared.ratio, tick: { value: 0 }, alpha: { value: 1 }, lap: { value: LAP } };
     this.mesh = new Mesh(geometry, new ShaderMaterial({
       uniforms: this.uniforms,
       vertexShader: `
         attribute vec3 a, b;
         attribute vec2 made;
         uniform vec2 screen;
-        uniform float ratio, tick;
+        uniform float ratio, tick, lap;
         varying float side, ink;
         void main() {
           float old = (tick - made.x) / ${TRAIL}.;
@@ -51,7 +52,7 @@ export class Streaks {
           vec2 sa = ca.xy / ca.w * screen * .5, sb = cb.xy / cb.w * screen * .5, d = sb - sa;
           float l = length(d), reach = 1.1 * ratio * .5 + 1.;
           d = l > 1e-4 ? d / l : vec2(1., 0.);
-          vec2 at = mix(sa, sb, position.y) + vec2(-d.y, d.x) * position.x * reach + d * (position.y * 2. - 1.) * .4;
+          vec2 at = mix(sa, sb, position.y) + vec2(-d.y, d.x) * position.x * reach + d * (position.y * 2. - 1.) * lap;
           gl_Position = vec4(at / screen * 2., 0., 1.);
           side = position.x * reach;
           ink = made.y * (1. - old) * smoothstep(0., .3, dot(a, away));
@@ -60,13 +61,22 @@ export class Streaks {
         uniform float ratio, alpha;
         varying float side, ink;
         void main() {
-          gl_FragColor = vec4(vec3(.84, .91, .93) * ink * alpha * clamp(1.1 * ratio * .5 + .5 - abs(side), 0., 1.), 1.);
+          gl_FragColor = vec4(.84, .91, .93, 1.) * ink * alpha * clamp(1.1 * ratio * .5 + .5 - abs(side), 0., 1.);
         }`,
-      blending: CustomBlending, blendEquation: MaxEquation, blendSrc: OneFactor, blendDst: OneFactor,
+      blending: CustomBlending, blendEquation: MaxEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, // which only `over` uses
       side: DoubleSide, transparent: true, depthTest: false, depthWrite: false,
     }));
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = order;
+  }
+
+  /**
+   * Whether they mix with the colours below them, which can be bright where the wind is light, as those of the temperature are. Or else the brighter of the
+   * two shows, which is calmer where streaks cross, but hides faint ones there. Pieces that mix must not lie over each other, or the streaks would look like beads.
+   */
+  set over(on) {
+    this.mesh.material.blendEquation = on ? AddEquation : MaxEquation;
+    this.uniforms.lap.value = on ? 0 : LAP;
   }
 
   /** Whether enough time has passed to move them on. */

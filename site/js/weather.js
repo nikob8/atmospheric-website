@@ -198,7 +198,7 @@ export class Weather {
   /** What the menu says about the layer with the temperature near the ground and what is far above it. */
   get stacked() {
     const warmth = this.lowest('temperature') ? `of the lowest layer of air in ${this.forecast.weather.name}` : '2 m above the ground';
-    return `Lines are the height of ${about(this.layers.combined.level)}, and streaks the wind there. ${this.windless}Colours are the temperature ${warmth}`;
+    return `Lines, in dam, are the height of ${about(this.layers.combined.level)}, and streaks the wind there. ${this.windless}Colours are the temperature ${warmth}`;
   }
 
   /** What the air layer shows, in words. */
@@ -254,6 +254,7 @@ export class Weather {
       };
       u.alpha.value = this.calm.matches ? 1 : Math.min(1, u.alpha.value + dt / .3);
       streaks.pace = pace;
+      streaks.over = this.layers.combined.on;
       if (!this.calm.matches) { if (streaks.due(now)) streaks.step(view, at, now); }
       else if (!moving && !fading) {
         const key = JSON.stringify([view.lon, view.lat, view.dist, view.width, view.height, forecast.shown.name, kind, !!ground]);
@@ -312,9 +313,10 @@ export class Weather {
     if (temperature !== undefined) words.push(minus(`${round(temperature)} °C`));
     if (falls) words.push(falls.rate && falls.kind ? `${falls.kind} ${digits(falls.rate)} mm/h` : 'Dry');
     if (buried) words.push(words.length ? `${buried} under the ground` : 'Under the ground');
-    if (height !== undefined) words.push(`${temperature === undefined ? '' : `${this.lined.showing} mb at `}${round(height)} m`); // so that nobody takes the wind after it for that near the ground
+    const far = temperature !== undefined && this.levelled ? `${this.levelled.showing} mb` : ''; // to say once, so that nobody takes the wind for that near the ground
+    if (height !== undefined) words.push(`${far && `${far} at `}${round(height)} m`);
     if (vorticity !== undefined) words.push(minus(`vorticity ${round(this.cyclonic(vorticity, place))}`));
-    if (wind) words.push(`${round(Math.hypot(...wind) * KMH)} km/h`);
+    if (wind) words.push(`${round(Math.hypot(...wind) * KMH)} km/h${far && height === undefined ? ` at ${far}` : ''}`);
     if (pressure !== undefined) words.push(`${round(pressure)} mb`);
     if (thickness !== undefined) words.push(`${round(thickness / 10)} dam`);
     if (!words.length) words.push(...this.beyond(place));
