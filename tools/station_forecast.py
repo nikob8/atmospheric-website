@@ -16,6 +16,7 @@ Both are written by pack() in update_weather.py.
 """
 import gzip
 import json
+import re
 import sys
 
 from update_events import fetch
@@ -37,6 +38,7 @@ SHAPES = {
     'stations': {'parts': len(COLUMNS), 'columns': [[name, *how] for name, how in COLUMNS.items()]},
     'sites': {'parts': 5, 'still': True},  # the same for all hours
 }
+TAFS = 'https://aviationweather.gov/data/cache/tafs.cache.xml.gz'
 LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 IN_FEET = {  # small airports in the US whose height the list has in feet, although it says metres. Once it has another number, that is taken as it is
     'K1O2': 1379, 'K4V9': 1774, 'K8A1': 615, 'K8D4': 775, 'K98D': 1874, 'K9K7': 1615, 'KBFZ': 1032, 'KC24': 8680, 'KEOD': 593, 'KEOP': 660, 'KI93': 735,
@@ -66,7 +68,21 @@ def known(lon, lat):
 
 def metres(name, height):
     """How high a station is, from what the list has, or None. Where it does not know, that is 9999."""
+    if (name, height) == ('VYNT', 610):
+        return 92  # Naypyitaw
     return None if height is None or height > 9000 else height / FEET if IN_FEET.get(name) == round(height) else height
+
+
+def official():
+    """The stations that have an official forecast now, or none when that is not known."""
+    try:
+        there = set(re.findall(r'<station_id>(\w+)</station_id>', gzip.decompress(fetch(TAFS)).decode('utf-8', 'replace')))
+        if len(there) < 1000:  # there are about three thousand
+            raise ValueError(f'only {len(there)}')
+        return there
+    except Exception as error:
+        print(f'station forecast: the official forecasts: {error!r}', file=sys.stderr)
+        return set()
 
 
 def prepare(folder):
@@ -75,12 +91,14 @@ def prepare(folder):
     import numpy as np
     try:  # what update_stations.py has just made
         last = json.loads((folder.parents[2] / 'stations.json').read_text(encoding='utf-8'))
+        silent = {row[0] for row in last.get('silent', [])}
         sites = {row[0]: (row[4], row[5], None, False) for row in last['stations'] + last.get('silent', [])}
     except (OSError, ValueError):
-        sites = {}
+        sites, silent = {}, set()
     try:
         found = json.loads(gzip.decompress(fetch(STATIONS)))
-        sites |= {s['id']: (s['lon'], s['lat'], metres(s['id'], s['elev']), 'TAF' in s['siteType'])
+        tafs = official()  # the list still has many as airports with one that have none any more, most of all among the silent ones. Of the others, some have theirs only by day
+        sites |= {s['id']: (s['lon'], s['lat'], metres(s['id'], s['elev']), 'TAF' in s['siteType'] and (s['id'] not in silent or s['id'] in tafs))
                   for s in found if ('METAR' in s['siteType'] or s['id'] in sites) and known(s['lon'], s['lat'])}
     except Exception as error:  # then those that report now will do. Their heights are not known
         print(f'station forecast: the list of stations: {error!r}', file=sys.stderr)
