@@ -116,7 +116,7 @@ export class StationMap {
 
 export class Stations extends StationMap {
   hidden = false; // because the weather on the globe is that of another time, for the menu
-  all = []; // also those whose reports have grown old. Where the stations are is still true
+  all = []; // also those whose reports have grown old, because where the stations are is still true, and those that do not report, which have the time 0
   shown = false;
   lent = false;
 
@@ -131,12 +131,12 @@ export class Stations extends StationMap {
   lend(on) { this.lent = on; this.feed.on = on || this.shown; }
 
   /** The file is described in tools/update_stations.py. */
-  take({ updated, stations }) {
+  take({ updated, stations, silent = [] }) {
     const made = Date.parse(updated);
-    this.all = stations.map(([id, name, state, country, lon, lat, from, before, temperature, dew, direction, speed, gust, visibility, pressure, cover, base, weather, report]) => ({
-      id, name, state, country, lon: lon * RAD, lat: lat * RAD, up: toVector(lon * RAD, lat * RAD), from, time: made - before * 60000,
+    this.all = [...stations, ...silent].map(([id, name, state, country, lon, lat, from, before, temperature, dew, direction, speed, gust, visibility, pressure, cover, base, weather, report]) => ({
+      id, name, state, country, lon: lon * RAD, lat: lat * RAD, up: toVector(lon * RAD, lat * RAD), from, time: before === null ? 0 : made - before * 60000,
       temperature, dew, direction, speed, gust, visibility, pressure, cover, base, weather, report, sign: sign(weather),
-    }));
+    })).sort((a, b) => a.from - b.from);
     this.list = this.all.filter(recent);
   }
 

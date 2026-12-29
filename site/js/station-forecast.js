@@ -91,7 +91,7 @@ export class StationForecast extends StationMap {
       lines: [`${where(s)}. ${this.when}`, ...lines(s, CLEAR)],
       hours: rows, coming,
       rest: [`As a METAR: ${text}`, ...this.reported(station, time)],
-      link: official ? { text: 'Official airport forecast (TAF)', url: `https://aviationweather.gov/data/taf/?ids=${id}` } : { text: 'Reports of this station', url: `https://aviationweather.gov/data/metar/?ids=${id}&hours=24&decoded=1` },
+      link: !station.time ? null : official ? { text: 'Official airport forecast (TAF)', url: `https://aviationweather.gov/data/taf/?ids=${id}` } : { text: 'Reports of this station', url: `https://aviationweather.gov/data/metar/?ids=${id}&hours=24&decoded=1` },
     };
   }
 
@@ -110,8 +110,9 @@ export class StationForecast extends StationMap {
     return { rows, coming: tables.includes(null) };
   }
 
-  /** What the station itself reported around that time, in a line to compare, if it is not longer ago. */
+  /** What the station itself reported around that time, in a line to compare, if it is not longer ago, or that it does not report. */
   reported(s, time) {
+    if (!s.time) return ['The airport sends no weather reports now'];
     if (Math.abs(s.time - time) > NEAR || s.temperature === null) return [];
     const said = [`${Math.round(s.temperature) || 0} °C`.replace('-', '−'), s.speed === null ? '' : s.speed ? `wind ${s.speed} kt` : 'no wind', words(s.weather).toLowerCase()];
     return [`The station reported ${ago(new Date(s.time))}: ${said.filter(Boolean).join(', ')}`];

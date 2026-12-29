@@ -74,7 +74,8 @@ def prepare(folder):
     then, and not only now, because some airports are closed at night."""
     import numpy as np
     try:  # what update_stations.py has just made
-        sites = {row[0]: (row[4], row[5], None, False) for row in json.loads((folder.parents[2] / 'stations.json').read_text(encoding='utf-8'))['stations']}
+        last = json.loads((folder.parents[2] / 'stations.json').read_text(encoding='utf-8'))
+        sites = {row[0]: (row[4], row[5], None, False) for row in last['stations'] + last.get('silent', [])}
     except (OSError, ValueError):
         sites = {}
     try:

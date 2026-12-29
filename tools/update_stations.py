@@ -6,7 +6,7 @@
 Needs only Python, no packages and no keys. When the source is down, the last file is left as
 it is, with its own time on it. When only the list with the names is, they are taken from there.
 
-{updated, stations}, with a row for each station that has reported in the last two hours, sorted
+{updated, stations, silent}. `stations` has a row for each station that has reported in the last two hours, sorted
 by when it appears: [id, name, state, country, lon, lat, from, before, temperature, dew, direction,
 speed, gust, visibility, pressure, cover, base, weather, report]. What a station does not say is null.
 
@@ -23,6 +23,9 @@ base          how high the lowest clouds are that cover more than half of the sk
               lowest of all, in feet above the ground
 weather       rain, fog and so on, in the letters of METAR
 report        the METAR itself
+
+`silent` has the airports of SILENT that have not reported, in rows of the same kind with null for all from `before` on. They
+are on the map for the forecast alone, and make room for those that report.
 """
 import csv
 import datetime as dt
@@ -42,6 +45,11 @@ COVER = {'FEW': 1, 'SCT': 2, 'BKN': 3, 'OVC': 4, 'OVX': 5}
 CLEAR = re.compile(' (SKC|CLR|NSC|NCD|CAVOK)( |$)')  # the source leaves these out of its columns
 INCH = 33.8639  # mb in an inch of mercury
 ROOM = 84  # pixels between two stations, at the least, at the zoom at which the second appears
+SILENT = {  # The airports of Ukraine have sent no reports since its airspace closed in 2022, but a model has the weather there too. Those that go first show first
+    'UKBB': 'Kyiv/Boryspil Intl', 'UKHH': 'Kharkiv Intl', 'UKOO': 'Odesa Intl', 'UKDD': 'Dnipro Intl', 'UKLL': 'Lviv Intl', 'UKFF': 'Simferopol Intl', 'UKCC': 'Donetsk Intl',
+    'UKDE': 'Zaporizhzhia Intl', 'UKDR': 'Kryvyi Rih Intl', 'UKON': 'Mykolaiv Intl', 'UKCM': 'Mariupol Intl', 'UKCW': 'Luhansk Intl', 'UKWW': 'Vinnytsia Intl', 'UKOH': 'Kherson Intl',
+    'UKKE': 'Cherkasy Intl', 'UKLN': 'Chernivtsi Intl', 'UKLR': 'Rivne Intl', 'UKLI': 'Ivano-Frankivsk Intl', 'UKLU': 'Uzhhorod Intl', 'UKKK': 'Kyiv/Zhuliany Intl', 'UKKM': 'Hostomel Arpt',
+}
 LAST = 8  # the zoom at which all have appeared. Those still too close to another then show where there is room
 
 
@@ -107,15 +115,15 @@ def appear(stations):
 
 
 def known(last):
-    """Name, state, country and priority of each station, by its id."""
+    """Name, state, country, priority, lon and lat of each station, by its id."""
     try:
-        names = {s['id']: (s['site'], s['state'] if s['country'] in ('US', 'CA') else None, s['country'], s['priority']) for s in json.loads(gzip.decompress(fetch(STATIONS)))}
+        names = {s['id']: (SILENT.get(s['id'], s['site']), s['state'] if s['country'] in ('US', 'CA') else None, s['country'], s['priority'], s['lon'], s['lat']) for s in json.loads(gzip.decompress(fetch(STATIONS)))}
         if len(names) < 1000:
             raise ValueError(f'only {len(names)}')
         return names
     except Exception as error:
         failed('stations: names', error)
-        return {row[0]: (*row[1:4], row[6]) for row in (last or {}).get('stations', [])}  # those that appeared first were the most important
+        return {row[0]: (*row[1:4], row[6], *row[4:6]) for key in ('stations', 'silent') for row in (last or {}).get(key, [])}  # those that appeared first were the most important
 
 
 def main(folder):
@@ -130,13 +138,19 @@ def main(folder):
     names = known(last)
     stations = []
     for station, report in found.items():
-        name, state, country, priority = names.get(station, (None, None, None, None))
-        stations.append({'id': station, 'name': name or station, 'state': state, 'country': country, 'priority': 9 if priority is None else priority, **report})
+        name, state, country, priority, *_ = names.get(station, (None, None, None, None))
+        stations.append({'id': station, 'name': name or station, 'state': state, 'country': country, 'priority': 9 if priority is None else priority, 'before': max(0, round((now - report['when']).total_seconds() / 60)), **report})
     order = 'id name state country lon lat from before temperature dew direction speed gust visibility pressure cover base weather report'.split()
-    rows = [[s[key] for key in order] for s in appear([{**s, 'before': max(0, round((now - s['when']).total_seconds() / 60))} for s in stations])]
-    text = json.dumps({'updated': iso(now), 'stations': rows}, separators=(',', ':'), ensure_ascii=False)
+    for priority, station in enumerate(SILENT, 10):  # after all others
+        if station in names and station not in found:
+            name, state, country, _, lon, lat = names[station]
+            stations.append({**dict.fromkeys(order), 'id': station, 'name': name, 'state': state, 'country': country, 'priority': priority, 'lon': lon, 'lat': lat})
+    rows, silent = [], []
+    for s in appear(stations):
+        (silent if s['before'] is None else rows).append([s[key] for key in order])
+    text = json.dumps({'updated': iso(now), 'stations': rows, 'silent': silent}, separators=(',', ':'), ensure_ascii=False)
     file.write_text(text, encoding='utf-8')
-    print(f'stations: {len(rows)}, {len(text) // 1024} kB')
+    print(f'stations: {len(rows)}, and {len(silent)} for the forecast alone, {len(text) // 1024} kB')
 
 
 if __name__ == '__main__':
