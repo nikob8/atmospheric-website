@@ -2,7 +2,8 @@
 """Make the files in tools/normals about fires and the air, which say what is normal and what is extreme for every place and time
 of year.
 
-    pip install -r tools/requirements.txt numcodecs==0.18.0 polars==2.2.0
+    pip install -r tools/requirements.txt
+    pip install numcodecs==0.18.0 polars==2.2.0
     python3 tools/build_air_normals.py /tmp/normals
 
 Do this once a year, as with build_normals.py, which has to run first. The folder is for what it downloads, and needs 2.5 GB. All

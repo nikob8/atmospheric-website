@@ -55,7 +55,8 @@ jobs:
         timeout-minutes: 8
         run: |
           python3 -m venv /tmp/python
-          /tmp/python/bin/pip install --quiet --disable-pip-version-check -r tools/requirements.txt
+          # Only the exact files that the list has fingerprints of, so that nobody can slip in a changed one.
+          /tmp/python/bin/pip install --quiet --disable-pip-version-check --require-hashes --only-binary :all: -r tools/requirements.txt
           # Stopped before the step is, because its helpers would outlive that and go on writing.
           timeout 7m /tmp/python/bin/python tools/update_weather.py site/data/gfs || { rm -rf site/data/gfs/making; exit 1; }
       - name: Fetch its soundings, unless they are there

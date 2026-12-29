@@ -264,6 +264,7 @@ They work anywhere on the page, and the menu has a list of them, `#keys` in `sit
   the points of the model around it
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers. `outlines.js` has the borders of the counties too, and `names.js` all names, with the cities
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
+- `site/js/three/`: three.js, which draws in 3D. It is a copy, so that no code comes from another server
 - `tools/update_events.py`: fetches the live files
 - `tools/update_stations.py`: fetches the reports of the weather stations, and says from which zoom each shows. `QUIET` there has the countries where airports that send none have the forecast too
 - `tools/update_monitors.py`: fetches what air quality monitors measure, checks the citizen sensors, and looks up what GEOS-CF has at the same place and hour. A network more is a function like `airnow()` there, in `NETWORKS`
@@ -577,5 +578,5 @@ little warm air to melt snow by the method, 286 were rain, 130 snow and 20 both.
   through the Python package geonamescache 3.0.2, with some names changed.
 - Outlines: Natural Earth 5.1.2, public domain. Dashed borders are the ones Natural Earth marks as
   disputed, indefinite or a line of control.
-- Drawing: three.js 0.185.1, MIT licence, loaded from jsDelivr.
+- Drawing: three.js 0.185.1, MIT licence, in `site/js/three/`. The files are those of its [npm package](https://www.npmjs.com/package/three/v/0.185.1), unchanged.
 - Lettering: Barlow, SIL Open Font License, in `site/fonts/`.
