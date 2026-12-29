@@ -17,6 +17,8 @@ import { Overlay } from './overlay.js';
 import { KEY as REPORT_KEY, Reports } from './pilots.js';
 import { Player } from './player.js';
 import { Radar } from './radar.js';
+import { SkewT } from './skewt.js';
+import { Soundings } from './soundings.js';
 import { KEY as FORECAST_KEY, StationForecast } from './station-forecast.js';
 import { KEY as STATION_KEY, Stations } from './stations.js';
 import { body } from './surface.js';
@@ -25,7 +27,7 @@ import { Unusual } from './unusual.js';
 import { View } from './view.js';
 import { Warnings } from './warnings.js';
 import { Watches } from './watches.js';
-import { Weather } from './weather.js';
+import { Weather, until } from './weather.js';
 
 const $ = id => document.getElementById(id);
 const RAD = Math.PI / 180, HOUR = 3600000;
@@ -63,6 +65,7 @@ function start() {
   const weather = new Weather(arrived, () => card.refresh());
   const radar = new Radar(arrived), stations = new Stations(arrived), reports = new Reports(arrived, () => weather.flight), sigmets = new FlightWarnings(arrived);
   const monitors = new Monitors(() => weather.layers.air.showing, arrived), expected = new StationForecast(stations, weather);
+  const soundings = new Soundings(weather.forecast, arrived);
   const clouds = new Clouds(arrived), lights = new NightLights(COARSE || renderer.capabilities.maxTextureSize < 8192, arrived);
   scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, radar.mesh, weather.group, grid.group, outlines.group, fires.group, sigmets.group, watches.group, warnings.group, cyclones.group, unusual.group);
 
@@ -104,6 +107,57 @@ function start() {
       return { ...said, lines: [...alert ? [`${alert.title}${alert.also ? `, ${alert.also}` : ''}. ${alert.when}`] : [], ...said.lines], rest };
     };
   };
+  /** Whether a click has a skew-T to show: with weather by a model that has the air above on the globe. */
+  const airy = () => weather.on && !!soundings.shape;
+  /** The same card with a button for the skew-T of its place, while there is one. */
+  const aired = (ask, place) => () => {
+    const said = ask();
+    return said && airy() ? { ...said, air: { text: 'Skew-T', go: () => card.show(air(place, ask)) } } : said;
+  };
+  /**
+   * The skew-T for a place, with the values of the layers there. back: the card to go back to, about a station or an event, if it was opened from
+   * there. Warnings and watches that are not urgent have a line here, and a button for the rest.
+   */
+  const air = (place, back) => {
+    const name = where(place);
+    const ask = () => {
+      const found = airy() && soundings.at(place), old = back?.(), alert = !old && describe([...warnings.at(place), ...watches.at(place), ...sigmets.at(place)]);
+      if (!found) return about(place, 0)();
+      const lines = [weather.read(place), `${weather.forecast.weather.name} ${until(weather.forecast.shown?.time ?? weather.forecast.times[weather.forecast.wanted], found.filled)}`];
+      if (alert) lines.unshift(`${alert.title}. ${alert.when}`);
+      if (found.failed) lines.push('The air above did not load. Trying again.');
+      const height = Math.round(Math.max(170, Math.min(300, view.height * (view.width < 700 ? .48 : .62) - (alert ? 230 : 205))));
+      return {
+        title: old?.title ?? name, lines: lines.filter(Boolean), coming: found.coming,
+        plot: found.failed ? null : { name: found.name ?? 'coming', draw: (width, last) => found.about ? new SkewT(found.about, { south: place.lat < 0, width, height, pointed: last?.pointed }) : blank(height + 95) },
+        action: old ? { text: 'Back', go: () => card.show(aired(back, place)) } : alert ? { text: alert.link?.text ?? 'More about it', go: () => card.show(aired(about(place, 0), place)) } : null,
+      };
+    };
+    return Object.assign(ask, { spot: place });
+  };
+  /** Room for a drawing that is on its way. */
+  const blank = height => {
+    const node = document.createElement('p');
+    node.textContent = 'Loading the air above';
+    node.style.height = `${height}px`;
+    return { node, focus() {} };
+  };
+  /** A ring on the globe where the skew-T is from. */
+  const spot = {
+    visible: () => !!card.ask?.spot && !$('card').hidden,
+    paint(pen, view, taken) {
+      const { x, y, facing } = view.project(card.ask.spot.lon, card.ask.spot.lat);
+      if (facing < .05) return;
+      taken.push([x - 9, y - 9, x + 9, y + 9]);
+      for (const [color, width] of [['#000', 5], ['#fff', 1.8]]) {
+        pen.strokeStyle = color;
+        pen.lineWidth = width;
+        pen.beginPath();
+        pen.arc(x, y, 6, 0, 7);
+        pen.stroke();
+      }
+    },
+  };
   let moving = 0;
   const settle = () => { clearTimeout(moving); $('card').style.pointerEvents = ''; };
   /** The middle of the larger part of the globe that the card leaves free: above it or to its right. */
@@ -124,7 +178,7 @@ function start() {
     tapped(p) {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
       const near = reach / view.scale, warning = warnings.tapped(p, view, reach);
-      const event = unusual.at(p, view, reach), storm = cyclones.at(p, view, reach), sign = sigmets.signed(p, view, reach);
+      const event = unusual.at(p, view, airy() && !COARSE ? 6 : reach), storm = cyclones.at(p, view, reach), sign = sigmets.signed(p, view, reach);
       const beside = ({ away }) => away > 8 && place && fires.about(place, 6 / view.scale); // not on its circle or its numbers, but on a fire
       const [station] = [stations, expected, reports, monitors].map(layer => ({ layer, ...layer.at(p, view, reach) })).filter(found => found.item && !beside(found)).sort((a, b) => a.away - b.away);
       // Within 12 pixels, the line under the pointer has named the event.
@@ -132,7 +186,11 @@ function start() {
         : event && !(event.away > 12 && (station?.away < event.away || sign?.away < event.away));
       if (first && !(storm?.away < event.away + 3)) { travel(event.item, unusual.describer(event.item, reveal), true); return; }
       const signed = sign && !(station?.away <= sign.away) && sign.item;
-      card.show(storm ? cyclones.describer(storm.item) : signed ? about(signed, near, warning, signed) : station ? report(station.layer, station.item, warning) : place && about(place, near, warning));
+      const thing = storm ? [cyclones.describer(storm.item), storm.item] : signed ? [about(signed, near, warning, signed), signed] : station ? [report(station.layer, station.item, warning), station.item] : null;
+      if (thing) card.show(aired(...thing));
+      // On the map itself: the skew-T, but first what is urgent there, or a fire or a small warning that was meant.
+      else if (place && airy() && !(warning || fires.about(place, near) || describe(warnings.at(place))?.urgent)) card.show(air(place));
+      else card.show(place && aired(about(place, near, warning), place));
       forget();
       if (!place || $('card').hidden) return;
       const box = $('card').getBoundingClientRect();
@@ -150,7 +208,7 @@ function start() {
    */
   function travel(place, ask, tapped = false) {
     settle();
-    card.show(ask);
+    card.show(aired(ask, place));
     const box = $('card').getBoundingClientRect(), beside = box.top < view.height / 2 + 30 && box.right > view.width / 2 - 30;
     const over = beside && view.width - box.right < 120; // a phone has no room beside the card, but above it
     const closer = 1 + (view.fitDist - 1) / Math.max(3, Math.min(view.zoom, 8)), dist = tapped ? Math.min(view.dist, closer) : closer;
@@ -403,7 +461,7 @@ function start() {
       menu.refresh();
       card.refresh();
     }
-    if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, sigmets, stations, expected, weather.figures, reports, monitors, names, monitors.numbers]); }
+    if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [spot, cyclones, warnings, weather, sigmets, stations, expected, weather.figures, reports, monitors, names, monitors.numbers]); }
     renderer.render(scene, camera);
     if (outlines.ready) $('message').textContent = '';
     const words = read();

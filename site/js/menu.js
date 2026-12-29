@@ -7,6 +7,8 @@ import { ago } from './feed.js';
 const $ = id => document.getElementById(id);
 const make = (tag, text = '', props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
 
+const BUTTONS = ['action', 'air']; // of the card
+
 /** Scroll the menu so that a group that was just opened shows from its name on, and to its end if there is room, and the name of one that was closed. */
 function reach(fold) {
   const panel = $('menu-panel');
@@ -147,7 +149,8 @@ export class Card {
    * ask: a function that returns { title, lines, link }, or null when there is nothing (more) to say. Or null, to close. It may
    * also have timing, { stage, name, text }, to say first whether it is now, coming or over, links, a list of { text, by, at, url } to
    * read more, quote, one of these with what somebody wrote, and lang and tongue, the code and the name of the language if that is not English, hours, a list of rows
-   * of words that go in columns, with rest, the lines after those, and coming, whether some of them have yet to arrive, and action, { text, go }, for a button.
+   * of words that go in columns, with rest, the lines after those, and coming, whether some of them have yet to arrive, action and air, each { text, go }, for buttons,
+   * and plot, { name, draw }, where draw(room, last) returns the drawing to show under the lines, which stays until its name is another one. room is how wide it can be, and last is the drawing that it takes the place of.
    */
   show(ask) {
     this.ask = ask;
@@ -172,7 +175,7 @@ export class Card {
   /** Ask again, so that an open card never shows something that is over. */
   refresh() {
     const about = this.ask?.(), key = JSON.stringify(about ?? null), read = [about?.quote, ...about?.links ?? []].filter(one => /^https?:\/\//.test(one?.url));
-    if (about?.action) $('card-action').onclick = about.action.go;
+    for (const button of BUTTONS) if (about?.[button]) $(`card-${button}`).onclick = about[button].go;
     if (key === this.shown) { // keep keyboard focus where it is
       if (about) $('card-lines').querySelectorAll('time').forEach((age, i) => { age.textContent = ago(read[i].at); });
       return;
@@ -196,8 +199,15 @@ export class Card {
         return item;
       }));
       $('card-lines').classList.toggle('report', !!about.links);
-      $('card-action').hidden = !about.action;
-      if (about.action) $('card-action').textContent = about.action.text;
+      const plot = about.plot && make('div', '', { className: 'plot' }), last = this.plot, held = last?.node.contains(document.activeElement);
+      if (plot) $('card-lines').append(plot);
+      this.plot = plot ? about.plot.draw(plot.clientWidth, last) : null;
+      if (plot) plot.append(this.plot.node);
+      if (held) this.plot?.focus();
+      for (const button of BUTTONS) {
+        $(`card-${button}`).hidden = !about[button];
+        if (about[button]) $(`card-${button}`).textContent = about[button].text;
+      }
       $('card-link').hidden = !safe;
       if (safe) { $('card-link').textContent = about.link.text; $('card-link').href = about.link.url; }
     }
