@@ -21,7 +21,7 @@ unusual.json    {updated, since, events, past}, the most unusual first. past has
                                 volcano that erupts are of the kind volcano. Bad air is of the kind smoke or dust if it is mostly that
                 at, where       longitude and latitude, and the place in words
                 from, until     when it is. The days are those of UTC
-                news            up to three headlines: title, site, url, at. Without url if nobody could say for days whether the site is safe
+                news            up to three headlines: title, site, url, at. Without url if nobody could say in the last two days whether the site is safe
                 reports         on how many sites there are such headlines
                 did             what the weather did by those headlines, if it did: power, travel, crash. led is true if most are about the first of these
                 said            what a forecaster wrote about it: text, by, at, url, and lang if it is not in English
@@ -625,6 +625,11 @@ def enough(group):
     return group['kind'] != 'quake' and (group['sites'] >= news.FEW.get(group['kind'], news.MANY) or group['kind'] in news.HARMFUL and group['reports'] >= HARM)
 
 
+def weight(group):
+    """In how many times as many sites something is as it takes. Storms are on more sites than whales, but that does not make them more unusual."""
+    return group['reports'] / news.FEW.get(group['kind'], news.MANY)
+
+
 def within(event):
     """How far from an event a story about it can be."""
     return FELT if event['kind'] == 'quake' else WIDE if event['kind'] in COVER else NEAR
@@ -662,7 +667,7 @@ def join(events, stories, now, seen, written):
     whole.sort(key=lambda event: event['rank'] / (1 + event['reports'] + event['offices']))
     alone = [summary(group) for group in news.groups(left)]
     alone = [group | {'kind': kind_of(group, seen), 'until': iso(moment(group['until']) + news.FRESH)} for group in alone if now - moment(group['until']) < news.FRESH]
-    alone = [quoted(group, written) for group in alone if group['kind'] and enough(group)][:ALONE]
+    alone = [quoted(group, written) for group in sorted((group for group in alone if group['kind'] and enough(group)), key=weight, reverse=True)[:ALONE]]
     whole = whole[:SHOWN] + alone
     return whole + placed(discussions.alone(written, whole, now)[:TOLD_OF])
 
@@ -703,7 +708,7 @@ def bygone(work, now, current):
     days = {}
     for group in groups:
         days.setdefault(group['from'][:10], {}).setdefault('news', []).append(group)
-    alone = sorted((group for group in past.follow(days, 'news', family, news.FAR, 2) if enough(group)), key=lambda group: -group['reports'])
+    alone = sorted((group for group in past.follow(days, 'news', family, news.FAR, 2) if enough(group)), key=weight, reverse=True)
 
     def goes_on(event):
         """Whether an event is the beginning of one in current, which then starts with it."""
@@ -721,14 +726,26 @@ def bygone(work, now, current):
     return placed(flights.add(over, work.get('flights', []), lambda one: moment(one['until']) <= now and not any(flights.blamed(event, one) for event in current)))
 
 
+def readable(what):
+    """The same with all texts in it as outlets.clean() leaves them."""
+    if isinstance(what, dict):
+        return {key: readable(value) for key, value in what.items()}
+    return [readable(value) for value in what] if isinstance(what, list) else outlets.clean(what) if isinstance(what, str) else what
+
+
+def reliable(stories):
+    """Those of some stories that are on a site of outlets.txt, by what it says now."""
+    return [story | {'url': url, 'site': site} for story in stories for url, site in [outlets.article(story['url'])] if site]
+
+
 def shown(event, checks):
     """An event without what only this program needs. A headline from a site that is not safe any more is left out, and one from a site
-    that could not be checked for days has no link."""
+    that nobody could say this about in the last two days has no link."""
     event = {key: value for key, value in event.items() if key not in ('rank', 'spots', 'kinds', 'sites') and (value or key not in ('did', 'led', 'also', 'said', 'offices'))}
     event['news'] = [
         {key: value for key, value in story.items() if key not in ('english', 'kinds') and (key != 'url' or checks.fine(value))} for story in event['news'] if not checks.bad(story['url'])
     ]
-    return event
+    return readable(event)
 
 
 def likely(events):
@@ -750,10 +767,16 @@ def main(folder):
     if work.get('version') != VERSION:
         work = {'version': VERSION, 'found': {}, 'basis': {}, 'done': {}, 'volcanoes': [], 'ended': {}, 'quakes': {}, 'stories': [], 'news': {}, 'past': work.get('past', {}) if work.get('shape') == SHAPE else {}, 'shape': SHAPE}
 
-    if work.get('outlets') != outlets.EDITION:  # another list of news sites, so what the others wrote has to go, and the days that are over have to be read again
-        work['outlets'], work['stories'] = outlets.EDITION, [story | {'url': url, 'site': site} for story in work['stories'] if (url := outlets.link(story['url'])) and (site := outlets.outlet(outlets.host(url)))]
+    if work.get('outlets') != outlets.EDITION:  # another list of news sites, so the days that are over have to be read again
+        work['outlets'] = outlets.EDITION
+        work.get('checks', {}).pop('listed', None)
         for there in work['past'].values():
             there.pop('news', None)
+    # The work file comes from the public site, so what is in it has to pass again each time.
+    work['stories'] = reliable(work['stories'])
+    for there in work['past'].values():
+        for group in there['news'] if isinstance(there.get('news'), list) else ():
+            group['news'] = reliable(group['news'])
     checks = outlets.Checks(work.setdefault('checks', {}), now)
 
     def write(name, what):

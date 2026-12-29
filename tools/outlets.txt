@@ -6,7 +6,9 @@
 # exaggeration, sites that spread made-up stories or conspiracy theories, the state media of countries where the press is not free,
 # press releases and blogs. A site that is not known well enough is not in here either.
 #
-# Each line is a domain, and stands for everything below it: bbc.co.uk is also www.bbc.co.uk. The headings are the countries of the
+# Each line is a domain, and stands for everything below it: bbc.co.uk is also www.bbc.co.uk. One with a - in front of it is left out
+# again, because readers or advertisers write there. Those that are called blog, forum or the like are left out anyway, and so are
+# folders of that name and those of press releases: see outlets.py. The headings are the countries of the
 # newsrooms, by their two letters, and XX is international. After a change, the news of the last three weeks is read again, which
 # takes a few hours.
 
@@ -179,6 +181,7 @@ clicrbs.com.br
 cnnbrasil.com.br
 correio24horas.com.br
 correiobraziliense.com.br
+-newblogs.correiobraziliense.com.br
 correiodoestado.com.br
 correiodopovo.com.br
 dgabc.com.br
@@ -188,6 +191,7 @@ diariodosudoeste.com.br
 ebc.com.br
 em.com.br
 estadao.com.br
+-bluestudio.estadao.com.br
 gazetadigital.com.br
 gazetadopovo.com.br
 globo.com
@@ -939,6 +943,7 @@ ilpost.it
 ilrestodelcarlino.it
 ilsecoloxix.it
 ilsole24ore.com
+-nova100.ilsole24ore.com
 iltirreno.it
 ladige.it
 lagazzettadelmezzogiorno.it
@@ -1345,8 +1350,10 @@ trinidadexpress.com
 cna.com.tw
 focustaiwan.tw
 ltn.com.tw
+-talk.ltn.com.tw
 taipeitimes.com
 udn.com
+-city.udn.com
 
 # TZ
 thecitizen.co.tz
@@ -1957,6 +1964,7 @@ samoaobserver.ws
 businessday.co.za
 channelafrica.co.za
 citizen.co.za
+-mastercard.citizen.co.za
 dailydispatch.co.za
 dailymaverick.co.za
 ecr.co.za

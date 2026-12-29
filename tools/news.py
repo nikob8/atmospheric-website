@@ -30,6 +30,7 @@ from update_weather import UTC
 SOURCES = 'https://data.gdeltproject.org/gdeltv2/', 'https://storage.googleapis.com/data.gdeltproject.org/gdeltv2/'  # GDELT will give up the second one
 SORTS = {'english': '', 'translated': '.translation'}  # the lists that there are, with a part of their names
 EVERY = dt.timedelta(minutes=15)
+LONGEST = 200  # letters in the name of a place
 LARGEST = 200_000_000  # bytes to read of a list, which has up to 40 million, so that a broken or harmful file cannot fill the memory
 BACK = dt.timedelta(hours=12)  # do not read lists older than this
 TIME = 75  # seconds for all of the lists. What is left waits for the next run
@@ -177,6 +178,13 @@ def called(level, name, country, region):
     return f"in {', '.join(names)}, {near.removeprefix('the ')}"
 
 
+def on_earth(north, east):
+    try:
+        return abs(float(north)) <= 90 and abs(float(east)) <= 180  # which is false for what is not a number
+    except ValueError:
+        return False
+
+
 def place(places, title, english, site='', flight=False):
     """Where an article is mostly about: latitude, longitude, whether the title names it, and what it is called. Or None. A place in the title counts most, and after
     that the one the text names most often. When that is only a country, and not the one that the site is from, it has to
@@ -184,7 +192,7 @@ def place(places, title, english, site='', flight=False):
     spots, title = {}, plain(title)
     for number, one in enumerate(places.split(';')):
         part = one.split('#')
-        if len(part) < 9 or not part[5] or not part[6]:
+        if len(part) < 9 or not on_earth(part[5], part[6]) or len(part[1]) > LONGEST:
             continue
         level, (name, *around), country, region = part[0], [plain(one.strip()) for one in part[1].split(',')], part[2], part[3]
         if region == 'USNV' and not english and re.search(r'\bnevad', title):  # which is snow in Spanish
@@ -232,12 +240,10 @@ def stories(data):
 
 
 def story(title, when, url, topics, places, english):
-    url = outlets.link(url)
-    site = url and outlets.outlet(outlets.host(url))  # by the address itself, whatever GDELT says it is
+    url, site = outlets.article(url)
     if not site:
         return None
-    title = re.sub(r'\s+', ' ', title)
-    title = ''.join(c for c in title if unicodedata.category(c)[0] != 'C').strip()  # what does not show, such as signs that turn the rest around
+    title = outlets.clean(title)
     title = re.sub(r'\s+[|–—-]\s+[^|–—-]{2,40}$', '', title)  # the name of the site
     what, did = kinds(title, english, topics) if 20 <= len(title) <= 220 else ([], [])
     at = what and place(places, title, english, site, 'turbulence' in what)

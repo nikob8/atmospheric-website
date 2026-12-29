@@ -385,8 +385,8 @@ pressure, and `beyond()` in `tools/unusual.py` has the limits for each. Where mo
 - **The past three weeks** are not old forecasts, because those can be wrong. When a day is over, it is looked at again: the weather that GFS started its forecasts of that day with, and the rain and snow of their first six hours, the air in the GEOS-CF run of
   the day before, all fires that were seen, and all headlines of the day. What goes on for several days is one event, with the numbers of its worst day. Days that are missing are filled in for as long as each run has time, so after a gap it takes a few hours until all are there. FIRMS gives the fires of
   the last seven days only, and the runs of GEOS-CF are kept for about two weeks, so what is missing for longer than that stays missing.
-  At most 70 of these events are on the globe, 40 that were found here and 30 of the news alone, and the long flight delays come on top of that. When there are more, the least unusual ones and those with the fewest sites are left out, but never an earthquake with an alert.
-- **When something fails**, what was known from the forecasts, the fires or the news stays for as long as it is true. The menu shows when the forecasts or the fires were last looked at. After a day without one of them the
+  At most 70 of these events are on the globe, 40 that were found here and 30 of the news alone, and the long flight delays come on top of that. When there are more, the least unusual ones are left out, and of the news those with the fewest sites compared with what their kind needs, but never an earthquake with an alert.
+- **When something fails**, what was known from the forecasts, the fires or the news stays for as long as it is true. The menu shows when the forecasts or the fires were last looked at. After a day without one of them, or without one of the two lists of unsafe sites, the
   job fails, so that GitHub sends an e-mail, but the site is still published.
 
 Tried on 143 old forecasts from January 2025 to December 2026, corrected with only the forecasts of the other of the two years, and with that year left out of the records. An event is right if ERA5
@@ -414,16 +414,16 @@ from over 120 countries: news agencies, public broadcasters, national, regional 
 made-up stories, and the state media of countries where the press is not free are not in it, and nor is any site that is not known well enough.
 
 The list was made in December 2026 with an AI model, from the 1,800 sites that had such headlines in three weeks and from other well-known newsrooms. Each site was judged twice, separately, and is only in the list if it passed both times. Nobody has asked the newsrooms, so it can be wrong
-about one. To leave out a site or to add one, change its line. Of the headlines of those three weeks, 55% are from sites in the list. That is why it now takes fewer of them for a circle: four instead of six.
+about one. To leave out a site or to add one, change its line. What readers and advertisers write on these sites does not count either: blogs, forums, press releases and sponsored articles, as far as the address shows it. Of the headlines of those three weeks, 55% are from sites in the list. That is why it now takes fewer of them for a circle: four instead of six.
 
-Even a reliable site can be broken into. So before the page links to one, the program asks two free lists about it, every six hours: `security.cloudflare-dns.com`, the resolver of Cloudflare that leads nobody to sites that spread malware or steal passwords, and the list of URLhaus, where
-malware was found and is still there. If one of them has the site, its headlines go until it is off the list. If they cannot be asked for two days, the headlines stay, but without links. Both only learn the name of the news site, and nothing about who visits the page.
+Even a reliable site can be broken into. So before the page links to one, the program asks two free lists about it, every six hours: `security.cloudflare-dns.com`, the resolver of Cloudflare that leads nobody to sites that spread malware or steal passwords, and the list of URLhaus, of addresses where
+malware was found and is still there. If one of them has the site, its headlines go until it is off the list. A headline has a link only if both were asked about its site in the last two days. If that was not possible, it stays without one. Both only learn the name of the news site, and nothing about who visits the page.
 
 ## Security
 
 - **The page runs only its own programs.** Its `Content-Security-Policy`, at the top of `site/index.html`, tells the browser to run nothing but the files of this site, and to ask nobody but RainViewer and Iowa State
   University for data. three.js is one of those files too, so that no other site can change it. For another version, take `three.module.min.js` and `three.core.min.js` from its npm package, and change the credits below.
-- **Whatever comes from outside is only text.** Headlines, quotes and reports are put on the page as text and never as code, without letters that do not show. Links have to be encrypted (`https`), and the site that they lead to gets neither a
+- **Whatever comes from outside is only text.** Headlines, quotes and reports are put on the page as text and never as code. For the unusual events, letters that do not show are taken out first. Links have to be encrypted (`https`), and the site that they lead to gets neither a
   way back to this page nor its address.
 - **The articles are never opened,** neither by the programs here nor by the page. They read the lists of GDELT, which have the headline, the address and the places. An article is opened when a visitor clicks on it, in a tab of its own.
 - **There is nothing to steal.** The site has no accounts, no forms, no cookies and no keys, and the job that publishes it may only read this repository and write the pages.

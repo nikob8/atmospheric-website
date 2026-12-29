@@ -8,22 +8,28 @@ those where URLhaus of abuse.ch has found malware that is still there. Neither n
 import concurrent.futures
 import datetime as dt
 import hashlib
-import http.client
 import json
 import pathlib
 import re
 import time
+import unicodedata
 import urllib.request
 
 LIST = pathlib.Path(__file__).with_name('outlets.txt')
-RELIABLE = frozenset(line.strip() for line in LIST.read_text(encoding='utf-8').splitlines() if line.strip() and not line.startswith('#'))
-EDITION = hashlib.sha256('\n'.join(sorted(RELIABLE)).encode()).hexdigest()[:12]  # another one for every change of the list
+LINES = frozenset(line.strip() for line in LIST.read_text(encoding='utf-8').splitlines() if line.strip() and not line.startswith('#'))
+RELIABLE, NOT = frozenset(line for line in LINES if line[0] != '-'), frozenset(line[1:] for line in LINES if line[0] == '-')
 LINK = re.compile(r"https://([a-z0-9-]+(?:\.[a-z0-9-]+)+)(/[\w.~!$&'()*+,;=:@%/?#\[\]|-]*)?", re.ASCII)
 LONGEST = 1000  # letters in an address
+# Where newspapers have what readers and advertisers write: names in the address of the site, and folders. Anybody could get a headline in there.
+READERS = {'blog', 'blogs', 'forum', 'forums', 'foro', 'foros', 'community', 'comunidad', 'homepage', 'members', 'users', 'branded', 'sponsored', 'patrocinados', 'promociones', 'oferplan'}
+ADVERTS = re.compile(
+    r'/(?:press[-_]?releases?[^/]*|pressemitteilung(?:en)?|comunicados?[^/]*|(?:globe-?|business-?|pr-?|tmt-?)(?:news-?)?wires?|sponsor(?:ed|izzato)?(?:-[^/]*)?|promoted|partner-?content|'
+    r'brand(?:ed|hub|story|stories|studio|channel|voice|rap)?-?(?:content|stories)?|especial-?publicitario|informe-publicitario|publir?reportaj?g?es?|publicidad|publicidade|advertorials?|advertising|'
+    r'foros?|forums?|blogs?|blogs-[^/]*|toi-blogs|users|usuarios)/', re.I)
 
 RESOLVER = 'https://security.cloudflare-dns.com/dns-query?type=A&name='
 NOWHERE = '0.0.0.0'  # its answer for a site that is not safe
-INFECTED = 'https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts-online.txt'
+INFECTED = 'https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt'  # not the one of hosts, which leaves out all sites that are well known
 AGAIN = dt.timedelta(hours=6)  # how often to ask
 TRUST = dt.timedelta(days=2)  # how long an answer counts if there is no newer one
 LARGEST = 20_000_000  # bytes to read of an answer
@@ -45,75 +51,104 @@ def host(address):
 def outlet(name):
     """The site of the list that a host belongs to, or None: news.bbc.co.uk to bbc.co.uk, but not bbc.co.uk.example.com or notbbc.co.uk."""
     parts = name.split('.')
-    return next((site for site in ('.'.join(parts[i:]) for i in range(len(parts) - 1)) if site in RELIABLE), None)
+    for i in range(len(parts) - 1):
+        site = '.'.join(parts[i:])
+        if site in RELIABLE:
+            return site
+        if site in NOT or parts[i] in READERS:
+            return None
+    return None
 
 
-def ask(address, accept='*/*'):
-    request = urllib.request.Request(address, headers={'User-Agent': 'globe-updater/1', 'Accept': accept})
+def article(address):
+    """The address of an article as the page may use it, and the site of the list that it is on, or None twice. Always by the address itself, whatever
+    anyone says it is."""
+    address = link(address)
+    site = address and not ADVERTS.search(address) and outlet(host(address))
+    return (address, site) if site else (None, None)
+
+
+def clean(text):
+    """Without what does not show, such as signs that turn the letters after them around."""
+    return ''.join(c for c in re.sub(r'\s+', ' ', text) if unicodedata.category(c)[0] != 'C').strip()
+
+
+EDITION = hashlib.sha256('\n'.join([*sorted(LINES), *sorted(READERS), ADVERTS.pattern]).encode()).hexdigest()[:12]  # another one for every change of what counts
+
+
+def ask(address, until, accept='*/*'):
+    """An answer as text. until: when to stop waiting for it, by time.monotonic()."""
+    request, data = urllib.request.Request(address, headers={'User-Agent': 'globe-updater/1', 'Accept': accept}), b''
     with urllib.request.urlopen(request, timeout=10) as answer:
-        data = answer.read(LARGEST + 1)
-    if len(data) > LARGEST:
-        raise ValueError(f'more than {LARGEST} bytes')
+        while part := answer.read1(65536):
+            data += part
+            if len(data) > LARGEST or time.monotonic() > until:
+                raise ValueError(f'too long, or too slow: {len(data)} bytes so far')
     return data.decode('utf-8', 'replace')
 
 
-def infected():
-    """The sites of the list that have a host where malware was found."""
-    hosts = re.findall(r'^(?:0\.0\.0\.0|127\.0\.0\.1)\s+([a-z0-9.-]+)\s*$', ask(INFECTED), re.M)
+def infected(until):
+    """The sites of the list where malware was found, on any of their hosts."""
+    hosts = re.findall(r'^\|\|([a-z0-9.-]+)(?=[/^:$?]|$)', ask(INFECTED, until), re.M)
     if len(hosts) < 50:  # or an error page would make everything look clean
         raise ValueError(f'only {len(hosts)} sites in the list of infected ones')
     return sorted({site for site in map(outlet, hosts) if site})
 
 
-def blocked(name):
+def blocked(name, until):
     """Whether the resolver leads nobody to a host. Raises an error if it does not know."""
-    answer = json.loads(ask(RESOLVER + name, 'application/dns-json'))
-    found = [one['data'] for one in answer.get('Answer', []) if one.get('type') == 1]
-    if answer.get('Status') == 3:
+    answer = json.loads(ask(RESOLVER + name, until, 'application/dns-json'))
+    if answer['Status'] == 3:
         return True  # there is no such site, so whoever gets that name next could be anyone
-    if answer.get('Status') != 0 or not found:
-        raise ValueError(f"no address for {name}: status {answer.get('Status')}")
+    found = [one['data'] for one in answer.get('Answer', []) if one['type'] == 1]
+    if answer['Status'] != 0 or not found:
+        raise ValueError(f"no address for {name}: status {answer['Status']}")
     return NOWHERE in found
 
 
 class Checks:
     """What is known about the safety of the sites. known: what this remembers until the next time, which is changed: hosts has for
-    each host when it was last asked about and whether it was safe, infected the sites of the last list, and listed when that was."""
+    each host when it was last asked about and whether it was safe, infected the sites that the list last had, listed when that was,
+    resolved when the resolver last answered, and since when this was first asked."""
 
     def __init__(self, known, now):
-        self.known, self.now, self.asked, self.tired = known, now, set(), False  # tired: a list cannot be had, so do not wait for it again
+        self.known, self.now, self.asked = known, now, set()
+        known.setdefault('since', now.isoformat(timespec='seconds'))
+        for what in ('since', 'listed', 'resolved'):
+            if what in known and self.age(known[what]) < dt.timedelta():
+                del known[what]  # from the future
         hosts = known.setdefault('hosts', {})
-        for name in [name for name, (when, _) in hosts.items() if self.age(when) > TRUST]:
+        for name in [name for name, (when, _) in hosts.items() if not dt.timedelta() <= self.age(when) <= TRUST]:
             del hosts[name]
 
     def age(self, when):
         return self.now - dt.datetime.fromisoformat(when)
 
     def look(self, addresses):
-        """Ask about the hosts of some addresses, unless that was done a short time ago."""
-        known, stamp, hosts = self.known, self.now.isoformat(timespec='seconds'), self.known['hosts']
-        if self.tired:
-            return
-        try:
-            if 'listed' not in known or self.age(known['listed']) > AGAIN:
-                known['infected'], known['listed'] = infected(), stamp
-        except (OSError, http.client.HTTPException, ValueError) as error:
-            self.tired = True
-            print(f'the list of infected sites: {error!r}')
-        names = sorted(name for name in set(map(host, addresses)) - self.asked if name not in hosts or self.age(hosts[name][0]) > AGAIN)
+        """Ask about the hosts of some addresses, unless that was done a short time ago, or in vain in this run. Whatever goes wrong with that, the rest goes on."""
+        known, stamp, hosts, until = self.known, self.now.isoformat(timespec='seconds'), self.known['hosts'], time.monotonic() + TIME
+        names = [name for name in sorted(set(map(host, addresses))) if name not in hosts or self.age(hosts[name][0]) > AGAIN]
+        if 'listed' not in known or self.age(known['listed']) > AGAIN:
+            names.insert(0, INFECTED)
+        names = [name for name in names if name not in self.asked]
         self.asked.update(names)
-        until, pool = time.monotonic() + TIME, concurrent.futures.ThreadPoolExecutor(8)
-        answers = {pool.submit(blocked, name): name for name in names}
+        pool, wrong = concurrent.futures.ThreadPoolExecutor(8), []
+        answers = {pool.submit(infected, until) if name == INFECTED else pool.submit(blocked, name, until): name for name in names}
         try:
-            for answer in concurrent.futures.as_completed(answers, max(0, until - time.monotonic())):
+            for answer in concurrent.futures.as_completed(answers, TIME):
+                name = answers[answer]
                 try:
-                    hosts[answers[answer]] = [stamp, not answer.result()]
-                except ValueError as error:  # only about this one
-                    print(f'whether {answers[answer]} is safe: {error!r}')
-        except (OSError, http.client.HTTPException) as error:  # or not all answers came in time
-            self.tired = True
-            print(f'whether the news sites are safe: {error!r}')
+                    if name == INFECTED:
+                        known['infected'], known['listed'] = answer.result(), stamp
+                    else:
+                        hosts[name], known['resolved'] = [stamp, not answer.result()], stamp
+                except Exception as error:
+                    wrong.append(f'{name}: {error!r}')
+        except TimeoutError:
+            wrong.append('not all answers came in time')
         pool.shutdown(wait=False, cancel_futures=True)
+        if wrong:
+            print(f"whether the news sites are safe: {len(wrong)} of {len(names)} not known, such as {', '.join(wrong[:3])}")
 
     def bad(self, address):
         """Whether an address is on a site that one of the lists has."""
@@ -125,5 +160,5 @@ class Checks:
         return not self.bad(address) and host(address) in self.known['hosts'] and 'listed' in self.known and self.age(self.known['listed']) <= TRUST
 
     def late(self):
-        """Whether there has been no answer for a day."""
-        return 'listed' not in self.known or self.age(self.known['listed']) > dt.timedelta(days=1)
+        """Whether one of the two has not answered for a day."""
+        return any(self.age(self.known.get(what, self.known.get('since', self.now.isoformat()))) > dt.timedelta(days=1) for what in ('listed', 'resolved'))
