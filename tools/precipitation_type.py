@@ -1,5 +1,5 @@
 """What falls, rain, snow, freezing rain or ice pellets, worked out from temperature and humidity at a few levels, for
-a model that does not say so itself. update_aigfs.py uses it.
+a model that does not say so itself. update_aigfs.py uses it, and update_geos.py for what GEOS-FP does not tell apart.
 
 Snow that falls through a layer of air above freezing melts there, and freezes again in a cold layer under that. How
 far each goes depends on how deep and how warm or cold the layer is: its energy, in J/kg. This is the method of
@@ -90,6 +90,12 @@ def judge(ground, cold, aloft, kinds):
     return np.where(ground > 0, np.where(ground + aloft > MELTS, kinds['CRAIN'], kinds['CSNOW']), lifted)
 
 
+def falls(levels, celsius, humidity, pressure, near_ground, damp, kinds):
+    """What falls at some places, from the temperature in °C and the humidity at some levels, from the lowest up, and the pressure, temperature and
+    humidity at the ground. Between the levels it goes by straight lines."""
+    return judge(*energies(levels, [wet_bulb(*air, level) for *air, level in zip(celsius, humidity, levels)], pressure, wet_bulb(near_ground, damp, pressure)), kinds)
+
+
 def hidden(celsius, other, rows, columns, low, high, middles):
     """How much warmer it is at some pressures between two levels than halfway along a straight line. celsius has the
     temperature of the model by level, at the places in those rows and columns, and other that of GFS by level, on its
@@ -152,8 +158,7 @@ def kind(times, moments, ground, wet, kinds):
         i = min(int(moment), len(times) - 2)
         part, before, after = moment - i, times[i], times[i + 1]
         mix = lambda i, level=None: (before[i] if level is None else before[i][level]) * (1 - part) + (after[i] if level is None else after[i][level]) * part
-        pressure = mix(2)
-        found = judge(*energies(levels, [wet_bulb(mix(0, level), mix(1, level), level) for level in levels], pressure, wet_bulb(mix(3), mix(4), pressure)), kinds)
+        found = falls(levels, [mix(0, level) for level in levels], [mix(1, level) for level in levels], mix(2), mix(3), mix(4), kinds)
         votes[found, np.arange(len(rows))] += 1
     votes += np.arange(len(votes))[:, None] / 100  # of as many, the more dangerous one, which comes later
     field = np.zeros(wet.shape, int)
