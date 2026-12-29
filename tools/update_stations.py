@@ -48,6 +48,7 @@ ROOM = 84  # pixels between two stations, at the least, at the zoom at which the
 QUIET = set('''AF AI BI BJ BT BW BZ CD CF CG CM CV DJ DM ER ET GA GM GN GQ GW HT KM KN KP KY LA LB LR LS LY MM MS MW NR PG PW RW SB SD SH SJ SL SO SR SS ST SX SZ
 TC TD TL UA VC VE VG VU ZM ZW'''.split())  # the countries where there were hours without a report from any airport, from 26 to 29 December 2026. In most of the others some airports always report
 TWIN = 8 / 6371  # 8 km, in radians. Of two silent airports that are closer, one is an older entry for the same one or for one that it replaced
+OLD = {'FBFT', 'FLND', 'FVBU', 'FVHA', 'HSNL', 'HSSP', 'VLIP', 'VLTK'}  # silent ones to leave out: other ids or places of airports that the list has twice, and Thakhek, which it has in Thailand
 ELSEWHERE = {'HAAG': 'ER', 'HAMS': 'ER', 'HATS': 'ER', 'TVSV': 'VC', 'UKII': 'MD'}  # the countries of airports that the list has in another one
 UKRAINE = {  # its airports as they are spelled there, the most important first
     'UKBB': 'Kyiv/Boryspil Intl', 'UKHH': 'Kharkiv Intl', 'UKOO': 'Odesa Intl', 'UKDD': 'Dnipro Intl', 'UKLL': 'Lviv Intl', 'UKFF': 'Simferopol Intl', 'UKCC': 'Donetsk Intl',
@@ -125,17 +126,16 @@ def appear(stations):
 def known(last):
     """What the list has about each station, by its id."""
     try:
-        first = {station: i / len(UKRAINE) - 1 for i, station in enumerate(UKRAINE)}  # before 0, the most important of the others
         names = {s['id']: {
             'name': UKRAINE.get(s['id'], s['site']) or s['id'], 'state': s['state'] if s['country'] in ('US', 'CA') else None, 'country': ELSEWHERE.get(s['id'], s['country']),
-            'priority': first.get(s['id'], 9 if s['priority'] is None else s['priority']), 'lon': s['lon'], 'lat': s['lat'], 'reports': 'METAR' in s['siteType'],
+            'priority': 9 if s['priority'] is None else s['priority'], 'lon': s['lon'], 'lat': s['lat'], 'airport': bool({'METAR', 'TAF'} & {*s['siteType']}),
         } for s in json.loads(gzip.decompress(fetch(STATIONS)))}
         if len(names) < 1000:
             raise ValueError(f'only {len(names)}')
         return names
     except Exception as error:
         failed('stations: names', error)
-        return {row[0]: {**dict(zip(('name', 'state', 'country', 'lon', 'lat', 'priority'), row[1:7])), 'reports': True}  # those that appeared first were the most important
+        return {row[0]: {**dict(zip(('name', 'state', 'country', 'lon', 'lat', 'priority'), row[1:7])), 'airport': True}  # those that appeared first were the most important
                 for key in ('stations', 'silent') for row in (last or {}).get(key, [])}
 
 
@@ -151,11 +151,12 @@ def main(folder):
     names, nameless = known(last), {'state': None, 'country': None, 'priority': 9}
     stations = [{'id': station, 'name': station, **names.get(station, nameless), 'before': max(0, round((now - report['when']).total_seconds() / 60)), **report} for station, report in found.items()]
     order = 'id name state country lon lat from before temperature dew direction speed gust visibility pressure cover base weather report'.split()
+    first = {station: i / len(UKRAINE) - 1 for i, station in enumerate(UKRAINE)}  # before 0, the most important of the others
     for station, about in names.items():
         lon, lat = about['lon'], about['lat']
-        if station in found or not about['reports'] or about['country'] not in QUIET or None in (lon, lat) or abs(lat) > 90 or abs(lon) > 180:  # -99.99 again
+        if station in found or station in OLD or not about['airport'] or about['country'] not in QUIET or None in (lon, lat) or abs(lat) > 90 or abs(lon) > 180:  # -99.99 again
             continue
-        stations.append({**dict.fromkeys(order), 'id': station, **about, 'priority': 20 + about['priority']})  # after all that report
+        stations.append({**dict.fromkeys(order), 'id': station, **about, 'priority': 20 + first.get(station, about['priority'])})  # after all that report
     rows, silent = [], []
     for s in appear(stations):
         (silent if s['before'] is None else rows).append([s[key] for key in order])
