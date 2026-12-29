@@ -2,7 +2,7 @@
 
 Mixing two maps shows a storm twice, half as strong, at the place it left and at the one it goes to. Moving each map along
 first, by its part of the way, keeps the storm in one piece. The way is found by comparing pictures of the vorticity, in
-which storms and fronts stand out, with the method that also follows the clouds in update_clouds.py. Every level has its own.
+which storms and fronts stand out, with the method that also follows the clouds in satellites.py. Every level has its own.
 
 A flow is how far things move, in columns to the east and rows to the south on the grid of GFS.
 """

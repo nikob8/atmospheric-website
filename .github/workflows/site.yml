@@ -27,7 +27,7 @@ jobs:
         id: pages
       - name: Start from the live files the site has now, in case a source is down
         run: |
-          for file in fires cyclones stations monitors pilot-reports flight-warnings us-warnings us-watches clouds clouds-past unusual unusual-work; do
+          for file in fires cyclones stations monitors pilot-reports flight-warnings us-warnings us-watches unusual unusual-work; do
             curl -sfL --retry 3 --retry-all-errors "${{ steps.pages.outputs.base_url }}/data/$file.json" -o "/tmp/$file.json" && mv "/tmp/$file.json" "site/data/$file.json" || true
           done
       - name: Fetch new ones
@@ -153,10 +153,22 @@ jobs:
         with:
           path: site/data/aviation
           key: aviation-${{ hashFiles('site/data/aviation/index.json') }}
+      # The clouds are a list, and the pictures that it names. Only new pictures are made, so the others come from the site too.
+      - name: Start from the clouds the site has now
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: |
+          mkdir -p site/data/clouds && cd site/data/clouds
+          from="${{ steps.pages.outputs.base_url }}/data/clouds"
+          fetch="curl -sfL --connect-timeout 10 --speed-limit 1000 --speed-time 10 --retry 3 --retry-all-errors"
+          $fetch "$from/index.json" -o /tmp/clouds.json || exit 0
+          jq -r '.pictures[] | .picture, .flow' /tmp/clouds.json | grep -E '^[0-9a-f-]+(-flow)?\.webp$' | sed "s|^|$from/|" |
+            xargs -r $fetch -Z --parallel-max 8 --remove-on-error --remote-name-all || true
+          mv /tmp/clouds.json index.json
       - name: Fetch the newest clouds
         if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: /tmp/python/bin/python tools/update_clouds.py site/data
+        timeout-minutes: 5
+        run: timeout 4m /tmp/python/bin/python tools/update_clouds.py site/data/clouds # mostly half a minute, and two or more when it starts from nothing
       - name: Fetch the US warnings and watches
         if: ${{ !cancelled() }}
         timeout-minutes: 5 # mostly one, but over two when their server is slow
