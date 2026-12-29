@@ -45,7 +45,7 @@ COVER = {'FEW': 1, 'SCT': 2, 'BKN': 3, 'OVC': 4, 'OVX': 5}
 CLEAR = re.compile(' (SKC|CLR|NSC|NCD|CAVOK)( |$)')  # the source leaves these out of its columns
 INCH = 33.8639  # mb in an inch of mercury
 ROOM = 84  # pixels between two stations, at the least, at the zoom at which the second appears
-SILENT = {  # The airports of Ukraine send no reports, with its airspace closed since 2022, but a model has the weather there too. Those that go first show first
+SILENT = {  # The airports of Ukraine send no reports, with its airspace closed since 2022, but a model has the weather there too. appear() gives them room in this order, after all that report
     'UKBB': 'Kyiv/Boryspil Intl', 'UKHH': 'Kharkiv Intl', 'UKOO': 'Odesa Intl', 'UKDD': 'Dnipro Intl', 'UKLL': 'Lviv Intl', 'UKFF': 'Simferopol Intl', 'UKCC': 'Donetsk Intl',
     'UKDE': 'Zaporizhzhia Intl', 'UKDR': 'Kryvyi Rih Intl', 'UKON': 'Mykolaiv Intl', 'UKCM': 'Mariupol Intl', 'UKCW': 'Luhansk Intl', 'UKWW': 'Vinnytsia Intl', 'UKOH': 'Kherson Intl',
     'UKKE': 'Cherkasy Intl', 'UKLN': 'Chernivtsi Intl', 'UKLR': 'Rivne Intl', 'UKLI': 'Ivano-Frankivsk Intl', 'UKLU': 'Uzhhorod Intl', 'UKKK': 'Kyiv/Zhuliany Intl', 'UKKM': 'Hostomel Arpt',
@@ -144,6 +144,8 @@ def main(folder):
     for priority, station in enumerate(SILENT, 10):  # after all others
         if station in names and station not in found:
             name, state, country, _, lon, lat = names[station]
+            if None in (lon, lat) or abs(lat) > 90 or abs(lon) > 180:  # a place that is not known, as in reports()
+                continue
             stations.append({**dict.fromkeys(order), 'id': station, 'name': name, 'state': state, 'country': country, 'priority': priority, 'lon': lon, 'lat': lat})
     rows, silent = [], []
     for s in appear(stations):
