@@ -2,9 +2,7 @@
 // all levels and hours, so that one is fetched with the first click there, and the time can then move on without waiting.
 //
 // `soundings` in the index of a model says what is in them: apart and size, the degrees from one point to the next and from one side of a square to the
-// other, hours, levels, in mb, and steps, the size of one step of each kind of number. A square is called after its row from the north pole and its
-// column from 0° east. It has, one map after the other, the height of the ground, then for every hour the pressure there, and the
-// temperature, how far the dew point is under it, and the wind to the east and to the north, each of them near the ground and then at the levels.
+// other, hours, levels, in mb, and steps, the size of one step of each kind of number. tools/soundings.py makes the files and describes them.
 
 import { sounding } from './sounding.js';
 
@@ -26,6 +24,9 @@ export class Soundings {
   /** What between() says about that, or null when there is nothing for it. */
   get when() { return this.shape && this.time ? this.between(this.time) : null; }
 
+  /** Whether there is something for it at a place. A model may end at the equator. */
+  over({ lat }) { return !!this.when && lat >= (this.forecast.weather.index.south ?? -90) * DEGREE; }
+
   /** The part of the forecast that a time is in: the places of two hours in the list, and how far it is from one to the other. */
   between(time) {
     const hour = (time - Date.parse(this.forecast.weather.index.updated)) / HOUR, { hours } = this.shape, next = hours.findIndex(one => one >= hour);
@@ -34,24 +35,26 @@ export class Soundings {
   }
 
   /**
-   * What sounding() makes of the air at the point of the model that is closest to a place, for the time that is showing: { about, name, filled }, where filled
+   * What sounding() makes of the air at a place, from the four points of the model around it, for the time that is showing: { about, name, filled }, where filled
    * is whether it is made from the hours before and after. Or { coming } or { failed } while it is not here, or null where there is none.
    */
   at({ lon, lat }) {
+    if (!this.over({ lat })) return null;
     const { shape, forecast, time, when } = this;
-    if (!when) return null;
-    const { apart, size, levels, steps } = shape, side = size / apart;
-    const y = Math.round((90 - lat / DEGREE) / apart), x = Math.round((lon / DEGREE + 360) / apart) % (360 / apart), row = Math.min(Math.floor(y / side), 180 / size - 1), column = Math.floor(x / side);
-    const width = side, height = side + (row === 180 / size - 1), deep = levels.length + 1; // the last row has the south pole too
-    const square = this.square(`${forecast.weather.id}/${forecast.weather.index.folder}/air-${row}-${column}`, { width, height, parts: 1 + shape.hours.length * (1 + 4 * deep) });
+    const { apart, size, levels, low, steps } = shape, side = size / apart, points = side + 1; // the first ones of the next square are in it too
+    const y = (90 - lat / DEGREE) / apart, x = (lon / DEGREE + 360) % 360 / apart, row = Math.min(Math.floor(y / side), 180 / size - 1), column = Math.floor(x / side);
+    const deep = levels.length + 1, each = 1 + 4 * deep; // maps of an hour
+    const square = this.square(`${forecast.weather.id}/${forecast.weather.index.folder}/air-${row}-${column}`, { width: points, height: points, parts: 1 + shape.hours.length * each });
     if (!square.whole) return square.failed ? { failed: true } : { coming: true };
-    const map = part => square.whole[(part * height + y - row * side) * width + x - column * side];
-    const value = (hour, i) => map(1 + hour * (1 + 4 * deep) + i), mixed = i => value(when.before, i) * (1 - when.part) + value(when.after, i) * when.part;
-    const pressure = mixed(0) * steps.pressure, all = [pressure, ...levels].map((p, i) => {
-      const [t, under, u, v] = [0, 1, 2, 3].map(kind => mixed(1 + kind * deep + i) * steps[['t', 'dew', 'wind', 'wind'][kind]]);
+    const top = Math.min(Math.floor(y - row * side), side - 1), left = Math.floor(x - column * side), down = y - row * side - top, across = x - column * side - left;
+    const corners = [[0, (1 - down) * (1 - across)], [1, (1 - down) * across], [points, down * (1 - across)], [points + 1, down * across]];
+    const map = (part, change = number => number) => corners.reduce((sum, [off, share]) => sum + change(square.whole[(part * points + top) * points + left + off]) * share, 0);
+    const value = (i, change) => map(1 + when.before * each + i, change) * (1 - when.part) + map(1 + when.after * each + i, change) * when.part;
+    const pressure = value(0) * steps.pressure, all = [pressure, ...levels].map((p, i) => {
+      const fine = i && p < low ? 1 : 0, t = value(1 + i) * steps.t[fine], under = value(1 + deep + i, number => number * number) * steps.dew[fine], [u, v] = [2, 3].map(kind => value(1 + kind * deep + i) * steps.wind);
       return { p, t, dew: t - under, u, v };
     });
-    return { about: sounding({ ground: map(0), levels: all }), name: `${row}-${column}-${y}-${x} ${forecast.weather.index.folder} ${time}`, filled: when.part > 0 };
+    return { about: sounding({ ground: map(0), levels: all }), name: `${forecast.weather.id} ${forecast.weather.index.folder} ${lon} ${lat} ${time}`, filled: when.part > 0 };
   }
 
   /** The numbers of a square, or their state while they are not here. */
@@ -61,9 +64,12 @@ export class Soundings {
     const loading = { failed: had?.failed }; // so that the card stays as it is while it tries again
     squares.set(name, loading);
     for (const old of [...squares.keys()].slice(0, -KEEP)) squares.delete(old);
+    const { feed } = this.forecast.weather;
     this.forecast.unpack(new URL(`../data/${name}.bin`, import.meta.url).href, { ...shape, table: true }).then(({ whole }) => squares.set(name, { whole })).catch(error => {
       console.warn(error);
       squares.set(name, { failed: true, retry: performance.now() + AGAIN });
+      feed.last = 0; // only the newest run has them, and that may be another one by now
+      feed.check();
       setTimeout(this.changed, AGAIN + 100);
     }).finally(this.changed);
     return loading;

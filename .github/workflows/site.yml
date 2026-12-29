@@ -58,6 +58,10 @@ jobs:
           /tmp/python/bin/pip install --quiet --disable-pip-version-check -r tools/requirements.txt
           # Stopped before the step is, because its helpers would outlive that and go on writing.
           timeout 7m /tmp/python/bin/python tools/update_weather.py site/data/gfs || { rm -rf site/data/gfs/making; exit 1; }
+      - name: Fetch its soundings, unless they are there
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: timeout 3m /tmp/python/bin/python tools/soundings.py site/data/gfs || { rm -f site/data/gfs/*/air-*.npy; exit 1; }
       - name: Keep it for the next time
         if: ${{ !cancelled() && hashFiles('site/data/gfs/index.json') != '' && steps.weather.outputs.cache-matched-key != format('gfs-{0}', hashFiles('site/data/gfs/index.json')) }}
         uses: actions/cache/save@v5
@@ -161,6 +165,9 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: /tmp/python/bin/python tools/update_unusual.py site/data
+      - name: Leave out older forecasts if there is too much
+        if: ${{ !cancelled() }}
+        run: python3 tools/make_room.py site
       # From here on even if that failed: the site works with the last live files, or none.
       - uses: actions/upload-pages-artifact@v4
         if: ${{ !cancelled() }}

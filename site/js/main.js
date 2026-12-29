@@ -107,14 +107,14 @@ function start() {
       return { ...said, lines: [...alert ? [`${alert.title}${alert.also ? `, ${alert.also}` : ''}. ${alert.when}`] : [], ...said.lines], rest };
     };
   };
-  /** Whether a click has a skew-T to show: with weather on the globe by a model that has the air above for that hour. */
-  const airy = () => weather.on && weather.forecast.weathered && !!soundings.when;
+  /** Whether a click on a place has a skew-T to show: with weather on the globe by a model that has the air above it for that hour. */
+  const airy = place => weather.on && weather.forecast.weathered && soundings.over(place);
   /** Another card about the same place. The button that was pressed for it goes, so the keyboard needs a place to be. */
   const swap = ask => { card.show(ask); $('card').focus({ preventScroll: true }); };
   /** The same card with a button for the skew-T of its place, while there is one. */
   const aired = (ask, place) => () => {
     const said = ask();
-    return said && airy() ? { ...said, air: { text: 'Skew-T', go: () => { swap(air(place, ask)); aside(place); } } } : said;
+    return said && airy(place) ? { ...said, air: { text: 'Skew-T', go: () => { swap(air(place, ask)); aside(place); } } } : said;
   };
   /**
    * The skew-T for a place, with the values of the layers there. back: the card to go back to, about a station or an event, if it was opened from
@@ -123,7 +123,7 @@ function start() {
   const air = (place, back) => {
     const name = back?.()?.title ?? where(place); // it stays, also at an hour that the station says nothing about
     const ask = () => {
-      const found = airy() && soundings.at(place), old = back?.(), alert = !old && describe([...warnings.at(place), ...watches.at(place), ...sigmets.at(place)]);
+      const found = airy(place) && soundings.at(place), old = back?.(), alert = !old && describe([...warnings.at(place), ...watches.at(place), ...sigmets.at(place)]);
       if (!found) return (back && aired(back, place)()) ?? about(place, 0)();
       const lines = [...onRadar(radar.about(place)), [weather.read(place), found.filled && 'interpolated'].filter(Boolean).join(', ')];
       if (alert) lines.unshift(`${alert.title}. ${alert.when}`);
@@ -145,7 +145,7 @@ function start() {
   };
   /** A ring on the globe where the skew-T is from. */
   const spot = {
-    visible: () => !!card.ask?.spot && airy() && !$('card').hidden,
+    visible: () => !!card.ask?.spot && airy(card.ask.spot) && !$('card').hidden,
     paint(pen, view, taken) {
       const { x, y, facing } = view.project(card.ask.spot.lon, card.ask.spot.lat);
       if (facing < .05) return;
@@ -188,7 +188,7 @@ function start() {
     tapped(p) {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
       const near = reach / view.scale, warning = warnings.tapped(p, view, reach);
-      const event = unusual.at(p, view, airy() && !COARSE ? 6 : reach), storm = cyclones.at(p, view, reach), sign = sigmets.signed(p, view, reach);
+      const event = unusual.at(p, view, place && airy(place) && !COARSE ? 6 : reach), storm = cyclones.at(p, view, reach), sign = sigmets.signed(p, view, reach);
       const beside = ({ away }) => away > 8 && place && fires.about(place, 6 / view.scale); // not on its circle or its numbers, but on a fire
       const [station] = [stations, expected, reports, monitors].map(layer => ({ layer, ...layer.at(p, view, reach) })).filter(found => found.item && !beside(found)).sort((a, b) => a.away - b.away);
       // Within 12 pixels, the line under the pointer has named the event.
@@ -199,7 +199,7 @@ function start() {
       const thing = storm ? [cyclones.describer(storm.item), storm.item] : signed ? [about(signed, near, warning, signed), signed] : station ? [report(station.layer, station.item, warning), station.item] : null;
       if (thing) card.show(aired(...thing));
       // On the map itself: the skew-T, but first what is urgent there, or a fire or a small warning that was meant.
-      else if (place && airy() && !(warning || fires.about(place, near) || describe(warnings.at(place))?.urgent)) card.show(air(place));
+      else if (place && airy(place) && !(warning || fires.about(place, near) || describe(warnings.at(place))?.urgent)) card.show(air(place));
       else card.show(place && aired(about(place, near, warning), place));
       forget();
       if (place && !$('card').hidden) aside(place, true);

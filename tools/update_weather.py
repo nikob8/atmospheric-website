@@ -440,7 +440,7 @@ def held(path, fits=lambda last, run: last['hours'] == list(HOURS) and last['fie
 
 def renew(path, run, last, build, mark=''):
     """Make a run and let it take over. build() fills the folder it is given and returns the index. The run before,
-    which last is the index of, stays too. mark: what to add to the name of the folder, for a run that can be made again, because
+    which last is the index of, stays too, but for its soundings: see soundings.py. mark: what to add to the name of the folder, for a run that can be made again, because
     browsers keep files for a while. Returns the size in bytes."""
     making = path / 'making'
     try:
@@ -458,6 +458,9 @@ def renew(path, run, last, build, mark=''):
     for old in path.iterdir():
         if old.is_dir() and old.name not in (folder.name, last and last['folder']):
             shutil.rmtree(old)
+        elif old.is_dir() and old.name != folder.name:
+            for file in old.glob('air-*.bin'):
+                file.unlink()
     return sum(f.stat().st_size for f in (path / folder.name).iterdir())
 
 
