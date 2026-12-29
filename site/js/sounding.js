@@ -59,8 +59,8 @@ function mixed(levels) {
 
 /**
  * The way of a parcel of the air near the ground that rises. Its path is a list of { p, t }, with where it is cloud from (`base`, in mb).
- * cape: the energy it gains in J/kg while it is lighter than the air around it. cin: what it takes to get there, less than 0. free and top: the
- * pressures between which it rises by itself, or null when it never does. area: the same with the temperature around it, [{ p, t, around }], for drawing.
+ * cape: the energy it gains in J/kg while it is lighter than the air around it, in all such layers. first and top: the pressures where the first of them begins
+ * and the last one ends. free: where the one begins that gives the most. cin: what it takes to get there, less than 0. All but cape are null when it never rises by itself. area: the same with the temperature around it, [{ p, t, around }], for drawing.
  */
 function parcel(levels) {
   const ground = mixed(levels), kelvin = ground.dew + ZERO, ratio = mixing(ground.dew, ground.p);
@@ -90,8 +90,9 @@ function parcel(levels) {
   }
   if (start) layers.push({ free: start.p, top: end, energy: sum, against: start.against });
   const real = layers.filter(layer => layer.top < base && layer.energy > 1), last = real.at(-1); // what is lighter only below the cloud is no more than warm ground
+  const main = real.reduce((most, layer) => layer.energy > (most?.energy ?? 0) ? layer : most, null); // a thin one on the way does not end what it takes
   return {
-    path, base, cape: real.reduce((sum, layer) => sum + layer.energy, 0), cin: last ? Math.min(0, real[0].against) : 0, free: real[0]?.free ?? null, top: last?.top ?? null,
+    path, base, cape: real.reduce((sum, layer) => sum + layer.energy, 0), cin: main && Math.min(0, main.against), free: main?.free ?? null, first: real[0]?.free ?? null, top: last?.top ?? null,
   };
 }
 

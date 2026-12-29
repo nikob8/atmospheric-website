@@ -2,9 +2,9 @@
 """Fetch the air above every place from a run of GFS, from the ground up to 100 mb, for the skew-Ts of the globe.
 
     pip install -r tools/requirements.txt
-    python3 tools/soundings.py site/data/gfs 6 12 18 24
+    python3 tools/soundings.py site/data/gfs 6 9 12 15 18 21 24 30 36
 
-The numbers are hours of the forecast. It adds them to the run that update_weather.py has put in the folder, and says so in index.json there, in
+The numbers are hours of the forecast: every three for the first day, or the afternoon would be the mean of noon and evening. It adds them to the run that update_weather.py has put in the folder, and says so in index.json there, in
 `soundings`. Not a part of the job that refreshes the site yet. An hour is about 11 MB to download, and 9 MB once shrunk.
 
 <run>/air-<row>-<column>.bin

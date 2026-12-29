@@ -161,16 +161,18 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 #card-buttons button { min-height: 36px; padding: 0 12px; color: var(--ink); background: none; border: 1px solid #5b646c; border-radius: 8px; }
 #card-buttons button:hover { border-color: var(--ink); }
 #card:has(.plot) { width: min(360px, var(--room)); }
-#card-lines:has(.plot) { width: calc(100% + 32px); }
+#card:has(.plot) { padding-right: 16px; }
+#card:has(.plot) h2 { margin-right: 32px; } /* beside the button */
+#card-lines:has(.plot) { width: 100%; }
 .plot { margin-top: 8px; }
 .skewt { color: var(--quiet); font-variant-numeric: tabular-nums; }
-#card .skewt .level { display: flex; flex-wrap: wrap; gap: 0 12px; margin-bottom: 4px; font-size: 14px; white-space: nowrap; }
+#card .skewt .level { display: flex; flex-wrap: wrap; gap: 0 12px; margin-bottom: 4px; font-size: 14px; white-space: nowrap; } /* always two lines, or the drawing would move under the finger */
 .skewt .where { width: 100%; color: var(--quiet); }
 .skewt :is(.t, .dew) { --of: #ff7b66; } /* easy to tell apart also for people who see red and green alike */
 .skewt .dew { --of: #7ddba0; }
 .skewt .level :is(.t, .dew)::before { content: ''; display: inline-block; width: 12px; margin-right: 6px; border-top: 2px solid var(--of); vertical-align: 4px; }
 .skewt svg { display: block; width: 100%; height: auto; overflow: visible; stroke-width: 1; touch-action: none; cursor: crosshair; outline: none; }
-.skewt svg:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
+.skewt svg:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 4px; }
 .skewt text { fill: var(--quiet); stroke: none; font-size: 13px; }
 .skewt .grid { stroke: var(--line); }
 .skewt .zero { stroke: #5b646c; }
@@ -253,13 +255,17 @@ main:has(#globe:focus-visible)::after {
 @media (min-width: 1240px) { #film { margin: -10px 0 -20px -2px; gap: 6px; } .player { position: absolute; bottom: 0; left: calc(50vw - var(--edge)); transform: translateX(-50%); } #past:has(~ #time:not([hidden])) { bottom: 84px; } #readout { max-width: calc(50vw - var(--edge) - 240px); white-space: normal; } }
 @media (max-height: 420px) and (max-width: 1239px) { #card:not([hidden]) ~ #key:has(~ #past:not([hidden])) { display: none; } } /* the card says it in words */
 @media (max-height: 340px) { #card:not([hidden]) ~ #key { display: none; } } /* so that the last line stays in the window */
-@media (max-width: 699px) and (min-height: 421px) { #card:has(.report, table, .plot) { max-height: 48vh; } } /* so that the globe stays in sight. The lines scroll */
+@media (max-width: 699px) and (min-height: 421px) { #card:has(.report, table) { max-height: 48vh; } #card:has(.plot) { max-height: 58vh; } } /* so that the globe stays in sight. The lines scroll */
 @media (max-width: 440px), (max-height: 420px) and (max-width: 520px) { #past > p { grid-column: 1 / -1; } #past > div { grid-row: 2; } }
-@media (max-width: 699px) { #card:has(.plot):not([hidden]) ~ #key { display: none; } } /* the globe needs the room, and the card has the values */
+@media (max-width: 1239px) { #card:has(.plot):not([hidden]) ~ #key { display: none; } } /* it would be under the card, which needs the room and has the values */
 @media (max-width: 440px) { .skewt .energy { display: none; } }
 @media (max-width: 440px) { #film, #readout { font-size: 14px; } #readout { white-space: normal; margin-right: -16px; } .player:not([hidden]) ~ #readout { min-height: 2.8em; } }
 @media (max-width: 360px) { .player p, #film, #readout, #levels { font-size: 14px; } #levels label { min-width: 32px; padding: 0 4px; } #card { padding-right: 16px; } #card h2 { margin-right: 32px; } }
 @media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { max-height: calc(100vh - 208px); overflow-y: auto; }
   #past { margin-bottom: -2px; }
   #foot > #card { min-height: 64px; } #card > * { flex: none; } #card-lines { overflow: visible; } #card-close { position: sticky; top: -10px; right: auto; order: -1; align-self: flex-end; margin: -10px -46px -34px 0; } }
+@media (max-height: 500px) and (max-width: 1239px) { /* a skew-T needs all the height of a phone on its side */
+  #foot:has(.plot) { max-height: calc(100% - 2 * var(--edge)); } #foot > #card:has(.plot) { max-height: none; }
+  #card:has(.plot):not([hidden]) ~ :is(#levels, #key, .player, #film, #readout) { display: none; } }
+@media (max-height: 420px) { #card:has(.plot) #card-close { margin-right: -14px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

@@ -5,11 +5,12 @@
 import { at, dry, from, moist } from './sounding.js';
 
 const TOP = 100, BOTTOM = 1050; // mb
-const COLD = -40, WIDE = 86; // °C along the bottom: where it starts, which is colder in Siberia, and how many
-const LABELS = [1000, 850, 700, 500, 300, 200]; // mb: the levels of the globe, and the ground
-const LEFT = 30, RIGHT = 46, ABOVE = 12, BELOW = 20; // pixels around the lines, for the words and the wind
-const APART = 13, STAFF = 18; // pixels from one wind to the next at least, and the length of its staff
-const KMH = 3.6, KNOTS = 1.94384;
+const COLD = -40, WIDE = 86; // °C along the bottom: where it starts, if the air there fits, and how many
+const LEAN = 80; // °C that the lines lean to the right from the bottom to the top, so that the drawing looks the same at any height
+const LABELS = [1000, 850, 700, 500, 300, 200, 100]; // mb: the levels of the globe, the top, and near the ground
+const LEFT = 34, RIGHT = 46, ABOVE = 12, BELOW = 20; // pixels around the lines, for the words and the wind
+const APART = 20, STAFF = 18; // pixels from one wind to the next at least, and the length of its staff, which grows with a storm
+const KNOTS = 1.94384;
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
 const minus = text => `${text}`.replaceAll('-', '−');
@@ -26,11 +27,22 @@ function shape(tag, about, text) {
 
 const path = points => points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
 
+/** How far to the right of its °C a pressure is drawn, in °C. */
+const lean = pressure => LEAN * (1 - Math.log(pressure / TOP) / Math.log(BOTTOM / TOP));
+
+/** The °C at the left end of the bottom. As usual, unless the temperature would leave the drawing: then as many tens colder or warmer as that takes. */
+function start(levels) {
+  const all = levels.map(({ t, p }) => t + lean(p)), least = Math.min(...all) - 4, most = Math.max(...all) + 2 - WIDE;
+  if (least < COLD) return Math.floor(least / 10) * 10;
+  return most > COLD ? Math.min(Math.ceil(most / 10) * 10, Math.floor(least / 10) * 10) : COLD;
+}
+
 /** The feathers of a wind that comes from straight up, as on the maps of weather services: a pennant for 50 knots, a long one for 10 and a short one for 5. */
 function feathers(knots, south) {
   const side = south ? -1 : 1;
-  let left = Math.round(knots / 5) * 5, y = -STAFF, lines = `M0 0V${-STAFF}`, pennants = '';
-  const high = left >= 50;
+  let left = Math.round(knots / 5) * 5;
+  const high = left >= 50, long = Math.max(STAFF, high ? 4.5 * Math.floor(left / 50) + 1.5 + 3 * Math.ceil(left % 50 / 10) : 0);
+  let y = -long, lines = `M0 0V${-long}`, pennants = '';
   for (; left >= 50; left -= 50, y += 4.5) pennants += `M0 ${y}L${7 * side} ${y + .8}L0 ${y + 3.6}Z`;
   if (high) y += 1.5;
   else if (left === 5) y += 3; // a single short one is not at the end, or it could be a long one
@@ -45,10 +57,10 @@ export class SkewT {
    * dry and moist adiabats too. pointed: the pressure to tell about, or null for the ground. node is what to show.
    */
   constructor(about, { south = false, paper = false, width = 326, height = 300, pointed = null } = {}) {
-    const least = Math.min(...about.levels.filter(({ p }) => p > 700).map(({ t }) => t)); // the colder air above has room, because the lines lean
-    Object.assign(this, { about, south, width, height, cold: least < COLD + 2 ? Math.floor((least - 8) / 10) * 10 : COLD });
+    Object.assign(this, { about, south, width, height, cold: start(about.levels) });
     this.node = make('div', '', 'skewt');
     this.said = make('p', '', 'level');
+    this.said.setAttribute('aria-live', 'off'); // the slider says it
     this.svg = shape('svg', { viewBox: `0 0 ${width} ${height}`, width, height, tabindex: 0, role: 'slider', 'aria-label': 'Height in the skew-T', 'aria-orientation': 'vertical', 'aria-valuemin': TOP, 'aria-valuemax': BOTTOM });
     this.node.append(this.said, this.svg, this.numbers());
     this.draw(paper);
@@ -56,7 +68,7 @@ export class SkewT {
     this.listen();
   }
 
-  x(celsius, pressure) { return LEFT + (celsius - this.cold) * (this.width - LEFT - RIGHT) / WIDE + this.height - BELOW - this.y(pressure); }
+  x(celsius, pressure) { return LEFT + (celsius - this.cold + lean(pressure)) * (this.width - LEFT - RIGHT) / WIDE; }
   y(pressure) { return ABOVE + (this.height - ABOVE - BELOW) * Math.log(pressure / TOP) / Math.log(BOTTOM / TOP); }
   pressure(y) { return TOP * (BOTTOM / TOP) ** ((y - ABOVE) / (this.height - ABOVE - BELOW)); }
 
@@ -68,12 +80,12 @@ export class SkewT {
     const air = shape('g', { 'clip-path': `url(#${clip})` });
     svg.append(box);
     for (const p of LABELS) {
-      if (p === 1000 && this.y(1000) - this.y(850) < 14) continue; // no room on a phone
-      svg.append(shape('line', { class: 'grid', x1: LEFT, x2: right, y1: this.y(p), y2: this.y(p) }), shape('text', { x: LEFT - 6, y: this.y(p) + 4, 'text-anchor': 'end' }, p));
+      if (p > ground + 10 || p === 1000 && this.y(1000) - this.y(850) < 14) continue; // under the ground, or no room for the words
+      svg.append(shape('line', { class: 'grid', x1: LEFT, x2: right, y1: this.y(p), y2: this.y(p) }), shape('text', { x: LEFT - 6, y: this.y(p) + 4, 'text-anchor': 'end', 'aria-hidden': true }, p));
     }
     const warm = this.cold + WIDE;
     for (let t = -160; t < warm; t += 20) air.append(shape('path', { class: t ? 'grid' : 'grid zero', d: path([place(t, BOTTOM), place(t, TOP)]) }));
-    for (let t = Math.ceil((this.cold + 8) / 20) * 20; t < warm; t += 20) svg.append(shape('text', { x: this.x(t, BOTTOM), y: height - 4, 'text-anchor': 'middle' }, minus(`${t}°`)));
+    for (let t = Math.ceil((this.cold + 8) / 20) * 20; t < warm; t += 20) svg.append(shape('text', { x: this.x(t, BOTTOM), y: height - 4, 'text-anchor': 'middle', 'aria-hidden': true }, minus(`${t}°`)));
     if (paper) {
       const heights = Array.from({ length: 39 }, (_, i) => BOTTOM - 25 * i);
       for (let t = -40; t <= 160; t += 20) air.append(shape('path', { class: 'paper', d: path(heights.map(p => place(dry(t, 1000, p), p))) }));
@@ -81,7 +93,7 @@ export class SkewT {
     }
     if (ground < BOTTOM - 1) air.append(shape('rect', { class: 'ground', x: LEFT, y: this.y(ground), width: right - LEFT, height: foot - this.y(ground) }));
     if (rising.free) {
-      for (const [name, low, high] of [['cin', ground, rising.free], ['cape', rising.free, rising.top]]) {
+      for (const [name, low, high] of [['cin', ground, rising.free], ['cape', rising.first, rising.top]]) {
         const part = rising.path.filter(({ p, t, around }) => p <= low + .01 && p >= high - .01 && (name === 'cape' ? t >= around : t <= around));
         if (part.length > 1) air.append(shape('path', { class: name, d: `${path([...part.map(({ t, p }) => place(t, p)), ...part.toReversed().map(({ around, p }) => place(around, p))])}Z` }));
       }
@@ -110,7 +122,7 @@ export class SkewT {
     const cold = freezing.length ? `${(freezing.at(-1) / 1000).toFixed(1)} km` : levels[0].t <= 0 ? 'Ground' : '–';
     for (const [name, value, unit, title] of [
       ['CAPE', round(rising.cape).toLocaleString('en'), 'J/kg', 'The energy that air from near the ground gains while it rises by itself'],
-      ['CIN', round(rising.cin), 'J/kg', 'What it takes to lift it to there'],
+      ['CIN', rising.cin === null ? '–' : round(rising.cin), 'J/kg', 'What it takes to lift it to there'],
       ['0 °C at', cold, '', 'Height above the sea up to which it is warmer'],
       ['PWAT', round(water), 'mm', 'Precipitable water: all the vapour above, as rain'],
       ['6 km shear', shear === null ? '–' : round(shear * KNOTS), 'kt', 'Between the wind at the ground and that 6 km above it'],
@@ -118,7 +130,7 @@ export class SkewT {
       const one = make('div');
       one.title = title;
       const number = make('dd', minus(value));
-      if (unit) number.append(make('small', ` ${unit}`, unit === 'J/kg' ? 'energy' : ''));
+      if (unit && value !== '–') number.append(make('small', ` ${unit}`, unit === 'J/kg' ? 'energy' : ''));
       one.append(make('dt', name), number);
       list.append(one);
     }
@@ -128,9 +140,9 @@ export class SkewT {
   /** Say what is at a pressure, or with null at the ground, and mark it. */
   tell(pressure) {
     const { levels } = this.about, level = pressure === null ? levels[0] : at(levels, Math.min(levels[0].p, Math.max(levels.at(-1).p, pressure))), { p, t, dew, z } = level;
-    const speed = Math.hypot(level.u, level.v), wind = speed < .5 ? 'No wind' : `${COMPASS[round(from(level) / 45) % 8]} ${round(speed * KMH)} km/h`;
-    const where = make('span', `${p === levels[0].p ? 'Ground' : `${round(p)} mb`}, ${round(z).toLocaleString('en')} m`, 'where');
-    this.said.replaceChildren(where, make('span', minus(`${round(t)} °C`), 't'), make('span', minus(`dew point ${round(dew)} °C`), 'dew'), make('span', wind));
+    const speed = Math.hypot(level.u, level.v), wind = speed < .5 ? 'no wind' : `${COMPASS[round(from(level) / 45) % 8]} ${round(speed * KNOTS)} kt`;
+    const where = make('span', `${p === levels[0].p ? 'Ground' : `${round(p)} mb`}, ${round(z).toLocaleString('en')} m, ${wind}`, 'where');
+    this.said.replaceChildren(where, make('span', minus(`${round(t)} °C`), 't'), make('span', minus(`dew point ${round(dew)} °C`), 'dew'));
     this.svg.setAttribute('aria-valuenow', round(p));
     this.svg.setAttribute('aria-valuetext', [...this.said.children].map(part => part.textContent).join(', '));
     this.told = p;
@@ -153,12 +165,12 @@ export class SkewT {
     const { svg } = this, point = e => this.tell(this.pressure((e.clientY - svg.getBoundingClientRect().top) * this.height / svg.getBoundingClientRect().height));
     svg.addEventListener('pointermove', point);
     svg.addEventListener('pointerdown', point);
-    svg.addEventListener('pointerleave', () => this.tell(null));
+    svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') this.tell(null); }); // what a finger chose stays
     svg.addEventListener('blur', () => this.tell(null));
     svg.addEventListener('keydown', e => {
-      const by = { ArrowUp: -25, ArrowDown: 25 }[e.key];
-      if (!by) return;
-      this.tell(Math.round((this.told + by) / 25) * 25);
+      const to = { ArrowUp: this.told - 25, ArrowDown: this.told + 25, End: TOP, Home: BOTTOM }[e.key];
+      if (!to) return;
+      this.tell(Math.round(to / 25) * 25);
       e.preventDefault();
       e.stopPropagation();
     });

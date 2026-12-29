@@ -27,7 +27,7 @@ import { Unusual } from './unusual.js';
 import { View } from './view.js';
 import { Warnings } from './warnings.js';
 import { Watches } from './watches.js';
-import { Weather, until } from './weather.js';
+import { Weather } from './weather.js';
 
 const $ = id => document.getElementById(id);
 const RAD = Math.PI / 180, HOUR = 3600000;
@@ -107,30 +107,31 @@ function start() {
       return { ...said, lines: [...alert ? [`${alert.title}${alert.also ? `, ${alert.also}` : ''}. ${alert.when}`] : [], ...said.lines], rest };
     };
   };
-  /** Whether a click has a skew-T to show: with weather by a model that has the air above on the globe. */
-  const airy = () => weather.on && !!soundings.shape;
+  /** Whether a click has a skew-T to show: with weather on the globe by a model that has the air above for that hour. */
+  const airy = () => weather.on && weather.forecast.weathered && !!soundings.when;
+  /** Another card about the same place. The button that was pressed for it goes, so the keyboard needs a place to be. */
+  const swap = ask => { card.show(ask); $('card').focus({ preventScroll: true }); };
   /** The same card with a button for the skew-T of its place, while there is one. */
   const aired = (ask, place) => () => {
     const said = ask();
-    return said && airy() ? { ...said, air: { text: 'Skew-T', go: () => card.show(air(place, ask)) } } : said;
+    return said && airy() ? { ...said, air: { text: 'Skew-T', go: () => { swap(air(place, ask)); aside(place); } } } : said;
   };
   /**
    * The skew-T for a place, with the values of the layers there. back: the card to go back to, about a station or an event, if it was opened from
    * there. Warnings and watches that are not urgent have a line here, and a button for the rest.
    */
   const air = (place, back) => {
-    const name = where(place);
+    const name = back?.()?.title ?? where(place); // it stays, also at an hour that the station says nothing about
     const ask = () => {
       const found = airy() && soundings.at(place), old = back?.(), alert = !old && describe([...warnings.at(place), ...watches.at(place), ...sigmets.at(place)]);
-      if (!found) return about(place, 0)();
-      const lines = [weather.read(place), `${weather.forecast.weather.name} ${until(weather.forecast.shown?.time ?? weather.forecast.times[weather.forecast.wanted], found.filled)}`];
+      if (!found) return (back && aired(back, place)()) ?? about(place, 0)();
+      const lines = [...onRadar(radar.about(place)), [weather.read(place), found.filled && 'interpolated'].filter(Boolean).join(', ')];
       if (alert) lines.unshift(`${alert.title}. ${alert.when}`);
       if (found.failed) lines.push('The air above did not load. Trying again.');
-      const height = Math.round(Math.max(170, Math.min(300, view.height * (view.width < 700 ? .48 : .62) - (alert ? 230 : 205))));
       return {
-        title: old?.title ?? name, lines: lines.filter(Boolean), coming: found.coming,
-        plot: found.failed ? null : { name: found.name ?? 'coming', draw: (width, last) => found.about ? new SkewT(found.about, { south: place.lat < 0, width, height, pointed: last?.pointed }) : blank(height + 95) },
-        action: old ? { text: 'Back', go: () => card.show(aired(back, place)) } : alert ? { text: alert.link?.text ?? 'More about it', go: () => card.show(aired(about(place, 0), place)) } : null,
+        title: name, lines: lines.filter(Boolean), coming: found.coming,
+        plot: found.failed ? null : { name: `${found.name ?? 'coming'} ${view.width} ${view.height}`, draw: (width, last, height) => found.about ? new SkewT(found.about, { south: place.lat < 0, width, height, pointed: last?.pointed }) : blank(height + 89) },
+        action: old ? { text: 'Back', go: () => swap(aired(back, place)) } : alert ? { text: alert.link?.text ?? 'More about it', go: () => swap(aired(about(place, 0), place)) } : null,
       };
     };
     return Object.assign(ask, { spot: place });
@@ -144,7 +145,7 @@ function start() {
   };
   /** A ring on the globe where the skew-T is from. */
   const spot = {
-    visible: () => !!card.ask?.spot && !$('card').hidden,
+    visible: () => !!card.ask?.spot && airy() && !$('card').hidden,
     paint(pen, view, taken) {
       const { x, y, facing } = view.project(card.ask.spot.lon, card.ask.spot.lat);
       if (facing < .05) return;
@@ -165,6 +166,15 @@ function start() {
     const radius = view.focal / Math.sqrt(view.dist ** 2 - 1), x = view.width / 2, y = view.height / 2;
     const top = Math.max(0, y - radius), right = Math.min(view.width, x + radius);
     return box.top - top > right - box.right ? [x, (top + box.top) / 2] : [(box.right + right) / 2, y];
+  };
+  /** Turn the globe so that a place comes out from under the card. When it was tapped, only after a moment, because that may be the first half of a double click, which must reach the globe. */
+  const aside = (place, tapped = false) => {
+    const { x, y } = view.project(place.lon, place.lat), box = $('card').getBoundingClientRect();
+    if (x < box.left - 20 || x > box.right + 20 || y < box.top - 20 || y > box.bottom + 20) return;
+    const go = () => { settle(); controls.bring(place, ...clear(box)); };
+    if (!tapped) { go(); return; }
+    $('card').style.pointerEvents = 'none';
+    moving = setTimeout(go, 300);
   };
   let pointer = null, hint = COARSE ? 'Drag to rotate, pinch to zoom' : 'Drag to rotate, scroll to zoom';
   const controls = new Controls(canvas, view, {
@@ -192,13 +202,7 @@ function start() {
       else if (place && airy() && !(warning || fires.about(place, near) || describe(warnings.at(place))?.urgent)) card.show(air(place));
       else card.show(place && aired(about(place, near, warning), place));
       forget();
-      if (!place || $('card').hidden) return;
-      const box = $('card').getBoundingClientRect();
-      const under = p[0] > box.left - 20 && p[0] < box.right + 20 && p[1] > box.top - 20 && p[1] < box.bottom + 20;
-      if (!under) return;
-      // Out from under the card, unless this is the first half of a double click, which must reach the globe.
-      $('card').style.pointerEvents = 'none';
-      moving = setTimeout(() => { settle(); controls.bring(place, ...clear(box)); }, 300);
+      if (place && !$('card').hidden) aside(place, true);
     },
   });
 

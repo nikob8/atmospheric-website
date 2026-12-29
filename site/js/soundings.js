@@ -12,13 +12,19 @@ const DEGREE = Math.PI / 180, HOUR = 3600000, KEEP = 12; // squares
 const AGAIN = 15000; // milliseconds after which to try again
 
 export class Soundings {
-  squares = new Map(); // by address: { whole }, or { busy } or { retry } while there is none
+  squares = new Map(); // by address: { whole }, or { failed, retry } while there is none
 
   /** changed() is called when something has arrived. */
   constructor(forecast, changed) { Object.assign(this, { forecast, changed }); }
 
   /** What the index of the model that is showing says about them, or null when it has none. */
   get shape() { return this.forecast.weather.index?.soundings ?? null; }
+
+  /** The time that is showing. */
+  get time() { return this.forecast.shown?.time ?? this.forecast.times[this.forecast.wanted]; }
+
+  /** What between() says about that, or null when there is nothing for it. */
+  get when() { return this.shape && this.time ? this.between(this.time) : null; }
 
   /** The part of the forecast that a time is in: the places of two hours in the list, and how far it is from one to the other. */
   between(time) {
@@ -32,13 +38,13 @@ export class Soundings {
    * is whether it is made from the hours before and after. Or { coming } or { failed } while it is not here, or null where there is none.
    */
   at({ lon, lat }) {
-    const { shape, forecast } = this, time = forecast.shown?.time ?? forecast.times[forecast.wanted], when = shape && time && this.between(time);
+    const { shape, forecast, time, when } = this;
     if (!when) return null;
     const { apart, size, levels, steps } = shape, side = size / apart;
     const y = Math.round((90 - lat / DEGREE) / apart), x = Math.round((lon / DEGREE + 360) / apart) % (360 / apart), row = Math.min(Math.floor(y / side), 180 / size - 1), column = Math.floor(x / side);
     const width = side, height = side + (row === 180 / size - 1), deep = levels.length + 1; // the last row has the south pole too
     const square = this.square(`${forecast.weather.id}/${forecast.weather.index.folder}/air-${row}-${column}`, { width, height, parts: 1 + shape.hours.length * (1 + 4 * deep) });
-    if (!square.whole) return square.busy ? { coming: true } : { failed: true };
+    if (!square.whole) return square.failed ? { failed: true } : { coming: true };
     const map = part => square.whole[(part * height + y - row * side) * width + x - column * side];
     const value = (hour, i) => map(1 + hour * (1 + 4 * deep) + i), mixed = i => value(when.before, i) * (1 - when.part) + value(when.after, i) * when.part;
     const pressure = mixed(0) * steps.pressure, all = [pressure, ...levels].map((p, i) => {
@@ -52,7 +58,7 @@ export class Soundings {
   square(name, shape) {
     const { squares } = this, had = squares.get(name);
     if (had && !(performance.now() > had.retry)) return had;
-    const loading = { busy: true };
+    const loading = { failed: had?.failed }; // so that the card stays as it is while it tries again
     squares.set(name, loading);
     for (const old of [...squares.keys()].slice(0, -KEEP)) squares.delete(old);
     this.forecast.unpack(new URL(`../data/${name}.bin`, import.meta.url).href, { ...shape, table: true }).then(({ whole }) => squares.set(name, { whole })).catch(error => {
