@@ -24,8 +24,8 @@ base          how high the lowest clouds are that cover more than half of the sk
 weather       rain, fog and so on, in the letters of METAR
 report        the METAR itself
 
-`silent` has the airports of SILENT that have not reported, in rows of the same kind with null for all from `before` on. They
-are on the map for the forecast alone, and make room for those that report.
+`silent` has the airports in the countries of QUIET that have not reported, in rows of the same kind with null for all from
+`before` on. They are on the map for the forecast alone, and make room for those that report.
 """
 import csv
 import datetime as dt
@@ -45,7 +45,11 @@ COVER = {'FEW': 1, 'SCT': 2, 'BKN': 3, 'OVC': 4, 'OVX': 5}
 CLEAR = re.compile(' (SKC|CLR|NSC|NCD|CAVOK)( |$)')  # the source leaves these out of its columns
 INCH = 33.8639  # mb in an inch of mercury
 ROOM = 84  # pixels between two stations, at the least, at the zoom at which the second appears
-SILENT = {  # The airports of Ukraine send no reports, with its airspace closed since 2022, but a model has the weather there too. appear() gives them room in this order, after all that report
+QUIET = set('''AF AI BI BJ BT BW BZ CD CF CG CM CV DJ DM ER ET GA GM GN GQ GW HT KM KN KP KY LA LB LR LS LY MM MS MW NR PG PW RW SB SD SH SJ SL SO SR SS ST SX SZ
+TC TD TL UA VC VE VG VU ZM ZW'''.split())  # the countries where there were hours without a report from any airport, from 26 to 29 December 2026. In most of the others some airports always report
+TWIN = 8 / 6371  # 8 km, in radians. Of two silent airports that are closer, one is an older entry for the same one or for one that it replaced
+ELSEWHERE = {'HAAG': 'ER', 'HAMS': 'ER', 'HATS': 'ER', 'TVSV': 'VC', 'UKII': 'MD'}  # the countries of airports that the list has in another one
+UKRAINE = {  # its airports as they are spelled there, the most important first
     'UKBB': 'Kyiv/Boryspil Intl', 'UKHH': 'Kharkiv Intl', 'UKOO': 'Odesa Intl', 'UKDD': 'Dnipro Intl', 'UKLL': 'Lviv Intl', 'UKFF': 'Simferopol Intl', 'UKCC': 'Donetsk Intl',
     'UKDE': 'Zaporizhzhia Intl', 'UKDR': 'Kryvyi Rih Intl', 'UKON': 'Mykolaiv Intl', 'UKCM': 'Mariupol Intl', 'UKCW': 'Luhansk Intl', 'UKWW': 'Vinnytsia Intl', 'UKOH': 'Kherson Intl',
     'UKKE': 'Cherkasy Intl', 'UKLN': 'Chernivtsi Intl', 'UKLR': 'Rivne Intl', 'UKLI': 'Ivano-Frankivsk Intl', 'UKLU': 'Uzhhorod Intl', 'UKKK': 'Kyiv/Zhuliany Intl', 'UKKM': 'Hostomel Arpt',
@@ -101,29 +105,38 @@ def appear(stations):
     """
     Say from which zoom each station shows: `from`. No two that show are closer than ROOM, so there are more the farther you zoom in.
     Of two that are too close, the more important goes first, by the priority that the source gives them for its own map.
+    Those that do not report are left out where they are a TWIN of another.
     """
     stations.sort(key=lambda s: ((s['temperature'] is None) + (s['speed'] is None), s['priority'], s['id']))
     room = ROOM * 2 * math.pi / (256 * 2 ** .8)  # in radians, at zoom 0. .8 is how much smaller the globe is: see level in js/view.js
-    before = []  # where each is, and how far it keeps others away when it appears
+    before, kept = [], []  # where each is, and how far it keeps others away when it appears
     for s in stations:
         lon, lat = math.radians(s['lon']), math.radians(s['lat'])
         here = math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat)
+        if s['before'] is None and any(math.dist(at, here) < TWIN for at, _ in before):
+            continue
         close = min((away for at, apart in before if (away := math.dist(at, here)) < apart), default=room)
         s['from'] = min(LAST, math.ceil(math.log2(room / max(close, 1e-9)) * 20) / 20)
         before.append((here, room / 2 ** s['from']))
-    return sorted(stations, key=lambda s: s['from'])
+        kept.append(s)
+    return sorted(kept, key=lambda s: s['from'])
 
 
 def known(last):
-    """Name, state, country, priority, lon and lat of each station, by its id."""
+    """What the list has about each station, by its id."""
     try:
-        names = {s['id']: (SILENT.get(s['id'], s['site']), s['state'] if s['country'] in ('US', 'CA') else None, s['country'], s['priority'], s['lon'], s['lat']) for s in json.loads(gzip.decompress(fetch(STATIONS)))}
+        first = {station: i / len(UKRAINE) - 1 for i, station in enumerate(UKRAINE)}  # before 0, the most important of the others
+        names = {s['id']: {
+            'name': UKRAINE.get(s['id'], s['site']) or s['id'], 'state': s['state'] if s['country'] in ('US', 'CA') else None, 'country': ELSEWHERE.get(s['id'], s['country']),
+            'priority': first.get(s['id'], 9 if s['priority'] is None else s['priority']), 'lon': s['lon'], 'lat': s['lat'], 'reports': 'METAR' in s['siteType'],
+        } for s in json.loads(gzip.decompress(fetch(STATIONS)))}
         if len(names) < 1000:
             raise ValueError(f'only {len(names)}')
         return names
     except Exception as error:
         failed('stations: names', error)
-        return {row[0]: (*row[1:4], row[6], *row[4:6]) for key in ('stations', 'silent') for row in (last or {}).get(key, [])}  # those that appeared first were the most important
+        return {row[0]: {**dict(zip(('name', 'state', 'country', 'lon', 'lat', 'priority'), row[1:7])), 'reports': True}  # those that appeared first were the most important
+                for key in ('stations', 'silent') for row in (last or {}).get(key, [])}
 
 
 def main(folder):
@@ -135,18 +148,14 @@ def main(folder):
     found = reports(gzip.decompress(fetch(REPORTS)).decode('utf-8', 'replace'), now)
     if len(found) < 1000:  # there are about five thousand
         raise ValueError(f'only {len(found)} stations')
-    names = known(last)
-    stations = []
-    for station, report in found.items():
-        name, state, country, priority, *_ = names.get(station, (None, None, None, None))
-        stations.append({'id': station, 'name': name or station, 'state': state, 'country': country, 'priority': 9 if priority is None else priority, 'before': max(0, round((now - report['when']).total_seconds() / 60)), **report})
+    names, nameless = known(last), {'state': None, 'country': None, 'priority': 9}
+    stations = [{'id': station, 'name': station, **names.get(station, nameless), 'before': max(0, round((now - report['when']).total_seconds() / 60)), **report} for station, report in found.items()]
     order = 'id name state country lon lat from before temperature dew direction speed gust visibility pressure cover base weather report'.split()
-    for priority, station in enumerate(SILENT, 10):  # after all others
-        if station in names and station not in found:
-            name, state, country, _, lon, lat = names[station]
-            if None in (lon, lat) or abs(lat) > 90 or abs(lon) > 180:  # a place that is not known, as in reports()
-                continue
-            stations.append({**dict.fromkeys(order), 'id': station, 'name': name, 'state': state, 'country': country, 'priority': priority, 'lon': lon, 'lat': lat})
+    for station, about in names.items():
+        lon, lat = about['lon'], about['lat']
+        if station in found or not about['reports'] or about['country'] not in QUIET or None in (lon, lat) or abs(lat) > 90 or abs(lon) > 180:  # -99.99 again
+            continue
+        stations.append({**dict.fromkeys(order), 'id': station, **about, 'priority': 20 + about['priority']})  # after all that report
     rows, silent = [], []
     for s in appear(stations):
         (silent if s['before'] is None else rows).append([s[key] for key in order])

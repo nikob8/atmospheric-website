@@ -91,7 +91,7 @@ export class StationForecast extends StationMap {
       lines: [`${where(s)}. ${this.when}`, ...lines(s, CLEAR)],
       hours: rows, coming,
       rest: [`As a METAR: ${text}`, ...this.reported(station, time)],
-      link: !station.time ? null : official ? { text: 'Official airport forecast (TAF)', url: `https://aviationweather.gov/data/taf/?ids=${id}` } : { text: 'Reports of this station', url: `https://aviationweather.gov/data/metar/?ids=${id}&hours=24&decoded=1` },
+      link: official ? { text: 'Official airport forecast (TAF)', url: `https://aviationweather.gov/data/taf/?ids=${id}` } : station.time ? { text: 'Reports of this station', url: `https://aviationweather.gov/data/metar/?ids=${id}&hours=24&decoded=1` } : null,
     };
   }
 

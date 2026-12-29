@@ -16,6 +16,7 @@ Both are written by pack() in update_weather.py.
 """
 import gzip
 import json
+import re
 import sys
 
 from update_events import fetch
@@ -37,6 +38,7 @@ SHAPES = {
     'stations': {'parts': len(COLUMNS), 'columns': [[name, *how] for name, how in COLUMNS.items()]},
     'sites': {'parts': 5, 'still': True},  # the same for all hours
 }
+TAFS = 'https://aviationweather.gov/data/cache/tafs.cache.xml.gz'
 LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 IN_FEET = {  # small airports in the US whose height the list has in feet, although it says metres. Once it has another number, that is taken as it is
     'K1O2': 1379, 'K4V9': 1774, 'K8A1': 615, 'K8D4': 775, 'K98D': 1874, 'K9K7': 1615, 'KBFZ': 1032, 'KC24': 8680, 'KEOD': 593, 'KEOP': 660, 'KI93': 735,
@@ -69,6 +71,18 @@ def metres(name, height):
     return None if height is None or height > 9000 else height / FEET if IN_FEET.get(name) == round(height) else height
 
 
+def official(found):
+    """The stations that have an official forecast now. When those cannot be had, all that the list says have one. It still has many that no longer do."""
+    try:
+        there = set(re.findall(r'<station_id>(\w+)</station_id>', gzip.decompress(fetch(TAFS)).decode('utf-8', 'replace')))
+        if len(there) < 1000:  # there are about three thousand
+            raise ValueError(f'only {len(there)}')
+        return there
+    except Exception as error:
+        print(f'station forecast: the official forecasts: {error!r}', file=sys.stderr)
+        return {s['id'] for s in found if 'TAF' in s['siteType']}
+
+
 def prepare(folder):
     """Find the stations, write sites.bin, and leave where they are and how high for sample() in places.npy. Those are all that report now and
     then, and not only now, because some airports are closed at night."""
@@ -80,7 +94,8 @@ def prepare(folder):
         sites = {}
     try:
         found = json.loads(gzip.decompress(fetch(STATIONS)))
-        sites |= {s['id']: (s['lon'], s['lat'], metres(s['id'], s['elev']), 'TAF' in s['siteType'])
+        tafs = official(found)
+        sites |= {s['id']: (s['lon'], s['lat'], metres(s['id'], s['elev']), s['id'] in tafs)
                   for s in found if ('METAR' in s['siteType'] or s['id'] in sites) and known(s['lon'], s['lat'])}
     except Exception as error:  # then those that report now will do. Their heights are not known
         print(f'station forecast: the list of stations: {error!r}', file=sys.stderr)
