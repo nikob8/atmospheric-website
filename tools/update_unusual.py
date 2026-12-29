@@ -8,9 +8,9 @@ Needs no keys. The forecast is that of GFS, of the same run as the one the page 
 compared with what the weather has been at each place around that date since 1997: see normals.py and unusual.py. The
 other forecasts that the page has are asked whether they agree. The fires are what the page has of the last 24 hours, and
 the air is what GEOS-CF expects of it, the forecast of the page. Those records start in 2012 and in 2018. The news is from
-GDELT: see news.py. The earthquakes are from GDACS. What forecasters write is from the weather services of several countries: see
+GDELT, but only that of reliable sites: see news.py and outlets.py. The earthquakes are from GDACS. What forecasters write is from the weather services of several countries: see
 discussions.py. The delays of flights are from the FAA: see flights.py. If one of these fails, what was known from it stays while it is still true.
-If that goes on for a day with the forecast, the fires, the air or the news, this ends with an error, but not before it has written
+If that goes on for a day with the forecast, the fires, the air, the news or the lists of unsafe sites, this ends with an error, but not before it has written
 what there is. If the others fail, only the log says so.
 
 Each day that is over is looked at again, with what is known by then: see past.py. That makes the events of the last three weeks.
@@ -21,7 +21,7 @@ unusual.json    {updated, since, events, past}, the most unusual first. past has
                                 volcano that erupts are of the kind volcano. Bad air is of the kind smoke or dust if it is mostly that
                 at, where       longitude and latitude, and the place in words
                 from, until     when it is. The days are those of UTC
-                news            up to three headlines: title, site, url, at
+                news            up to three headlines: title, site, url, at. Without url if nobody could say for days whether the site is safe
                 reports         on how many sites there are such headlines
                 did             what the weather did by those headlines, if it did: power, travel, crash. led is true if most are about the first of these
                 said            what a forecaster wrote about it: text, by, at, url, and lang if it is not in English
@@ -44,7 +44,7 @@ unusual.json    {updated, since, events, past}, the most unusual first. past has
                 alert           orange or red, if GDACS has one
 unusual-work.json
                 What this program needs the next time: what was found, the stories of the last day and a half, what news.py
-                has to remember, what forecasters wrote, the delays of flights of the last three weeks, and where the weather is such that the news about snow, heat and cold can be true.
+                has to remember, what forecasters wrote, the delays of flights of the last three weeks, which news sites were found to be safe, and where the weather is such that the news about snow, heat and cold can be true.
 """
 import base64
 import concurrent.futures
@@ -65,6 +65,7 @@ import discussions
 import flights
 import news
 import normals
+import outlets
 import past
 import unusual
 import update_geos
@@ -82,7 +83,7 @@ VERSION = 4  # of the work file. Another one is not used
 DAYS = 6  # to look at, today included
 HOURS = 0, 6, 12, 18
 SHOWN, ALONE = 20, 10  # how many events at most that were found here, and of the news alone
-HARM = 8  # sites that have to report harm from a fire, bad air or a volcano for an event of the news alone
+HARM = 5  # sites that have to report harm from a fire, bad air or a volcano for an event of the news alone
 TOLD_OF = 6  # the same for what only forecasters write about
 WERE, WERE_ALONE = 40, 30  # the same for those that are over
 ENOUGH = 150  # seconds after the start to stop looking at the days that are over, and go on with those the next time
@@ -591,7 +592,7 @@ def summary(group):
 def news_of(day):
     """The groups of stories of a day that is over."""
     groups = [summary(group) for group in news.groups(news.of_day(day))]
-    return [group | {'rank': 1 / group['reports']} for group in groups if group['reports'] >= 3]
+    return [group | {'rank': 1 / group['reports']} for group in groups if group['reports'] >= min(3, news.FEW.get(group['kinds'][0], 3))]
 
 
 def identify(events, before):
@@ -720,10 +721,13 @@ def bygone(work, now, current):
     return placed(flights.add(over, work.get('flights', []), lambda one: moment(one['until']) <= now and not any(flights.blamed(event, one) for event in current)))
 
 
-def shown(event):
-    """An event without what only this program needs."""
+def shown(event, checks):
+    """An event without what only this program needs. A headline from a site that is not safe any more is left out, and one from a site
+    that could not be checked for days has no link."""
     event = {key: value for key, value in event.items() if key not in ('rank', 'spots', 'kinds', 'sites') and (value or key not in ('did', 'led', 'also', 'said', 'offices'))}
-    event['news'] = [{key: value for key, value in story.items() if key not in ('english', 'kinds')} for story in event['news']]
+    event['news'] = [
+        {key: value for key, value in story.items() if key not in ('english', 'kinds') and (key != 'url' or checks.fine(value))} for story in event['news'] if not checks.bad(story['url'])
+    ]
     return event
 
 
@@ -746,6 +750,12 @@ def main(folder):
     if work.get('version') != VERSION:
         work = {'version': VERSION, 'found': {}, 'basis': {}, 'done': {}, 'volcanoes': [], 'ended': {}, 'quakes': {}, 'stories': [], 'news': {}, 'past': work.get('past', {}) if work.get('shape') == SHAPE else {}, 'shape': SHAPE}
 
+    if work.get('outlets') != outlets.EDITION:  # another list of news sites, so what the others wrote has to go, and the days that are over have to be read again
+        work['outlets'], work['stories'] = outlets.EDITION, [story | {'url': url, 'site': site} for story in work['stories'] if (url := outlets.link(story['url'])) and (site := outlets.outlet(outlets.host(url)))]
+        for there in work['past'].values():
+            there.pop('news', None)
+    checks = outlets.Checks(work.setdefault('checks', {}), now)
+
     def write(name, what):
         (folder / name).write_bytes(json.dumps(what, ensure_ascii=False, separators=(',', ':')).encode('utf-8', 'replace'))
 
@@ -753,7 +763,8 @@ def main(folder):
         now_or_soon = join(together(event for event in [*(event for some in work['found'].values() for event in some), *work['quakes'].values()] if moment(event['until']) > now), work['stories'], now, work.get('possible', {}), spoken(work))
         now_or_soon = placed(flights.add(now_or_soon, work.get('flights', []), lambda one: moment(one['until']) > now))
         over = bygone(work, now, now_or_soon)
-        events = [shown(event) for event in now_or_soon + over]
+        checks.look(story['url'] for event in now_or_soon + over for story in event['news'])
+        events = [shown(event, checks) for event in now_or_soon + over]
         identify(events, before)
         looked = [work['done'][what] for what in ('forecast', 'fires', 'air') if what in work['done']]
         if looked:
@@ -821,6 +832,8 @@ def main(folder):
     events = save()
     print(f"{len(events)} events, {len(work['stories'])} stories, {len(work['news'].get('missed', []))} lists still to read, from {work['basis']}")
     late = [what for what in ('forecast', 'fires', 'air', 'news') if what not in work['done'] or now - moment(work['done'][what]) > OLD]
+    if checks.late():
+        late.append('lists of unsafe sites')
     if late:
         sys.exit(f"nothing from the {' and the '.join(late)} for a day or more")
 

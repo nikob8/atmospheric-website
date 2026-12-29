@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- What the page may load, and from where: programs only from this site itself, so nothing that comes in with the data can ever run. A new source of
+     data that the page itself asks has to be added here. The sha256 is that of the import map below, and changes with every letter of it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-rtXZOTF1C3Fy6f2L/yBjXf2ZRyJp8xNs5lY3YVHDBGM='; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://api.rainviewer.com https://tilecache.rainviewer.com https://mesonet.agron.iastate.edu; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Black globe</title>
 <meta name="claude:search" content="An interactive black globe of the Earth with thin outlines of continents and countries on a black background. Drag to rotate it, scroll or pinch to zoom in anywhere. It shows the clouds as satellites see them, moving over the past five hours, and the lights of cities where it is night. Red circles pulse where the weather is extreme for the place and the time of year, and a tap on one opens a short report with headlines from the news. A radar layer shows where it rains and snows, now and over the past two hours in a loop, from the weather radars of the world. Other layers show storms, fires seen by satellite, US weather warnings and watches, and what thousands of weather stations at airports report now (METAR), more of them as you zoom in, and a tap on one opens a short card. Weather layers show the forecast for the next five days, hour by hour, by GFS, by AIGFS, which is made with artificial intelligence, or by NASA's GEOS-FP, and for the next two days north of the equator by a re-creation of the Nested Grid Model (NGM), which the US weather service ran from 1985 into the 2000s, with a time slider and a switch to compare the four models: temperature, rain, snow, freezing rain and ice pellets, wind from the ground up to the jet stream, pressure, geopotential height with vorticity at 850, 700, 500 and 300 mb, and height and wind at 500 mb over the temperature near the ground. A forecast METAR shows what the model has at each airport, hour by hour, as a weather station would report it. Air layers show NASA forecasts of desert dust and wildfire smoke, from GEOS-FP, and of air quality, from GEOS-CF: fine particles (PM2.5), ozone, nitrogen dioxide, sulfur dioxide and carbon monoxide. Circles in the same colours show what air quality monitors on the ground measure now, to compare with the model, and a tap on one gives both numbers for the same hour. Aviation layers show where aircraft may meet turbulence and icing in the next five days, at heights from 5,000 to 39,000 feet, what pilots report about turbulence now (PIREP), and the warnings of severe turbulence and icing all over the world (SIGMET). Cities all over the world, and the counties of the United States with their names, appear as you zoom in. A small Layers menu switches the layers, borders, US states and counties, cities, names, night lights, and day and night. Also called a 3D Earth, a weather globe, or a live fire and storm map.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,7 +13,7 @@
 <meta name="theme-color" content="#000000">
 <link rel="stylesheet" href="css/site.css">
 <script type="importmap">
-{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.min.js"}}
+{"imports": {"three": "./three/three.module.min.js"}}
 </script>
 </head>
 <body>
@@ -90,6 +94,7 @@
   <button id="zoom-home" type="button" aria-label="Show the whole globe"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><ellipse cx="10" cy="10" rx="2.8" ry="6.5"/><path d="M3.5 10h13"/></svg></button>
 </div>
 
-<script type="module" src="js/main.js" onerror="document.getElementById('message').textContent='The globe did not load. Reload the page to try again.'"></script>
+<script src="js/failed.js"></script>
+<script type="module" src="js/main.js"></script>
 </body>
 </html>
