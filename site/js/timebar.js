@@ -70,7 +70,7 @@ export class Timebar {
     });
     $('key').classList.toggle('wordy', !!key.wordy);
     $('key').replaceChildren(...rows, marks, make('span', named ? key.unit : ''));
-    if (key.credit) $('key').append(make('a', key.credit.text, { href: key.credit.url, target: '_blank', rel: 'noopener' }));
+    if (key.credit) $('key').append(make('a', key.credit.text, { href: key.credit.url, target: '_blank', rel: 'noopener noreferrer' }));
   }
 
   /** The levels to pick from. */

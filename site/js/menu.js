@@ -176,7 +176,7 @@ export class Card {
 
   /** Ask again, so that an open card never shows something that is over. */
   refresh() {
-    const about = this.ask?.(), key = JSON.stringify(about ?? null), read = [about?.quote, ...about?.links ?? []].filter(one => /^https?:\/\//.test(one?.url));
+    const about = this.ask?.(), key = JSON.stringify(about ?? null), read = [about?.quote, ...about?.links ?? []].filter(one => one && (!one.url || one.url.startsWith('https://'))); // no address if nobody could say whether the site is safe
     for (const button of BUTTONS) if (about?.[button]) $(`card-${button}`).onclick = about[button].go;
     if (key === this.shown) { // keep keyboard focus where it is
       if (about) $('card-lines').querySelectorAll('time').forEach((age, i) => { age.textContent = ago(read[i].at); });
@@ -194,10 +194,10 @@ export class Card {
       time?.append(make('b', about.timing.name), ` ${about.timing.text}`);
       $('card-lines').replaceChildren(...time ? [time] : [], ...about.lines.map(line => make('p', line)), ...this.table(about.hours), ...(about.rest ?? []).map(line => make('p', line)), ...read.map(one => {
         const { text, by, at, url } = one, own = one === about.quote; // the link of a quote is who wrote it
-        const item = make('p', '', { className: own ? 'quote' : 'news' }), from = make('small', ''), age = make('time', ago(at)), link = make('a', own ? by : text, { href: url, target: '_blank', rel: 'noopener' });
+        const item = make('p', '', { className: own ? 'quote' : 'news' }), from = make('small', ''), age = make('time', ago(at)), link = make(url ? 'a' : 'span', own ? by : text, url && { href: url, target: '_blank', rel: 'noopener noreferrer' });
         age.setAttribute('aria-live', 'off'); // it changes every minute
         from.append(own ? link : by, one.lang ? `, in ${one.tongue}, ` : ', ', age);
-        if (one.lang) from.append(' · ', make('a', 'Translate', { href: `https://translate.google.com/?sl=${one.lang}&tl=en&op=translate&text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener' }));
+        if (one.lang) from.append(' · ', make('a', 'Translate', { href: `https://translate.google.com/?sl=${one.lang}&tl=en&op=translate&text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener noreferrer' }));
         item.append(own ? make('q', text, { lang: one.lang ?? 'en' }) : link, from);
         return item;
       }));

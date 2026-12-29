@@ -2,7 +2,8 @@
 from all over the world, for update_unusual.py.
 
 GDELT (https://www.gdeltproject.org) reads the news of the world, and every 15 minutes publishes a list of what it has read,
-with the title, the topics and the places of each article. That needs no key. What counts here is the title: it has to name
+with the title, the topics and the places of each article. That needs no key. It reads everything that calls itself news, so only the
+sites of outlets.txt are used, which are known to be reliable. What counts here is the title: it has to name
 a kind of weather and say that it is out of the ordinary, in one of six languages, or that it cut the power of many people, stopped
 flights and trains, or caused an accident. Power cuts and accidents that have nothing to do with the weather or the Earth do not
 count. For a fire, bad air, a volcano or an earthquake it is enough that it does harm, but then the story only counts next to one
@@ -23,18 +24,22 @@ import zipfile
 import numpy as np
 
 import incidents
+import outlets
 from update_weather import UTC
 
 SOURCES = 'https://data.gdeltproject.org/gdeltv2/', 'https://storage.googleapis.com/data.gdeltproject.org/gdeltv2/'  # GDELT will give up the second one
 SORTS = {'english': '', 'translated': '.translation'}  # the lists that there are, with a part of their names
 EVERY = dt.timedelta(minutes=15)
+LONGEST = 200  # letters in the name of a place
+LARGEST = 100_000_000  # bytes to read of a list, which has up to 40 million
+LINE = 5_000_000  # and of one article in it
 BACK = dt.timedelta(hours=12)  # do not read lists older than this
 TIME = 75  # seconds for all of the lists. What is left waits for the next run
 KEEP = dt.timedelta(hours=36)
 FRESH = dt.timedelta(hours=24)  # how long after its last story something is still going on
 FAR = 450  # km from one report to another of the same event
-MANY = 6  # sites that have to report something before it counts as an event by itself
-FEW = dict.fromkeys(incidents.ANIMALS, 3) | dict.fromkeys(incidents.STRANGE, 4)
+MANY = 4  # sites that have to report something before it counts as an event by itself
+FEW = dict.fromkeys(incidents.ANIMALS, 2) | dict.fromkeys(incidents.STRANGE, 3)
 
 # In English, Spanish, Portuguese, French, German and Italian.
 WEATHER = {
@@ -174,6 +179,13 @@ def called(level, name, country, region):
     return f"in {', '.join(names)}, {near.removeprefix('the ')}"
 
 
+def on_earth(north, east):
+    try:
+        return abs(float(north)) <= 90 and abs(float(east)) <= 180  # which is false for what is not a number
+    except ValueError:
+        return False
+
+
 def place(places, title, english, site='', flight=False):
     """Where an article is mostly about: latitude, longitude, whether the title names it, and what it is called. Or None. A place in the title counts most, and after
     that the one the text names most often. When that is only a country, and not the one that the site is from, it has to
@@ -181,7 +193,7 @@ def place(places, title, english, site='', flight=False):
     spots, title = {}, plain(title)
     for number, one in enumerate(places.split(';')):
         part = one.split('#')
-        if len(part) < 9 or not part[5] or not part[6]:
+        if len(part) < 9 or not on_earth(part[5], part[6]) or len(part[1]) > LONGEST:
             continue
         level, (name, *around), country, region = part[0], [plain(one.strip()) for one in part[1].split(',')], part[2], part[3]
         if region == 'USNV' and not english and re.search(r'\bnevad', title):  # which is snow in Spanish
@@ -213,22 +225,30 @@ def stories(data):
     """The articles of one list that are about unusual weather."""
     archive = zipfile.ZipFile(io.BytesIO(data))
     found = []
-    for line in archive.read(archive.namelist()[0]).decode('utf-8', 'replace').split('\n'):
-        row = line.split('\t')
-        if len(row) < 27:
-            continue
-        title = re.search(r'<PAGE_TITLE>(.*?)</PAGE_TITLE>', row[26])
-        one = story(html.unescape(title[1]) if title else '', row[1], row[3], row[4], row[7], row[10], not row[25])
-        if one:
-            found.append(one)
+    size = 0
+    with io.BufferedReader(archive.open(archive.namelist()[0])) as file:  # line by line, because all lines at once take many times the memory
+        while line := file.readline(LINE):
+            size += len(line)
+            if size > LARGEST or len(line) == LINE:
+                raise zipfile.BadZipFile(f'more than {LARGEST} bytes, or a line of more than {LINE}')
+            row = line.decode('utf-8', 'replace').rstrip('\n').split('\t')
+            if len(row) < 27:
+                continue
+            title = re.search(r'<PAGE_TITLE>(.*?)</PAGE_TITLE>', row[26])
+            one = story(html.unescape(title[1]) if title else '', row[1], row[4], row[7], row[10], not row[25])
+            if one:
+                found.append(one)
     return found
 
 
-def story(title, when, site, url, topics, places, english):
-    title = re.sub(r'\s+', ' ', title).strip()
+def story(title, when, url, topics, places, english):
+    url, site = outlets.article(url)
+    if not site:
+        return None
+    title = outlets.clean(title)
     title = re.sub(r'\s+[|–—-]\s+[^|–—-]{2,40}$', '', title)  # the name of the site
     what, did = kinds(title, english, topics) if 20 <= len(title) <= 220 else ([], [])
-    at = what and re.match(r'https?://', url) and place(places, title, english, site, 'turbulence' in what)
+    at = what and place(places, title, english, site, 'turbulence' in what)
     if not at:
         return None
     return {'at': f'{when[:4]}-{when[4:6]}-{when[6:8]}T{when[8:10]}:{when[10:12]}:00Z', 'site': site, 'url': url, 'title': title, 'english': english, 'kinds': what, 'did': did, 'unusual': bool(did or STRANGE & set(what) or UNUSUAL.search(title)), 'place': [round(at[1], 2), round(at[0], 2)], 'said': at[2], 'where': at[3]}
@@ -239,7 +259,12 @@ def ask(url):
     for last in (False, True):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'globe-updater/1'}), timeout=15) as answer:
-                return answer.read()
+                data = answer.read(LARGEST + 1)
+            if len(data) > LARGEST:
+                raise ValueError(f'more than {LARGEST} bytes from {url}')
+            if answer.length:  # what is still to come
+                raise http.client.IncompleteRead(data, answer.length)
+            return data
         except (OSError, http.client.HTTPException) as error:  # the second is a download cut short
             if last or isinstance(error, urllib.error.HTTPError) and error.code == 404:
                 raise
@@ -287,7 +312,7 @@ def one_list(address):
         return [] if error.code == 404 else None  # now and then there is none
     except zipfile.BadZipFile:
         return []
-    except (OSError, http.client.HTTPException) as error:
+    except (OSError, http.client.HTTPException, ValueError) as error:
         print(f'news: {address}: {error!r}')
         return None
 

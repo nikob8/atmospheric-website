@@ -102,7 +102,8 @@ ODD = (
 TAME = (  # animals in the names of teams and companies, on a plate, in a zoo or in a book
     r"miami|chargers|warriors|golden knights|nets|shootout|points?|goals?|coach|season|wins?|beat|games?|quarterback|shark tank|bull|markets?|stocks?|shares|movie|film|(?:loan|claim) sharks?|patriots|bills|jets|nhl|nfl|nba|mlb|playoffs?|chicago|detroit|"
     r"super bowl|recipes?|restaurant|zodiac|horoscope|pets?|dogs?|cats?|zoo|circus|fossil\w*|dinosaurs?|millions? years|study|scientists? (?:discover|find)\w*|flu|h5n1|vogelgrippe|gripe aviar|grippe aviaire|aviaria|new species|stamps?|coins?|tattoo|pokemon|crypto|bitcoin|"
-    r"whale (?:wallet|watching)|hunting|festival|christmas|weihnacht\w*|navidad|museum|skeleton|trafficking|smuggl\w+|sell(?:ing)?|book|novel|artist|art|exhibition|stuffed|toy|trains?|rail services?|police|teddy|paddington|sculpture|ancient|archaeolog\w*|century|filthy|squalid|cruelty|neglect\w*|hoard\w*|exports?|exported|imports?|bomb|fined|multa\w*|pollut\w*|contamina\w*|polui\w*|spill\w*|sewage|industrial|invasive|species|gallery|exhibit\w*|gm|contract|ice cream|anglers?|bait|lures?|planes?|flights?|aircraft"
+    r"whale (?:wallet|watching)|hunting|festival|christmas|weihnacht\w*|navidad|museum|skeleton|trafficking|smuggl\w+|sell(?:ing)?|book|novel|artist|art|exhibition|stuffed|toy|trains?|rail services?|police|teddy|paddington|sculpture|ancient|archaeolog\w*|century|filthy|squalid|cruelty|neglect\w*|hoard\w*|exports?|exported|imports?|bomb|fined|multa\w*|pollut\w*|contamina\w*|polui\w*|spill\w*|sewage|industrial|invasive|species|gallery|exhibit\w*|gm|contract|ice cream|anglers?|bait|lures?|planes?|flights?|aircraft|"
+    r"releas(?:e[sd]?|ing)|rehabilitat\w+|tenants?|landlords?|cottage|shipwreck|oily|oiled"
 )
 
 
