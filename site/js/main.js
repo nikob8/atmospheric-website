@@ -1,7 +1,7 @@
 import { Color, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
 import { NAMES, describe, ink } from './alerts.js';
 import { Clouds } from './clouds.js';
-import { Controls } from './controls.js';
+import { Controls, letterOf } from './controls.js';
 import { Cyclones } from './cyclones.js';
 import { Daylight } from './daylight.js';
 import { clock } from './feed.js';
@@ -28,7 +28,7 @@ import { Unusual } from './unusual.js';
 import { View } from './view.js';
 import { Warnings } from './warnings.js';
 import { Watches } from './watches.js';
-import { Weather } from './weather.js';
+import { FLUFF, Weather } from './weather.js';
 
 const $ = id => document.getElementById(id);
 const RAD = Math.PI / 180, HOUR = 3600000;
@@ -286,7 +286,7 @@ function start() {
     ] },
     { name: 'Weather', note: () => weather.forecast.note(), layers: [
       forecast('temperature', 'Temperature', () => weather.warmth, { not: ['radar', 'precipitation', 'wind', 'upper'] }),
-      forecast('precipitation', 'Precipitation', () => `Rain, snow, freezing rain or ice pellets. ${weather.estimate}Comes with pressure and thickness`, { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
+      forecast('precipitation', 'Precipitation', () => `Rain, snow, freezing rain or ice pellets. ${weather.estimate}Snow is taken to be ${FLUFF} times as deep as its water. Comes with pressure and thickness`, { not: ['radar', 'temperature', 'wind', 'upper'], with: ['pressure', 'thickness'] }),
       forecast('wind', 'Wind', () => weather.breeze, { not: ['radar', 'temperature', 'precipitation', 'upper'] }),
       forecast('upper', 'Height, vorticity and wind', () => `${aloft('upper')}. ${weather.windless}Height lines blue up to ${weather.cold / 10} dam, red above`, { not: ['radar', 'temperature', 'precipitation', 'wind', 'pressure'] }),
       forecast('combined', '500 mb height, wind and surface temperature', () => weather.stacked, {
@@ -381,8 +381,7 @@ function start() {
     return { on: true, what: past.ready && (!ahead() || used !== forecast) ? [past] : ahead() ? [forecast] : [] };
   }
   addEventListener('keydown', e => {
-    const foreign = /^(?!\p{Script=Latin})\p{L}$/u.test(e.key); // on a Cyrillic or Greek keyboard, take the Latin letter of the same key
-    const letter = (foreign ? e.code.replace('Key', '') : e.key).toLowerCase();
+    const letter = letterOf(e);
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.target.type === 'radio' && !/^[mbec]$/.test(letter)) return; // the arrows pick a level or a model there
     const own = radar.ready && $('past').contains(e.target); // the player's keys are for the radar alone
     if (letter === 'm' && !e.repeat && ahead() && weather.forecast.choices) weather.forecast.pick();
@@ -398,7 +397,7 @@ function start() {
       used = what[0] ?? used;
     }
     e.preventDefault();
-    e.stopPropagation(); // the globe turns with the arrows too
+    e.stopPropagation(); // the slider of the radar listens too
   }, true);
 
   // Drawing

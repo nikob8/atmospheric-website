@@ -7,6 +7,10 @@ const GRIP = .3;         // nearer the edge than this, hold on by distance moved
 const GLIDE = .42;       // seconds for a glide to lose most of its speed
 const EASE = .085;       // the same for zooming
 const SPIN = 2.5 * Math.PI / 180; // radians a second
+const WAYS = { w: [0, 1], a: [-1, 0], s: [0, -1], d: [1, 0] }; // the keys that turn the globe: to the east, and to the north
+
+/** The letter of a key. On a Cyrillic or Greek keyboard, the Latin one of the same key. */
+export const letterOf = ({ key = '', code = '' }) => (/^(?!\p{Script=Latin})\p{L}$/u.test(key) ? code.replace('Key', '') : key).toLowerCase();
 
 export class Controls {
   spinning = false;
@@ -20,6 +24,7 @@ export class Controls {
     this.still = matchMedia('(prefers-reduced-motion: reduce)');
     this.pointers = new Map();
     this.track = [];
+    this.keys = new Map(); // those of WAYS that are down
     this.glide = this.zooming = this.flight = null;
 
     const on = (type, fn, options) => element.addEventListener(type, fn, options);
@@ -29,7 +34,9 @@ export class Controls {
     on('pointerleave', e => { if (!this.pointers.size && e.pointerType === 'mouse') pointed(null); });
     on('wheel', e => this.wheel(e), { passive: false });
     on('dblclick', e => this.zoomBy(2.4, ...this.at(e)));
-    on('keydown', e => this.key(e));
+    addEventListener('keydown', e => this.key(e)); // from anywhere on the page
+    addEventListener('keyup', e => this.keys.delete(e.code));
+    addEventListener('blur', () => this.keys.clear()); // another window gets to know when they go up
     on('contextmenu', e => e.preventDefault());
     let pinched = 1; // Safari on a Mac reports a trackpad pinch this way
     on('gesturestart', e => { e.preventDefault(); pinched = 1; });
@@ -176,30 +183,47 @@ export class Controls {
     this.flyTo(to.lon, to.lat, to.dist);
   }
 
-  key(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const { view } = this, step = Math.min(.35, .18 * Math.min(view.width, view.height) / view.scale);
-    const turn = (x, y) => {
-      const lon = x * step / Math.max(.25, Math.cos(view.lat)), lat = y * step, { glide, zooming } = this;
+  // Keys
+
+  /** How far a tap on a key turns the globe, in radians: less from close by. */
+  get stride() {
+    const { view } = this, lat = Math.min(.35, .18 * Math.min(view.width, view.height) / view.scale);
+    return { lon: lat / Math.max(.25, Math.cos(view.lat)), lat };
+  }
+
+  /** How fast the keys that are down turn it, in radians a second. */
+  get pull() {
+    const { lon, lat } = this.stride, ways = this.pointers.size || this.flight ? [] : [...this.keys.values()];
+    return { lon: ways.reduce((sum, [x]) => sum + x, 0) * lon / GLIDE, lat: ways.reduce((sum, [, y]) => sum + y, 0) * lat / GLIDE };
+  }
+
+  /** A key of WAYS goes down, or again because it is held. Browsers do not say that for every letter, so step() goes on turning until it goes up. */
+  push(code, [x, y], again) {
+    const { view, glide, zooming, stride } = this;
+    if (this.still.matches) {
+      const k = again ? .1 : 1;
       this.take();
-      if (this.still.matches) {
-        const k = e.repeat ? .1 : 1;
-        view.set(view.lon + lon * k, view.lat + lat * k);
-      } else {
-        // A glide of this length. Quick taps add up; a held key keeps one speed.
-        const was = !e.repeat && glide || { lon: 0, lat: 0 };
-        this.glide = { lon: was.lon + lon / GLIDE, lat: was.lat + lat / GLIDE };
-        this.zooming = zooming && { ...zooming, place: null, over: null };
-      }
-      this.changed();
-    };
-    const action = {
-      ArrowLeft: () => turn(-1, 0), ArrowRight: () => turn(1, 0), ArrowUp: () => turn(0, 1), ArrowDown: () => turn(0, -1),
+      view.set(view.lon + x * stride.lon * k, view.lat + y * stride.lat * k);
+    } else {
+      if (again) return;
+      this.take();
+      this.keys.set(code, [x, y]);
+      this.glide = { lon: (glide?.lon ?? 0) + x * stride.lon / GLIDE, lat: (glide?.lat ?? 0) + y * stride.lat / GLIDE }; // quick taps add up
+      this.zooming = zooming && { ...zooming, place: null, over: null };
+    }
+    this.changed();
+  }
+
+  key(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) { this.keys.clear(); return; } // a Mac does not say that a letter goes up while Cmd is down
+    const way = !e.shiftKey && WAYS[letterOf(e)];
+    if (way) { this.push(e.code, way, e.repeat); return; }
+    const { view } = this, action = {
       '+': () => this.zoomBy(1.7), '=': () => this.zoomBy(1.7), '-': () => this.zoomBy(1 / 1.7), _: () => this.zoomBy(1 / 1.7),
       0: () => this.home(),
       Enter: () => this.tapped([view.width / 2, view.height / 2]),
     }[e.key];
-    if (!action) return;
+    if (!action || e.key === 'Enter' && e.target !== this.element && e.target !== document.body) return; // it presses buttons and opens links
     e.preventDefault();
     action();
   }
@@ -229,12 +253,13 @@ export class Controls {
       }
       else { z.place = null; view.set(view.lon, view.lat, 1 + height); }
     }
-    if (this.glide) {
-      const g = this.glide, fade = Math.exp(-dt / GLIDE), travel = GLIDE * (1 - fade);
-      view.set(view.lon + g.lon * travel, view.lat + g.lat * travel);
-      g.lon *= fade;
-      g.lat *= fade;
-      if (Math.hypot(g.lon, g.lat) * view.scale < 4) this.glide = null; // under 4 pixels a second
+    if (this.keys.size) this.glide ??= { lon: 0, lat: 0 };
+    if (this.glide) { // it loses its speed, or comes to that of the keys
+      const g = this.glide, { lon, lat } = this.pull, fade = Math.exp(-dt / GLIDE), travel = GLIDE * (1 - fade);
+      view.set(view.lon + lon * dt + (g.lon - lon) * travel, view.lat + lat * dt + (g.lat - lat) * travel);
+      g.lon = lon + (g.lon - lon) * fade;
+      g.lat = lat + (g.lat - lat) * fade;
+      if (!this.keys.size && Math.hypot(g.lon, g.lat) * view.scale < 4) this.glide = null; // under 4 pixels a second
     }
     if (this.flight) {
       const f = this.flight;
