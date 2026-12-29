@@ -91,8 +91,11 @@ li button { width: 100%; justify-content: space-between; gap: 12px; text-align: 
 li span { flex: none; color: var(--quiet); font-variant-numeric: tabular-nums; }
 li button:hover span { color: var(--ink); }
 
-label { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 11px 0; cursor: pointer; }
-label small { display: block; font-size: 14px; color: var(--quiet); }
+label { display: flex; cursor: pointer; }
+#menu-rows label { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 0 16px; padding: 11px 0; }
+#menu-rows label > span { display: contents; } /* so that the note has the room under the switch too */
+#menu-rows label > input { grid-area: 1 / 2; }
+label small { grid-column: 1 / -1; font-size: 14px; color: var(--quiet); }
 label:has(input:not(:checked)) small { display: none; }
 label .colors { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .colors span::before { content: ""; display: inline-block; width: 12px; margin-right: 5px; border-top: 2px solid var(--color); vertical-align: 4px; }

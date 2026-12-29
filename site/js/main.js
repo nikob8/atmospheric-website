@@ -192,16 +192,6 @@ function start() {
   menu = new Menu([
     { name: 'Special events', layers: [
       {
-        id: 'unusual', name: 'Unusual events', on: true, set: on => { unusual.on = on; card.refresh(); },
-        note: () => `Red circles: weather, fires or air that is extreme there at this time of year, strong earthquakes and strange news. Hollow ones are forecast. ${unusual.feed.fresh ? `${unusual.list.length || 'None'} now or in the next days. ` : ''}${unusual.feed.note}`,
-        list: () => unusual.rows.map(({ event, ...row }) => ({ ...row, go: () => travel(event, unusual.describer(event, reveal)) })),
-      },
-      {
-        id: 'unusualpast', of: 'unusual', name: 'Past three weeks', on: true, set: on => { unusual.over = on; card.refresh(); },
-        note: () => `Small pale dots. ${unusual.feed.fresh ? `${unusual.past.length || 'None'} so far` : ''}`,
-        list: () => unusual.pastRows.map(({ event, ...row }) => ({ ...row, go: () => travel(event, unusual.describer(event, reveal)) })),
-      },
-      {
         id: 'cyclones', name: 'Cyclones', on: true, set: on => { cyclones.on = on; card.refresh(); },
         note: () => `Hurricanes, typhoons and tropical storms. ${cyclones.feed.fresh && !cyclones.list.length ? 'None active. ' : ''}${cyclones.feed.note}`,
         list: () => cyclones.list.map(c => ({
@@ -215,6 +205,16 @@ function start() {
         key: Object.entries(NAMES).map(([kind, name]) => [name, ink(kind)]),
       },
       { id: 'watches', name: 'US weather watches', short: 'US\u00a0watches', note: () => `Dashed lines in the same colours: dangerous weather is possible. ${watches.note}`, on: true, set: on => { watches.on = on; card.refresh(); } },
+      {
+        id: 'unusual', name: 'Unusual events', on: true, set: on => { unusual.on = on; card.refresh(); },
+        note: () => `Red circles: weather, fires or air that is extreme there at this time of year, strong earthquakes and strange news. Hollow ones are forecast. ${unusual.feed.fresh ? `${unusual.list.length || 'None'} now or in the next days. ` : ''}${unusual.feed.note}`,
+        list: () => unusual.rows.map(({ event, ...row }) => ({ ...row, go: () => travel(event, unusual.describer(event, reveal)) })),
+      },
+      {
+        id: 'unusualpast', of: 'unusual', name: 'Past three weeks', on: true, set: on => { unusual.over = on; card.refresh(); },
+        note: () => `Small pale dots. ${unusual.feed.fresh ? `${unusual.past.length || 'None'} so far` : ''}`,
+        list: () => unusual.pastRows.map(({ event, ...row }) => ({ ...row, go: () => travel(event, unusual.describer(event, reveal)) })),
+      },
     ] },
     { name: 'Weather', note: () => weather.forecast.note(), layers: [
       forecast('temperature', 'Temperature', () => weather.warmth, { not: ['radar', 'precipitation', 'wind', 'upper'] }),
