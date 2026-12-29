@@ -241,7 +241,6 @@ They work anywhere on the page, and the menu has a list of them, `#keys` in `sit
 ## Files
 
 - `site/index.html`, `site/css/site.css`: the page and its controls. `site/js/failed.js` says so if the program does not load
-- `site/three/`: three.js, as it is in its npm package
 - `site/js/main.js`: starts everything and lists the layers in the menu
 - `site/js/menu.js`: the menu and its groups, and the card that opens when something is tapped
 - `site/js/view.js`: where the camera is, and the maths between the screen and the Earth
@@ -265,6 +264,7 @@ They work anywhere on the page, and the menu has a list of them, `#keys` in `sit
   the points of the model around it
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers. `outlines.js` has the borders of the counties too, and `names.js` all names, with the cities
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
+- `site/js/three/`: three.js, which draws in 3D. It is a copy, so that no code comes from another server
 - `tools/update_events.py`: fetches the live files
 - `tools/update_stations.py`: fetches the reports of the weather stations, and says from which zoom each shows. `QUIET` there has the countries where airports that send none have the forecast too
 - `tools/update_monitors.py`: fetches what air quality monitors measure, checks the citizen sensors, and looks up what GEOS-CF has at the same place and hour. A network more is a function like `airnow()` there, in `NETWORKS`
@@ -414,10 +414,10 @@ from over 120 countries: news agencies, public broadcasters, national, regional 
 made-up stories, and the state media of countries where the press is not free are not in it, and nor is any site that is not known well enough.
 
 The list was made in December 2026 with an AI model, from the 1,800 sites that had such headlines in three weeks and from other well-known newsrooms. Each site was judged twice, separately, and is only in the list if it passed both times. Nobody has asked the newsrooms, so it can be wrong
-about one. To leave out a site or to add one, change its line. What readers and advertisers write on these sites does not count either: blogs, forums, press releases and sponsored articles, as far as the address shows it. Of the headlines of those three weeks, 55% are from sites in the list. That is why it now takes fewer of them for a circle: four instead of six.
+about one. To leave out a site or to add one, change its line. What readers and advertisers write on these sites does not count either: blogs, forums, press releases and sponsored articles, as far as the address shows it. `tools/outlets.py` has the names of such folders. Of the headlines of those three weeks, 55% are from sites in the list. That is why it now takes fewer of them for a circle: four instead of six.
 
 Even a reliable site can be broken into. So before the page links to one, the program asks two free lists about it, every six hours: `security.cloudflare-dns.com`, the resolver of Cloudflare that leads nobody to sites that spread malware or steal passwords, and the list of URLhaus, of addresses where
-malware was found and is still there. If one of them has the site, its headlines go until it is off the list. A headline has a link only if both were asked about its site in the last two days. If that was not possible, it stays without one. Both only learn the name of the news site, and nothing about who visits the page.
+malware was found and is still there. If one of them has the site, its headlines go until it is off the list. A headline has a link only if both were asked about its site in the last two days. If that was not possible, or if the list of URLhaus is itself older than that, it stays without one. Both only learn the name of the news site, and nothing about who visits the page.
 
 ## Security
 
@@ -600,10 +600,10 @@ little warm air to melt snow by the method, 286 were rain, 130 snow and 20 both.
   must be credited with a link, and may stop at any time. A site that earns money needs an agreement with them, or another
   source: [LibreWXR](https://github.com/JoshuaKimsey/LibreWXR) answers in the same way, with fewer countries. `SOURCE` and `CREDIT`
   in `site/js/radar.js` are what to change then, and the name in `site/index.html` and in this file.
+- Unsafe sites: [URLhaus](https://urlhaus.abuse.ch/) of abuse.ch, through the lists of [urlhaus-filter](https://gitlab.com/malware-filter/urlhaus-filter), both CC0, and the resolver of [Cloudflare](https://developers.cloudflare.com/1.1.1.1/setup/#1111-for-families) that blocks malware.
 - Cities: Natural Earth 5.1.2, public domain, and [GeoNames](https://www.geonames.org/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
   through the Python package geonamescache 3.0.2, with some names changed.
 - Outlines: Natural Earth 5.1.2, public domain. Dashed borders are the ones Natural Earth marks as
   disputed, indefinite or a line of control.
-- Drawing: three.js 0.185.1, MIT licence, in `site/three/`.
-- Unsafe sites: [URLhaus](https://urlhaus.abuse.ch/) of abuse.ch, through the lists of [urlhaus-filter](https://gitlab.com/malware-filter/urlhaus-filter), both CC0, and the resolver of [Cloudflare](https://developers.cloudflare.com/1.1.1.1/setup/#1111-for-families) that blocks malware.
+- Drawing: three.js 0.185.1, MIT licence, in `site/js/three/`. The files are those of its [npm package](https://www.npmjs.com/package/three/v/0.185.1), unchanged.
 - Lettering: Barlow, SIL Open Font License, in `site/fonts/`.
