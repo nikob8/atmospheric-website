@@ -6,8 +6,8 @@
 
 Needs no keys. The two models are GEOS-FP, which starts anew at 00 and 12 UTC and arrives 9 to 15 hours later, and
 GEOS-CF, which starts at 09 UTC and arrives 11 hours later. Each has its own folder, geos-fp and geos-cf, which stays
-as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is 2 or 2.4 GB to
-download for GEOS-FP, 0.8 or 0.9 of them for the soundings, and 230 MB for GEOS-CF, of files that are a hundred times as large: only the fields below are read.
+as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is 2.1 or 2.6 GB to
+download for GEOS-FP, 0.5 or 0.6 of them only for the soundings, and 230 MB for GEOS-CF, of files that are a hundred times as large: only the fields below are read.
 
 <model>/index.json
                 As the one that update_weather.py makes, but GEOS-CF has no centres, no stations and no soundings. A field may also have `log`. Its
@@ -37,6 +37,7 @@ import sys
 import time
 import urllib.request
 
+import precipitation_type
 import soundings
 import station_forecast
 import update_weather as weather
@@ -73,6 +74,7 @@ MODELS = {
 # the height of 1000 hPa are only there as the means of an hour. The mean of the hours before and after is used for those.
 ALOFT, HEAT, RAIN, MEANS = 'inst3_3d_asm_Cp', 'inst3_2d_smp_Nx', 'inst3_2d_met_Nx', 'tavg1_2d_slv_Nx'
 AIR = {'T': 'K', 'QV': 'kg kg-1', 'U': 'm s-1', 'V': 'm s-1'}  # what the soundings have of each level
+MELTING = [level for level in soundings.LEVELS if level >= 500]  # where snow may melt on its way down. T and QV are enough for that
 WEATHER = {ALOFT: (0,), HEAT: (0,), RAIN: (0,), MEANS: (-.5, .5)}  # with how many hours from the moment they are for
 SPARE = 150  # seconds before the time is up, from when on an hour gets no soundings any more
 MOST = 250  # on either scale: a million times what is 10 on amount()'s, or 250 parts of ozone in a billion. More is a mistake
@@ -205,18 +207,16 @@ def numbers(file, name, unit, level=None):
     return np.where(values > 1e14, np.nan, values)
 
 
-def levels(file):
-    """The fields of AIR, each at all levels of the soundings. They lie side by side in the file, so they come in a few requests, and not one for each."""
+def levels(file, names=tuple(AIR), wanted=soundings.LEVELS):
+    """Some fields of AIR, each at some levels. They lie side by side in the file, so they come in a few requests, and not one for each."""
     import numpy as np
     order, places = file['lev'][:].tolist(), []
-    for name in AIR:
-        for level in soundings.LEVELS:
-            chunk = file[name].id.get_chunk_info(order.index(level))
-            if chunk.chunk_offset[1] != order.index(level):
-                raise ValueError(f'{name} is not in the order of its levels')
+    for name in names:
+        for level in wanted:
+            chunk = file[name].id.get_chunk_info_by_coord((0, order.index(level), 0, 0))
             places.append((chunk.byte_offset, chunk.byte_offset + chunk.size - 1))
     file.ahead(places)
-    return [np.stack([numbers(file, name, unit, level) for level in soundings.LEVELS]) for name, unit in AIR.items()]
+    return [np.stack([numbers(file, name, AIR[name], level) for level in wanted]) for name in names]
 
 
 def degrees(values):
@@ -227,18 +227,23 @@ def degrees(values):
     return values[..., ::down, left] * (1 - x + left) + values[..., ::down, (left + 1) % values.shape[-1]] * (x - left)
 
 
+def down(pressure, low, high, order):
+    """A field at some levels without gaps, from the lowest up. The model has nothing at a level that is under the ground, nor up to 7.5 mb above it. Above the
+    ground, that is read off on the line to the next level, and under it, it is the same as near the ground. pressure: at the ground, in mb. low: the field near the ground."""
+    import numpy as np
+    high = high.copy()
+    high[-1] = np.where(np.isnan(high[-1]), low, high[-1])  # where the ground is above all of them, as in the Himalayas when that is 500 mb
+    for i in range(len(order) - 2, -1, -1):
+        part = np.clip(np.log(pressure / order[i]) / np.maximum(np.log(pressure / order[i + 1]), 1e-6), 0, 1)
+        high[i] = np.where(np.isnan(high[i]), low + (high[i + 1] - low) * part, high[i])
+    return high
+
+
 def air(folder, hour, ground, pressure, near, aloft):
     """Leave the soundings of an hour for soundings.finish(). ground and pressure: in m and mb, on the grid of the levels. near and aloft: the fields of AIR near the
-    ground and at the levels. The model has nothing at a level that is under the ground, nor up to 7.5 mb above it. There, this is on the line from the
-    ground to the next level, and what is near the ground goes on below it."""
+    ground and at the levels."""
     import numpy as np
-    full = []
-    for low, high in zip(near, aloft):
-        for i in range(len(soundings.LEVELS) - 2, -1, -1):
-            level, next = soundings.LEVELS[i:i + 2]
-            part = np.clip(np.log(pressure / level) / np.maximum(np.log(pressure / next), 1e-6), 0, 1)
-            high[i] = np.where(np.isnan(high[i]), low + (high[i + 1] - low) * part, high[i])
-        full.append(np.stack([low, *high]))
+    full = [np.stack([low, *down(pressure, low, high, soundings.LEVELS)]) for low, high in zip(near, aloft)]
     celsius, humidity, east, north = full[0] - 273.15, *full[1:]
     dew = station_forecast.dew_point(humidity, np.stack([pressure, *(np.minimum(pressure, level) for level in soundings.LEVELS)]))
     warmer = np.stack([np.zeros_like(pressure), *soundings.under(celsius[0], pressure)])
@@ -269,6 +274,7 @@ def sky(model, run, folder, until, hour):
         if hour in soundings.chosen(model['hours'][run.hour]) and time.monotonic() < until:
             with soundings.spare(f'GEOS-FP for hour {hour}'):
                 aloft = levels(file)  # first, because the maps need some of the same
+        melting = [part[:len(MELTING)] for part in aloft[:2]] if aloft else levels(file, ('T', 'QV'), MELTING)
         height = numbers(file, 'PHIS', 'm+2 s-2') / 9.80665
         pressure, ground = regrid(numbers(file, 'SLP', 'Pa') / 100), regrid(height)
         for level in (*weather.LEVELS, weather.JET):
@@ -285,14 +291,18 @@ def sky(model, run, folder, until, hour):
     with look(HEAT) as file:
         kelvin, humidity, surface = numbers(file, 'T2M', 'K'), numbers(file, 'QV2M', 'kg kg-1'), numbers(file, 'PS', 'Pa') / 100
         celsius, dew = regrid(kelvin - 273.15), regrid(station_forecast.dew_point(humidity, surface))
+    near, pressures = [part[::2, ::2] for part in (kelvin, humidity, *breeze)], surface[::2, ::2]  # every other point near the ground is one of the grid that the levels are on
     if aloft:
-        with soundings.spare(f'GEOS-FP for hour {hour}'):  # every other point of the files near the ground is one of the grid that the levels are on
-            air(folder, hour, height, surface[::2, ::2], [part[::2, ::2] for part in (kelvin, humidity, *breeze)], aloft)
+        with soundings.spare(f'GEOS-FP for hour {hour}'):
+            air(folder, hour, height, pressures, near, aloft)
     with look(RAIN) as file:
         clouds = [regrid(numbers(file, name, '1')) for name in ('CLDLOW', 'CLDMID')]
         rate, snow = (regrid(numbers(file, name, 'kg m-2 s-1') * 3600) for name in ('PRECTOT', 'PRECSNO'))
-    # The model tells snow from rain. Rain on ground that is below freezing is freezing rain.
-    kind = np.where(snow > rate / 2, KINDS['CSNOW'], np.where(celsius < 0, KINDS['CFRZR'], KINDS['CRAIN']))
+    # The model has only rain and snow, and its snow includes what melted higher up and then fell into freezing air. So only its rain above 0 °C is taken as it is.
+    kind = np.where(snow > rate / 2, KINDS['CSNOW'], KINDS['CRAIN'])
+    ask = (rate >= .1) & ((snow > rate / 2) | (celsius < 0))
+    warmth, damp = ([regrid(part)[ask] for part in down(pressures, low, high, MELTING)] for low, high in zip(near, melting))
+    kind[ask] = precipitation_type.falls(MELTING, [part - 273.15 for part in warmth], damp, regrid(surface)[ask], celsius[ask], regrid(humidity)[ask], KINDS)
     return weather.write(folder, hour, hour == model['hours'][run.hour][0], celsius, pressure, ground, winds, heights, spins, rate, kind, dew=dew, clouds=clouds)
 
 
