@@ -4,7 +4,7 @@
     pip install -r tools/requirements.txt
     python3 tools/soundings.py site/data/gfs
 
-This adds it to the forecast of GFS that update_weather.py keeps in the folder, unless that has it. It takes 170 MB to download, and 60 MB
+This adds it to the forecast of GFS that update_weather.py keeps in the folder, unless that has it. It takes 180 MB to download, and 69 MB
 once shrunk. If something goes wrong, the maps are not touched, and the next try is with the next run of the job. The updaters of the other models call
 keep() and finish() for theirs.
 
@@ -105,6 +105,7 @@ def finish(folder, each=map, levels=LEVELS, south=-90):
     list(each(functools.partial(cut, folder), [row for row in range(180 // SIZE) if 90 - row * SIZE > south]))
     for file in (folder / 'air.npy', *files.values()):
         file.unlink()
+    print(f'soundings: {len(files)} times, from {min(files)} to {max(files)} h', flush=True)  # fewer than usual when there was no time for more
     return {'apart': APART, 'size': SIZE, 'hours': sorted(files), 'levels': list(levels), 'low': LOW, 'steps': STEPS}
 
 
@@ -150,7 +151,7 @@ def main(path):
         return
     (path / 'index.json').write_text(json.dumps(index, separators=(',', ':')), encoding='utf-8')
     size = sum(file.stat().st_size for file in folder.glob('air-*.bin'))
-    print(f"soundings: {len(index['soundings']['hours'])} times, {size / 1e6:.0f} MB, in {time.monotonic() - began:.0f} s")
+    print(f'soundings: {size / 1e6:.0f} MB, in {time.monotonic() - began:.0f} s')
 
 
 if __name__ == '__main__':

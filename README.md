@@ -67,13 +67,13 @@ on again, open Actions, choose Backup timer, and press Enable workflow.
 
 The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
 00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
-hour. The job downloads only the fields the globe shows, about 1.8 GB, and shrinks them to 118 MB. It then gets another 170 MB for the skew-Ts, which
+hour. The job downloads only the fields the globe shows, about 1.8 GB, and shrinks them to 118 MB. It then gets another 180 MB for the skew-Ts, which
 are 69 MB on the site. A map is
 90 to 450 kB for each layer, and the page fetches only those it needs: one, or for an hour in between the two around it. No server is needed for this. GitHub Pages is meant for up to
 100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
 
-GitHub Pages allows 1 GB. The newest forecast of each model, with its skew-Ts, and everything else make about 650 MB. The site also has the one before of each model, for
-pages that are open while a new one comes, but without the skew-Ts. That would be about 1,050 MB with all of them, so `tools/make_room.py` leaves some of those out
+GitHub Pages allows 1 GB. The newest forecast of each model, with its skew-Ts, and everything else make about 600 MB. The site also has the one before of each model, for
+pages that are open while a new one comes, but without the skew-Ts. That would be a little over 1 GB with all of them, so `tools/make_room.py` leaves some of those out
 at the end of each job: first that of the model whose newest forecast has been there for the longest. A page that still needs it then gets the newest one a little earlier.
 
 The site has a map for every third hour of these forecasts, and the page makes [the hours in between](#how-the-hours-in-between-are-made) itself.
@@ -450,8 +450,8 @@ temperatures are less than 0.2 °C off, near the ground and at 850 mb, half of t
 
 The page works out the numbers under the drawing itself, in `site/js/sounding.js`, in the same way for all models, so that they can be compared:
 
-- **CAPE and CIN** are for the mean air of the lowest 15 mb, about 130 m, with the weight of its water vapour counted (virtual temperature). For GFS that comes within 50 to 110 J/kg of the CAPE that the model gives itself.
-  The parcel is the dashed line.
+- **CAPE and CIN** are for the mean air of the lowest 15 mb, about 130 m, with the weight of its water vapour counted (virtual temperature). Where GFS itself gives more than 700 J/kg, half of the values are less than about 60 J/kg from that
+  when worked out from its full columns, and less than about 120 from the points that the page has. The parcel is the dashed line.
 - **0 °C at** is the highest place where the temperature goes through zero, above sea level. **PWAT** is all water vapour above the place, as the depth of rain it would make. **6 km shear** is the difference between the wind 6 km up and that near the ground.
 
 What each model lacks near the ground is filled in:

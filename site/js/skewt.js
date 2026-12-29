@@ -54,10 +54,10 @@ function feathers(knots, south) {
 export class SkewT {
   /**
    * about: what sounding() returns. south: whether the place is there, where the feathers of the wind are on the other side. paper: whether to draw
-   * dry and moist adiabats too. pointed: the pressure to tell about, or null for the ground. node is what to show.
+   * dry and moist adiabats too. filled: whether it is made from the hours before and after. pointed: the pressure to tell about, or null for the ground. node is what to show.
    */
-  constructor(about, { south = false, paper = false, width = 326, height = 300, pointed = null } = {}) {
-    Object.assign(this, { about, south, width, height, cold: start(about.levels) });
+  constructor(about, { south = false, paper = false, filled = false, width = 326, height = 300, pointed = null } = {}) {
+    Object.assign(this, { about, south, filled, width, height, cold: start(about.levels) });
     this.node = make('div', '', 'skewt');
     this.said = make('p', '', 'level');
     this.said.setAttribute('aria-live', 'off'); // the slider says it
@@ -79,8 +79,10 @@ export class SkewT {
     box.append(shape('rect', { x: LEFT, y: ABOVE, width: right - LEFT, height: foot - ABOVE }));
     const air = shape('g', { 'clip-path': `url(#${clip})` });
     svg.append(box);
-    for (const p of LABELS) {
-      if (p > ground + 10 || p === 1000 && this.y(1000) - this.y(850) < 14) continue; // under the ground, or no room for the words
+    let above = -Infinity;
+    for (const p of LABELS.toReversed()) {
+      if (p > ground + 10 || this.y(p) - above < 11) continue; // under the ground, or no room for the words
+      above = this.y(p);
       svg.append(shape('line', { class: 'grid', x1: LEFT, x2: right, y1: this.y(p), y2: this.y(p) }), shape('text', { x: LEFT - 6, y: this.y(p) + 4, 'text-anchor': 'end', 'aria-hidden': true }, p));
     }
     const warm = this.cold + WIDE;
@@ -145,6 +147,7 @@ export class SkewT {
     this.said.replaceChildren(where, make('span', minus(`${round(t)} °C`), 't'), make('span', minus(`dew point ${round(dew)} °C`), 'dew'));
     this.svg.setAttribute('aria-valuenow', round(p));
     this.svg.setAttribute('aria-valuetext', [...this.said.children].map(part => part.textContent).join(', '));
+    if (this.filled) where.append(make('span', 'interpolated'));
     this.told = p;
     this.pointed = pressure;
     this.mark.setAttribute('visibility', pressure === null ? 'hidden' : 'visible');

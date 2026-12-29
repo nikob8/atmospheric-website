@@ -61,7 +61,7 @@ jobs:
       - name: Fetch its soundings, unless they are there
         if: ${{ !cancelled() }}
         timeout-minutes: 4
-        run: timeout 3m /tmp/python/bin/python tools/soundings.py site/data/gfs || { rm -f site/data/gfs/*/air-*.npy; exit 1; }
+        run: timeout 3m /tmp/python/bin/python tools/soundings.py site/data/gfs || { rm -f site/data/gfs/*/*.npy; exit 1; }
       - name: Keep it for the next time
         if: ${{ !cancelled() && hashFiles('site/data/gfs/index.json') != '' && steps.weather.outputs.cache-matched-key != format('gfs-{0}', hashFiles('site/data/gfs/index.json')) }}
         uses: actions/cache/save@v5

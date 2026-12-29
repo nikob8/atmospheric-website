@@ -7,7 +7,7 @@ shrink it for the page.
 
 Needs no keys. AIGFS starts anew at 00, 06, 12 and 18 UTC and arrives just under four hours later. Does nothing when the
 folder already has the newest complete run. A new one is about 1.9 GB to download from NOAA's server, in some 100
-requests, and 0.5 GB of GFS from its public copy, and 125 MB once shrunk. 0.7 GB of that is only for the soundings. But without them
+requests, and 0.5 GB of GFS from its public copy, and 128 MB once shrunk. 0.7 GB of that is only for the soundings. But without them
 it takes twice as many requests, and it is those that take the time.
 
 The folder is like the one that update_weather.py makes, with the same hours, but AIGFS has only every sixth. The maps in

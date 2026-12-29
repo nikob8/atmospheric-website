@@ -4,6 +4,7 @@ import { Clouds } from './clouds.js';
 import { Controls } from './controls.js';
 import { Cyclones } from './cyclones.js';
 import { Daylight } from './daylight.js';
+import { clock } from './feed.js';
 import { Fires } from './fires.js';
 import { FlightWarnings } from './flight-warnings.js';
 import { Grid } from './grid.js';
@@ -32,6 +33,7 @@ import { Weather } from './weather.js';
 const $ = id => document.getElementById(id);
 const RAD = Math.PI / 180, HOUR = 3600000;
 const COARSE = matchMedia('(pointer: coarse)').matches; // fingers
+const LOW = matchMedia('(max-height: 500px) and (max-width: 1239px)'); // where site.css hides the time bar behind a skew-T
 const AT_STATION = ['temperature', 'falls', 'wind', 'pressure']; // of the weather by the model, what a card about a station has already
 
 function start() {
@@ -80,10 +82,13 @@ function start() {
     return () => {
       const alert = describe([...warnings.at(place, tapped), ...watches.at(place), ...sigmets.at(place, sign)]);
       const event = (alert?.urgent || sign ? alert : fires.about(place, near)) ?? alert;
-      if (event?.beside) return event; // the weather would be that of another place
+      if (event?.beside) return { ...event, name }; // the weather would be that of another place
       const more = weather.lines(place), seen = radar.about(place, name, more);
-      if (!event) return seen ?? weather.about(place, name);
-      return { ...event, lines: [...event.lines, ...onRadar(seen), ...more] };
+      if (!event) {
+        const said = seen ?? weather.about(place, name);
+        return said && { ...said, name };
+      }
+      return { ...event, name, lines: [...event.lines, ...onRadar(seen), ...more] };
     };
   };
   /**
@@ -103,7 +108,7 @@ function start() {
       const alert = describe([...warnings.at(station, tapped), ...watches.at(station), ...sigmets.at(station)]);
       const echo = onRadar(radar.about(station)), others = !when || same ? more : [`${when}:`, ...more]; // says first what it is, or it could be taken for what the station reports
       const rest = now !== expected ? [...echo, ...model.length ? [`${expected.when}:`, ...model] : [], ...others] : same ? [...others, ...said.rest, ...echo] : [...said.rest, ...echo, ...others];
-      if (alert?.urgent) return { ...alert, lines: [...alert.lines, `${said.title}:`, ...said.lines], hours: said.hours, coming: said.coming, rest };
+      if (alert?.urgent) return { ...alert, name: said.title, lines: [...alert.lines, `${said.title}:`, ...said.lines], hours: said.hours, coming: said.coming, rest };
       return { ...said, lines: [...alert ? [`${alert.title}${alert.also ? `, ${alert.also}` : ''}. ${alert.when}`] : [], ...said.lines], rest };
     };
   };
@@ -118,30 +123,31 @@ function start() {
   };
   /**
    * The skew-T for a place, with the values of the layers there. back: the card to go back to, about a station or an event, if it was opened from
-   * there. Warnings and watches that are not urgent have a line here, and a button for the rest.
+   * there. Warnings and watches have a line here, and a button for the rest, unless that goes back.
    */
   const air = (place, back) => {
-    const name = back?.()?.title ?? where(place); // it stays, also at an hour that the station says nothing about
+    const first = back?.(), name = first?.name ?? first?.title ?? where(place); // it stays, also at an hour that the station says nothing about, so it is not that of a warning, which ends
     const ask = () => {
-      const found = airy(place) && soundings.at(place), old = back?.(), alert = !old && describe([...warnings.at(place), ...watches.at(place), ...sigmets.at(place)]);
+      const found = airy(place) && soundings.at(place), old = back?.(), alert = describe([...warnings.at(place), ...watches.at(place), ...sigmets.at(place)]);
       if (!found) return (back && aired(back, place)()) ?? about(place, 0)();
-      const lines = [...onRadar(radar.about(place)), [weather.read(place), found.filled && 'interpolated'].filter(Boolean).join(', ')];
+      const lines = [...onRadar(radar.about(place)), weather.read(place), LOW.matches && `${weather.forecast.weather.name} forecast for ${clock(soundings.time)}`];
       if (alert) lines.unshift(`${alert.title}. ${alert.when}`);
       if (found.failed) lines.push('The air above did not load. Trying again.');
       return {
         title: name, lines: lines.filter(Boolean), coming: found.coming,
-        plot: found.failed ? null : { name: `${found.name ?? 'coming'} ${view.width} ${view.height}`, draw: (width, last, height) => found.about ? new SkewT(found.about, { south: place.lat < 0, width, height, pointed: last?.pointed }) : blank(height + 89) },
+        plot: found.failed ? null : { name: `${found.name ?? 'coming'} ${view.width} ${view.height}`, draw: (width, last, height) => found.about ? new SkewT(found.about, { south: place.lat < 0, filled: found.filled, width, height, pointed: last?.pointed }) : blank(height + 89, last?.pointed) },
         action: old ? { text: 'Back', go: () => swap(aired(back, place)) } : alert ? { text: alert.link?.text ?? 'More about it', go: () => swap(aired(about(place, 0), place)) } : null,
       };
     };
     return Object.assign(ask, { spot: place });
   };
-  /** Room for a drawing that is on its way. */
-  const blank = height => {
+  /** Room for a drawing that is on its way, which keeps the height that was pointed at, and the keyboard. */
+  const blank = (height, pointed) => {
     const node = document.createElement('p');
     node.textContent = 'Loading the air above';
     node.style.height = `${height}px`;
-    return { node, focus() {} };
+    node.tabIndex = -1;
+    return { node, pointed, focus() { node.focus({ preventScroll: true }); } };
   };
   /** A ring on the globe where the skew-T is from. */
   const spot = {
@@ -498,6 +504,7 @@ function start() {
     shared.ratio.value = ratio;
     camera.aspect = view.width / view.height;
     camera.updateProjectionMatrix();
+    card.refresh(); // a skew-T is as large as there is room
     measure();
     if (frame) cancelAnimationFrame(frame);
     stale = true;

@@ -22,7 +22,9 @@ def size(folder):
 def main(site):
     site, spare = pathlib.Path(site), []
     for index in site.glob('data/*/index.json'):
-        newest = json.loads(index.read_text(encoding='utf-8'))['folder']
+        newest = json.loads(index.read_text(encoding='utf-8')).get('folder')
+        if not newest:
+            continue  # the clouds, which have no forecasts
         spare += [(index.stat().st_mtime, folder) for folder in index.parent.iterdir() if folder.is_dir() and folder.name != newest]
     total = size(site)
     for _, folder in sorted(spare):

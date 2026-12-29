@@ -167,7 +167,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 .plot { margin-top: 8px; }
 .skewt { color: var(--quiet); font-variant-numeric: tabular-nums; }
 #card .skewt .level { display: flex; flex-wrap: wrap; gap: 0 12px; margin-bottom: 4px; font-size: 14px; white-space: nowrap; } /* always two lines, or the drawing would move under the finger */
-.skewt .where { width: 100%; color: var(--quiet); }
+.skewt .where { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; width: 100%; height: 1lh; overflow: hidden; color: var(--quiet); } /* one line: where that is too short, the time bar alone says that it is interpolated */
 .skewt :is(.t, .dew) { --of: #ff7b66; } /* easy to tell apart also for people who see red and green alike */
 .skewt .dew { --of: #7ddba0; }
 .skewt .level :is(.t, .dew)::before { content: ''; display: inline-block; width: 12px; margin-right: 6px; border-top: 2px solid var(--of); vertical-align: 4px; }
