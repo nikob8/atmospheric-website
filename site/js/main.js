@@ -63,7 +63,7 @@ function start() {
   const weather = new Weather(arrived, () => card.refresh());
   const radar = new Radar(arrived), stations = new Stations(arrived), reports = new Reports(arrived, () => weather.flight), sigmets = new FlightWarnings(arrived);
   const monitors = new Monitors(() => weather.layers.air.showing, arrived), expected = new StationForecast(stations, weather);
-  const clouds = new Clouds(arrived), lights = new NightLights(COARSE || renderer.capabilities.maxTextureSize < 8192, arrived);
+  const clouds = new Clouds(COARSE || !!navigator.connection?.saveData, map => renderer.initTexture(map), arrived), lights = new NightLights(COARSE || renderer.capabilities.maxTextureSize < 8192, arrived);
   scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, radar.mesh, weather.group, grid.group, outlines.group, fires.group, sigmets.group, watches.group, warnings.group, cyclones.group, unusual.group);
 
   const card = new Card(() => { measure(); changed(); }), timebar = new Timebar(weather, radar, () => { measure(); changed(); });
@@ -449,7 +449,7 @@ function start() {
   controls.spinning = $('layer-spin').checked = !controls.still.matches;
 
   new ResizeObserver(resize).observe(canvas);
-  canvas.addEventListener('webglcontextrestored', changed);
+  canvas.addEventListener('webglcontextrestored', () => { clouds.again(); changed(); });
   setInterval(() => { // the sun moves, warnings run out, and storms end
     const over = [warnings, watches, sigmets, cyclones, unusual, stations, reports, monitors].map(layer => layer.expire()).includes(true);
     if (over || daylight.on || lights.on || clouds.wanted || radar.wanted) changed();
@@ -461,6 +461,8 @@ function start() {
     card.refresh();
     forget();
   }, 30000);
+
+  $('year').textContent = new Date().getUTCFullYear(); // of the newest satellite pictures, for their credit
 
   outlines.load(outlines.levels[0]).catch(error => {
     console.warn(error);

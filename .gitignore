@@ -7,8 +7,7 @@ site/data/pilot-reports.json
 site/data/flight-warnings.json
 site/data/us-warnings.json
 site/data/us-watches.json
-site/data/clouds.json
-site/data/clouds-past.json
+site/data/clouds/
 site/data/unusual.json
 site/data/unusual-work.json
 site/data/gfs/
