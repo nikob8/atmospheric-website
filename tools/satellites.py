@@ -1,11 +1,15 @@
-"""What the weather satellites over the equator see in the infrared: how warm the Earth looks from space, by day and by
-night, on the map that the clouds of the page are drawn on.
+"""What the weather satellites over the equator see: how warm the Earth looks from space, by day and by night, and where
+there are clouds, on the map that the clouds of the page are drawn on.
+
+A picture here has both for each point: a temperature in kelvin, from the infrared, and the share of it that is under
+clouds, 0 to 1, or NaN where that is not known. The second comes from the cloud maps that NOAA and EUMETSAT make. They
+compare many colours of light, so they find low clouds too, which look hardly colder than the ground.
 
 Each satellite looks at its own side of the Earth all the time, and takes a picture of all of it every 10 or 15 minutes.
 SATELLITES has them, each with the part of the map that it is used for. A picture is there 10 to 30 minutes after the
 satellite began with it, and now and then one is missing, so view() also makes one for a time in between, or for a little
 after the last one, by moving the clouds along. Where a satellite has nothing for longer, MOSAIC stands in: NOAA's own
-picture of the whole Earth, which comes only once an hour.
+picture of the whole Earth, which comes only once an hour, and without a cloud map.
 
 A flow is how far things move in an hour, in columns to the east and rows to the south on the map.
 """
@@ -15,6 +19,7 @@ import datetime as dt
 import io
 import re
 import struct
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -32,6 +37,10 @@ SOFT = 3  # degrees over which one satellite passes into the next
 EDGE = 6  # degrees more of each picture, for clouds that come in from there
 EUMETSAT, PATIENCE = 'https://view.eumetsat.int/geoserver/', 30  # where its pictures are, and seconds to wait for one
 COLDEST = 160  # kelvin. Nothing on Earth looks colder, so that is a mistake
+STEPS = 0, 0, .8, 1  # what the four steps of NOAA's cloud maps count: clear, probably clear, probably cloudy, cloudy
+WAIT = 40  # minutes to wait for the cloud map of a picture, which can come a little later
+NEAR = 30  # minutes from a picture to the cloud maps that will do, when its own does not come
+ENOUGH = 3  # cloud maps of a satellite that did not arrive one after another, until no more are asked for
 
 
 def mercator(lat):
@@ -133,7 +142,69 @@ def gmgsi(files):
     return np.pad(warmth, ((0, 0), (side, side)), 'wrap'), place
 
 
+class Distant(io.RawIOBase):
+    """A file on the internet. Only the pieces of it that are read are fetched."""
+    PIECE = 1 << 16
+
+    def __init__(self, url):
+        self.url, self.at, self.pieces = url, 0, {}
+        with urllib.request.urlopen(urllib.request.Request(url, method='HEAD', headers={'User-Agent': 'globe-updater/1'}), timeout=30) as answer:
+            self.size = int(answer.headers['Content-Length'])
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def seek(self, to, whence=io.SEEK_SET):
+        self.at = to + {io.SEEK_SET: 0, io.SEEK_CUR: self.at, io.SEEK_END: self.size}[whence]
+        return self.at
+
+    def tell(self):
+        return self.at
+
+    def bring(self, parts):
+        """Fetch what is still missing of some parts, given as pairs of a start and a size."""
+        need = sorted({i for start, size in parts for i in range(start // self.PIECE, (start + size - 1) // self.PIECE + 1)} - self.pieces.keys())
+        runs = []
+        for i in need:
+            if runs and i - runs[-1][1] <= 2:
+                runs[-1][1] = i
+            else:
+                runs.append([i, i])
+        ask = lambda run: get(self.url, run[0] * self.PIECE, min(self.size, (run[1] + 1) * self.PIECE) - 1)
+        with concurrent.futures.ThreadPoolExecutor(16) as pool:
+            for (first, _), data in zip(runs, pool.map(ask, runs)):
+                self.pieces |= {first + i: data[i * self.PIECE:(i + 1) * self.PIECE] for i in range(-(-len(data) // self.PIECE))}
+
+    def readinto(self, buffer):
+        size = max(0, min(len(buffer), self.size - self.at))
+        if size:
+            self.bring([(self.at, size)])
+            first = self.at // self.PIECE
+            start = self.at - first * self.PIECE
+            buffer[:size] = b''.join(self.pieces[i] for i in range(first, (self.at + size - 1) // self.PIECE + 1))[start:start + size]
+            self.at += size
+        return size
+
+
+def noaa_map(field):
+    """How to read NOAA's cloud map from a file that has much more: only that field is fetched. It has the points of the
+    infrared picture. Returns the share of each that is under clouds."""
+    def read(url):
+        import h5py
+        with Distant(url) as distant, h5py.File(distant) as file:
+            parts = []
+            file[field].id.chunk_iter(lambda one: parts.append((one.byte_offset, one.size)))
+            distant.bring(parts)
+            step = file[field][:]
+        return np.float32([*STEPS, np.nan])[np.where((step >= 0) & (step < len(STEPS)), step, len(STEPS)).astype(int)]
+    return read
+
+
 # Where the files are. Each finder returns the addresses of the files of each picture between two times, by the time that it is for.
+# Those for cloud maps have one address for each.
 
 def listing(bucket, prefix):
     return re.findall('<Key>([^<>&]+)</Key>', get(f'https://{bucket}.s3.amazonaws.com/?list-type=2&prefix={prefix}').decode())
@@ -151,20 +222,31 @@ def ask_all(ask, times):
         return [one for some in pool.map(ask, times) for one in some]
 
 
-def find_goes(number):
+def find_goes(number, kind='CMIPF', name='C13'):
     bucket = f'noaa-goes{number}'
 
     def find(start, end):
-        keys = ask_all(lambda hour: listing(bucket, f'ABI-L2-CMIPF/{hour:%Y/%j/%H}/OR_ABI-L2-CMIPF-M6C13_G{number}'), every(60, start - 59 * MINUTE, end))
+        keys = ask_all(lambda hour: listing(bucket, f'ABI-L2-{kind}/{hour:%Y/%j/%H}/OR_ABI-L2-{kind}-M6{name}_G{number}'), every(60, start - 59 * MINUTE, end))
         began = lambda key: dt.datetime.strptime(re.search(r'_s(\d{11})', key)[1], '%Y%j%H%M').replace(tzinfo=dt.timezone.utc)
         return {when - when.minute % 10 * MINUTE: [f'https://{bucket}.s3.amazonaws.com/{key}'] for key, when in ((key, began(key)) for key in keys) if start <= when <= end}
     return find
+
+
+def find_goes_map(number):
+    find = find_goes(number, 'ACMF', '')
+    return lambda start, end: {when: address for when, (address,) in find(start, end).items()}
 
 
 def find_himawari(start, end):
     bucket = 'noaa-himawari9'
     ask = lambda when: [(when, sorted(listing(bucket, f'AHI-L1b-FLDK/{when:%Y/%m/%d/%H%M}/HS_H09_{when:%Y%m%d_%H%M}_B13_FLDK_R20_S')))]
     return {when: [f'https://{bucket}.s3.amazonaws.com/{key}' for key in keys] for when, keys in ask_all(ask, every(10, start, end)) if len(keys) == 10}
+
+
+def find_himawari_map(start, end):
+    bucket = 'noaa-himawari9'
+    ask = lambda when: [(when, key) for key in listing(bucket, f'AHI-L2-FLDK-Clouds/{when:%Y/%m/%d/%H%M}/AHI-CMSK')[-1:]]
+    return {when: f'https://{bucket}.s3.amazonaws.com/{key}' for when, key in ask_all(ask, every(10, start, end))}
 
 
 def find_gmgsi(start, end):
@@ -175,36 +257,75 @@ def find_gmgsi(start, end):
 
 class Satellite:
     """name: how it is called in the files. area: what it is used for, in words for the page. west, east: the same as
-    longitudes, counted eastwards. find, read: as above. gap: minutes between two of its pictures up to which the time in
-    between can be filled in, and ahead: for how many minutes after the last one its clouds can be carried on."""
+    longitudes, counted eastwards. pictures, read: how to find and read its pictures, as above, and maps, read_map: its cloud
+    maps. gap: minutes between two of its pictures up to which the time in between can be filled in, and ahead: for how many
+    minutes after the last one its clouds can be carried on."""
     slow = False  # whether waiting for its pictures takes longer than reading them
+    sure = 1  # how far to trust its cloud map where nothing looks colder than the ground, 0 to 1
+    apart = 0  # minutes between a picture and its cloud map
+    missed = 0  # cloud maps that did not arrive since the last one that did
 
-    def __init__(self, name, area, west, east, find, read, gap=45, ahead=45):
-        self.name, self.area, self.find, self.read, self.gap, self.ahead = name, area, find, read, gap, ahead
+    def __init__(self, name, area, west, east, pictures, read, maps=None, read_map=None, gap=45, ahead=45):
+        self.name, self.area, self.pictures, self.read, self.maps, self.read_map, self.gap, self.ahead = name, area, pictures, read, maps, read_map, gap, ahead
         whole = east - west >= 360
         first, last = (0, WIDTH) if whole else (int(np.floor((degree + 180) / 360 * WIDTH)) for degree in (west - SOFT / 2 - EDGE, east + SOFT / 2 + EDGE))
         self.columns = np.arange(first, last) % WIDTH  # of the map, that its picture has
         along = -180 + (np.arange(first, last) + .5) * 360 / WIDTH
         self.share = np.ones(WIDTH) if whole else np.clip((along - west) / SOFT + .5, 0, 1) * np.clip((east - along) / SOFT + .5, 0, 1)
 
+    def find(self, start, end):
+        """The pictures between two times, by time: the addresses of the files of each, and those of the two cloud maps that
+        are nearest to it. One that still waits for its own is left out, unless no new ones come."""
+        pictures, maps = self.pictures(start, end), {}
+        if self.maps and pictures:
+            try:
+                maps = self.maps(start - NEAR * MINUTE, end)
+            except Exception as error:  # the picture is there all the same
+                print(f'clouds: cloud maps of {self.name}: {error!r}', file=sys.stderr)
+        found, coming = {}, maps and end - max(maps) <= WAIT * MINUTE
+        for when, files in pictures.items():
+            near = sorted((t for t in maps if abs(t - when) <= NEAR * MINUTE), key=lambda t: (abs(t - when), t))[:2]
+            if not coming or end - when > WAIT * MINUTE or near and abs(near[0] - when) <= self.apart * MINUTE:
+                found[when] = files, [maps[t] for t in near]
+        return found
+
+    def cloudy(self, maps, shape):
+        """The first of some cloud maps that can be read, or nothing known."""
+        for address in maps:
+            if self.missed >= ENOUGH:  # do not wait for each of the others too
+                break
+            try:
+                share = self.read_map(address)
+                if share.shape != shape:
+                    raise ValueError(f'{share.shape} points, and not {shape}')
+                self.missed = 0
+                return share
+            except Exception as error:  # the next one, or the clouds that look cold
+                self.missed += 1
+                print(f'clouds: {address}: {error!r}', file=sys.stderr)
+        return np.full(shape, np.nan, np.float32)
+
     def look(self, addresses):
         """One picture, on its part of the map. Each point is the mean of what the satellite sees around it."""
         import cv2
+        files, maps = addresses
         with concurrent.futures.ThreadPoolExecutor(5) as pool:
-            warmth, place = self.read(list(pool.map(get, addresses)))
-        with np.errstate(invalid='ignore'):
-            lost = ~(warmth > COLDEST)
-        warmth = cv2.blur(np.where(lost, 0, warmth), (3, 3))
-        whole = cv2.blur(np.float32(~lost), (3, 3)) > .99
+            warmth, place = self.read(list(pool.map(get, files)))
         finer = lambda first, step, count: first + step * (np.arange(2 * count) / 2 + .25)
         lon = finer(-180 + self.columns[0] * 360 / WIDTH, 360 / WIDTH, len(self.columns))
         lat = np.degrees(np.arctan(np.sinh(finer(TOP, -2 * TOP / HEIGHT, HEIGHT))))
         with np.errstate(invalid='ignore', divide='ignore'):
             column, row = (np.float32(one) for one in place(lat[:, None], lon[None]))
         column, row = np.broadcast_to(column, (2 * HEIGHT, len(lon))).copy(), np.broadcast_to(row, (2 * HEIGHT, len(lon))).copy()
-        found, good = (cv2.remap(np.float32(one), column, row, cv2.INTER_LINEAR, borderValue=0) for one in (warmth, whole))
-        mean = lambda one: one.reshape(HEIGHT, 2, -1, 2).mean((1, 3))
-        return self.whole(np.where(mean(good) > .99, mean(found), np.nan).astype(np.float16))
+
+        def put(seen, lost):
+            seen, whole = cv2.blur(np.where(lost, 0, seen), (3, 3)), cv2.blur(np.float32(~lost), (3, 3)) > .99
+            found, good = (halve(cv2.remap(np.float32(one), column, row, cv2.INTER_LINEAR, borderValue=0)) for one in (seen, whole))
+            return np.where(good > .99, found, np.nan)
+        with np.errstate(invalid='ignore'):
+            seen = self.whole(put(warmth, ~(warmth > COLDEST)))
+        share = self.cloudy(maps, warmth.shape)
+        return both(seen, put(share, np.isnan(share)))
 
     def whole(self, warmth):
         """The picture, unless some of its own part is missing. Now and then a file has only strips of the Earth."""
@@ -216,30 +337,44 @@ class Satellite:
 
 class Meteosat(Satellite):
     """One of the European satellites. Their owner, EUMETSAT, draws their pictures on any map, in shades of grey, so they come
-    ready for this one. layer: how it is called there. over: the longitude it is above. every: minutes between two pictures. scan: minutes from the time that
-    a picture has there until the satellite looks at Europe and Asia, because it begins in the south. shades: pairs of a shade
-    and the temperature that it stands for, found by comparing with MOSAIC."""
+    ready for this one. layer, map_layer: how they and the cloud maps are called there. over: the longitude it is above. every: minutes between two
+    pictures. The cloud maps come every 15 minutes. scan: minutes from the time that a picture has there until the satellite
+    looks at Europe and Asia, because it begins in the south. shades: pairs of a shade and the temperature that it stands
+    for, found by comparing with MOSAIC."""
     slow = True
+    sure = 0  # by airport reports, most of what it calls cloudy without that being any colder than the ground is clear
 
-    def __init__(self, name, area, west, east, layer, over, every, scan, shades):
-        super().__init__(name, area, west, east, self.find_times, None)
-        self.layer, self.over, self.every, self.scan, self.shades = layer, over, every, scan * MINUTE, shades
+    def __init__(self, name, area, west, east, layer, map_layer, over, every, scan, shades):
+        super().__init__(name, area, west, east, lambda *span: {when: [self.address(layer, t, 'jpeg')] for when, t in self.times(layer, every, *span)}, None,
+                         lambda *span: {when: self.address(map_layer, t, 'gif', 2) for when, t in self.times(map_layer, 15, *span)}, self.read_colours)
+        self.over, self.scan, self.shades, self.apart = over, scan * MINUTE, shades, 0 if every == 15 else 10
 
-    def find_times(self, start, end):
-        about = fetch(f'{EUMETSAT}{self.layer.replace(":", "/")}/wms?service=WMS&version=1.3.0&request=GetCapabilities', 'text/xml', PATIENCE).decode()
+    def times(self, layer, minutes, start, end):
+        """When it looked at Europe and Asia, and the time that the picture has."""
+        about = fetch(f'{EUMETSAT}{layer.replace(":", "/")}/wms?service=WMS&version=1.3.0&request=GetCapabilities', 'text/xml', PATIENCE).decode()
         newest = dt.datetime.fromisoformat(re.search(r'<Dimension name="time"[^>]*>[^<]*/([\dT:-]+)[.\d]*Z/PT', about)[1]).replace(tzinfo=dt.timezone.utc)
-        return {when + self.scan: [self.address(when)] for when in every(self.every, start - self.scan, min(end, newest))}
+        return [(when + self.scan, when) for when in every(minutes, start - self.scan, min(end, newest))]
 
-    def address(self, when):
+    def address(self, layer, when, kind, finer=1):
         half = 20037508.342789244  # metres around half of the equator on that kind of map
         west, top = half * (self.columns[0] / WIDTH * 2 - 1), half * HEIGHT / WIDTH
         box = f'{west},{-top},{west + 2 * half * len(self.columns) / WIDTH},{top}'
-        return f'{EUMETSAT}ows?service=WMS&version=1.3.0&request=GetMap&layers={self.layer}&styles=&crs=EPSG:3857&bbox={box}&width={len(self.columns)}&height={HEIGHT}&format=image/jpeg&time={when:%Y-%m-%dT%H:%M}:00.000Z'
+        return f'{EUMETSAT}ows?service=WMS&version=1.3.0&request=GetMap&layers={layer}&styles=&crs=EPSG:3857&bbox={box}&width={len(self.columns) * finer}&height={HEIGHT * finer}&format=image/{kind}&time={when:%Y-%m-%dT%H:%M}:00.000Z'
+
+    def read_colours(self, address):
+        """A cloud map, which has blue for clear sky over water, green for that over land, and white for clouds, and for what the satellite does not see."""
+        from PIL import Image
+        colours = np.asarray(Image.open(io.BytesIO(fetch(address, 'image/gif', PATIENCE * 2 / 3))).convert('RGB'))
+        white, clear = (colours > 200).all(2), (colours.max(2) > 100) & (colours.min(2) < 60)
+        if (lost := 1 - (white | clear).mean()) > .01 or white.all():
+            raise ValueError(f'not the colours that were expected: {lost:.0%} are others')
+        return halve(np.float32(white))
 
     def look(self, addresses):
         import cv2
         from PIL import Image
-        shade = np.asarray(Image.open(io.BytesIO(fetch(addresses[0], 'image/jpeg', PATIENCE))).convert('L'))
+        (picture,), maps = addresses
+        shade = np.asarray(Image.open(io.BytesIO(fetch(picture, 'image/jpeg', PATIENCE))).convert('L'))
         if shade.shape != (HEIGHT, len(self.columns)):
             raise ValueError(f'not the size that was asked for: {shade.shape}')
         warmth = np.interp(np.arange(256), *zip(*self.shades))[shade].astype(np.float16)
@@ -248,7 +383,19 @@ class Meteosat(Satellite):
         if (lost := white[~far].mean()) > .02:  # clouds are hardly ever that cold
             raise ValueError(f'{lost:.0%} of the picture is blank')
         warmth[cv2.dilate(np.uint8(far & white), np.ones((9, 9))) > 0] = np.nan  # the satellite does not see that far
-        return self.whole(warmth)
+        return both(self.whole(warmth), np.where(far, np.nan, self.cloudy(maps, warmth.shape)))  # the cloud maps end a little further out
+
+
+def halve(seen):
+    """A picture with half as many points each way."""
+    return seen.reshape(seen.shape[0] // 2, 2, -1, 2).mean((1, 3))
+
+
+def both(warmth, share):
+    """A picture, with soft edges for the clouds of the cloud map: those would take a lot of room in a file."""
+    import cv2
+    known = np.isfinite(share)
+    return np.dstack([warmth, np.where(known, cv2.GaussianBlur(np.where(known, share, 0), (0, 0), .6), np.nan)]).astype(np.float16)
 
 
 def fetch(address, kind, patience):
@@ -278,13 +425,13 @@ def arrive(address, kind, end):
 
 SATELLITES = [
     # Anything warmer than 302 kelvin has one of the darkest shades there, so those stand for a hot desert without clouds.
-    Meteosat('meteosat', 'Europe and Africa', -37.6, 22.75, 'mtg_fd:ir105_hrfi', 0, 10, 10,
+    Meteosat('meteosat', 'Europe and Africa', -37.6, 22.75, 'mtg_fd:ir105_hrfi', 'msg_fes:clm', 0, 10, 10,
              [(0, 335), (5, 302), (10, 299.5), (20, 294.8), (40, 286.2), (100, 260.5), (160, 235), (190, 221.4), (255, 195)]),
-    Meteosat('meteosat-indian', 'the Middle East and India', 22.75, 93, 'msg_iodc:ir108', 45.5, 15, 10,
+    Meteosat('meteosat-indian', 'the Middle East and India', 22.75, 93, 'msg_iodc:ir108', 'msg_iodc:clm', 45.5, 15, 10,
              [(0, 335), (3, 302), (10, 297.5), (20, 294.5), (40, 286.5), (80, 275.5), (110, 264.2), (150, 250.1), (180, 240.8), (210, 228.6), (240, 213.1), (255, 204)]),
-    Satellite('himawari', 'East Asia and Australia', 93, 181.5, find_himawari, himawari),
-    Satellite('goes-west', 'the Pacific and the west of North America', -178.5, -106, find_goes(18), goes),
-    Satellite('goes-east', 'the Americas', -106, -37.6, find_goes(19), goes),
+    Satellite('himawari', 'East Asia and Australia', 93, 181.5, find_himawari, himawari, find_himawari_map, noaa_map('CloudMask')),
+    Satellite('goes-west', 'the Pacific and the west of North America', -178.5, -106, find_goes(18), goes, find_goes_map(18), noaa_map('ACM')),
+    Satellite('goes-east', 'the Americas', -106, -37.6, find_goes(19), goes, find_goes_map(19), noaa_map('ACM')),
 ]
 MOSAIC = Satellite('mosaic', '', -180, 180, find_gmgsi, gmgsi, gap=130, ahead=200)
 
@@ -334,23 +481,22 @@ def sources(times, when, gap, ahead):
 
 
 def view(pictures, times, when):
-    """How warm the Earth looks at that time, from the pictures of the times that sources() gave."""
+    """The picture for that time, from those of the times that sources() gave. What only one of them knows comes from that."""
     if len(times) == 1:
         return pictures[times[0]].astype(np.float32)
     one, other = (pictures[t] for t in times)
     hours = lambda span: span / (60 * MINUTE)
-    flow = follow(grey(one), grey(other), hours(times[1] - times[0]))
-    if when > times[1]:
-        return move(other, flow, hours(when - times[1]))
-    part = (when - times[0]) / (times[1] - times[0])
-    return move(one, flow, hours(when - times[0])) * (1 - part) + move(other, flow, hours(when - times[1])) * part
+    flow = follow(grey(one[..., 0]), grey(other[..., 0]), hours(times[1] - times[0]))
+    part = min(1, (when - times[0]) / (times[1] - times[0]))
+    one, other = move(one, flow, hours(when - times[0])), move(other, flow, hours(when - times[1]))
+    return np.where(np.isnan(one), other, np.where(np.isnan(other), one, np.nan_to_num(one) * (1 - part) + np.nan_to_num(other) * part))
 
 
-def join(views):
-    """One picture of the whole Earth, from the part of each satellite: pairs of a satellite and what it sees."""
+def join(parts):
+    """One field of the whole Earth, from the part of each satellite: pairs of a satellite and its field."""
     total, weight = np.zeros((HEIGHT, WIDTH), np.float32), np.zeros((HEIGHT, WIDTH), np.float32)
-    for satellite, warmth in views:
-        here = np.isfinite(warmth) * satellite.share.astype(np.float32)
-        total[:, satellite.columns] += np.nan_to_num(warmth, nan=0) * here
+    for satellite, seen in parts:
+        here = np.isfinite(seen) * satellite.share.astype(np.float32)
+        total[:, satellite.columns] += np.nan_to_num(seen, nan=0) * here
         weight[:, satellite.columns] += here
     return np.where(weight > .3, total / np.maximum(weight, .3), np.nan)
