@@ -137,7 +137,7 @@ export class Weather {
     const { layers: { air }, flying } = this, layer = this.layers[flying] ?? this.levelled ?? (air.on || this.measured ? air : null);
     if (!layer || !this.live(layer) && !(layer === air && this.measured)) return null;
     if (flying) return { options: layer.levels.map(id => ({ id, name: id || 'Any' })), level: layer.level, title: 'Height in thousands of feet', unit: 'kft' };
-    return { options: layer.levels.map(id => ({ id, name: (AIR[id] ?? LEVELS[id]).name ?? id })), level: layer.level, ...layer === air ? { title: 'What is in the air', unit: '' } : { title: 'Level of the wind and heights', unit: 'mb' } };
+    return { options: layer.levels.map(id => ({ id, name: !id && this.lowest('wind') ? 'Low' : (AIR[id] ?? LEVELS[id]).name ?? id })), level: layer.level, ...layer === air ? { title: 'What is in the air', unit: '' } : { title: 'Level of the wind and heights', unit: 'mb' } };
   }
 
   pick(level) {
@@ -172,16 +172,19 @@ export class Weather {
     return weathered && this.guessed(index?.fields.precipitation) ? `${name} does not say which, so that is worked out here from its temperature and humidity, with a little help from GFS. ` : '';
   }
 
+  /** Whether the model has a kind of field only as the mean of its lowest layer of air, and not at the height that weather stations measure at. */
+  lowest(kind) { return this.forecast.weathered && !!this.forecast.weather.index?.fields[kind]?.layer; }
+
   /** Where the temperature is from, for the menu. */
-  get warmth() {
-    const { weather: { name, index }, weathered } = this.forecast;
-    return weathered && index?.fields.temperature?.layer ? `Of the lowest layer of air in ${name}, and not that at 2 m` : '2 m above the ground';
-  }
+  get warmth() { return this.lowest('temperature') ? `Of the lowest layer of air in ${this.forecast.weather.name}, and not that at 2 m` : '2 m above the ground'; }
+
+  /** The same for the wind. */
+  get breeze() { return this.lowest(`wind${this.layers.wind.level}`) ? `Of the lowest layer of air in ${this.forecast.weather.name}, and not that at 10 m` : this.where('wind'); }
 
   /** What the menu says when the model has heights at a level but no wind. */
   get windless() {
     const { weather: { name, index }, weathered } = this.forecast, { upper } = this.layers;
-    return weathered && upper.on && index && !index.fields[`wind${upper.level}`] ? `No wind by ${name}. ` : '';
+    return weathered && upper.on && index && !index.fields[`wind${upper.level}`] ? `No wind at this level by ${name}. ` : '';
   }
 
   /** What the air layer shows, in words. */
@@ -230,6 +233,7 @@ export class Weather {
     if (wind) {
       const speeds = [0, 0], { before, after, mixed } = wind, { height, pace } = LEVELS[this.levelled.showing], ground = this.levelled.showing && forecast.pair('ground')?.after;
       const at = (lon, lat) => {
+        if (!before.covers(lat) || !after.covers(lat)) return undefined;
         if (ground && ground.at(lon, lat) > height) return null;
         for (const part of [0, 1]) speeds[part] = mixed === 1 ? after.at(lon, lat, part) : before.at(lon, lat, part) * (1 - mixed) + after.at(lon, lat, part) * mixed;
         return speeds;
@@ -354,7 +358,8 @@ export class Weather {
     }
     if (wind) {
       const speed = Math.hypot(...wind), from = COMPASS[round(Math.atan2(-wind[0], -wind[1]) / RAD / 45 + 8) % 8], where = level && height === undefined ? ` at ${level} mb` : '';
-      words.push(speed < .5 ? [`No wind${where}`, ''] : [`Wind ${round(speed * KMH)} km/h${where}`, `from the ${from} (${round(speed * KNOTS)} kt, ${round(speed * MPH)} mph)`]);
+      const low = this.forecast.shown.fields[this.windy].from.layer ? ', in the lowest layer of air in the model' : '';
+      words.push(speed < .5 ? [`No wind${where}`, ''] : [`Wind ${round(speed * KMH)} km/h${where}`, `from the ${from} (${round(speed * KNOTS)} kt, ${round(speed * MPH)} mph)${low}`]);
     }
     if (pressure !== undefined) words.push([`${round(pressure)} mb at sea level`, '']);
     if (thickness !== undefined) words.push([`Thickness ${round(thickness / 10)} dam`, `from 1000 to 500 mb (${round(thickness).toLocaleString('en')} m)`]);
