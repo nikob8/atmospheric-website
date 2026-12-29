@@ -6,18 +6,21 @@
 
 Needs no keys. The satellites take a picture every 10 or 15 minutes, which is
 there 10 to 30 minutes later. tools/satellites.py joins them into one of the
-whole Earth, which says how warm it looks from space. A cloud looks colder than
-the ground below it, so this compares the picture with the temperature of the
-ground and the sea in the GFS weather model at the same time. Without that,
-Siberia in winter would look like one big cloud. Low clouds are hardly colder
-than the ground, so those are taken for clouds only where the model has some too.
+whole Earth, which says how warm it looks from space. A high cloud looks much
+colder than the ground below it, so this compares the picture with the
+temperature of the ground and the sea in the GFS weather model at the same time.
+Without that, Siberia in winter would look like one big cloud. Low clouds are
+hardly colder than the ground, so those come from the cloud maps that NOAA and
+EUMETSAT make from all colours of light that the satellites see. Where there is
+no such map, they are taken for clouds only where the model has some too.
 
 Only pictures that are not in the folder yet are made, and those in which a
-satellite was missing that is there now. The index changes only once the files
-that it names are there, so if anything goes wrong the last ones stay.
+satellite or its cloud map was missing that is there now. The index changes only
+once the files that it names are there, so if anything goes wrong the last ones
+stay.
 
-index.json      {updated, made, west, north, south, pictures, late, before}: updated is the
-                time of the newest picture, and made when the index was written. All of the pictures go once around the Earth,
+index.json      {updated, recipe, made, west, north, south, pictures, late, before}: updated is the
+                time of the newest picture, recipe the way in which the pictures were made, and made when the index was written. All of the pictures go once around the Earth,
                 eastwards from the longitude west, and their rows are evenly spaced
                 on a Mercator map between the latitudes north and south. pictures
                 has one for every 10 minutes of the last two hours and one for every
@@ -27,9 +30,11 @@ index.json      {updated, made, west, north, south, pictures, late, before}: upd
                     flow        and of the one that says how its clouds move
                     reach       what that is counted in, as below
                     late        if some satellite's picture was not there yet: which,
-                                the time of the last one, and whether that is its
-                                own or from the mosaic that stands in for it. There
-                                the clouds are carried on, and it is made again later
+                                the time of the last one, whether that is its own or
+                                from the mosaic that stands in for it, and whether it
+                                has a cloud map. There the clouds are carried on, and
+                                it is made again later, as it is if only the map is
+                                missing
                 late lists the areas where the newest picture goes back to one of
                 much earlier, each with the time of that. before has the files that
                 were in the index before this one, for pages that still have that.
@@ -64,13 +69,16 @@ RECENT, OLDER = 120, 300  # minutes back from the newest picture: with one every
 BEFORE = 20  # minutes, over which the movement is found
 BACK = 240  # minutes to look for pictures in, so that there are two of MOSAIC, which come late
 LATE = 45  # minutes. From then on the page says that an area is behind
-QUALITY = 50
+QUALITY = 40
 FLOW = WIDTH // 12, HEIGHT // 12  # to write the movement down in
 FADE = 62, 70  # degrees from the equator where the clouds start to fade, and where they are gone
 GROUND, LAND, ICE, SKY = 'TMP:surface', 'LAND:surface', 'ICEC:surface', 'TCDC:entire atmosphere'
-LOW = .6  # how much cloud a low one is at most, when it is not colder than that
+LOW, LEAST = .65, .35  # how much cloud a low one is, and one that looks no colder than the ground
+RECIPE = 2  # to be raised when clouds are found in another way, so that all pictures are made again and look the same
+MARGIN = 12  # points, from the edge of a cloud map to where only that counts
 AT_ONCE = 4  # pictures, so that not too much is in memory
 ENOUGH_TIME = 150  # seconds, after which no more pictures are begun
+MOST_TIME = 220  # and in which the next ones must be done too, if they take as long as the slowest before
 ENOUGH = 3  # pictures of a satellite that did not arrive, and none that did, until it is taken to be out of order
 HOUR = 60 * MINUTE
 EYES = {eye.name: eye for eye in (*SATELLITES, MOSAIC)}
@@ -99,17 +107,22 @@ def ground(when):
     raise ValueError('no ground temperature')
 
 
-def cover(warmth, temperature, solid, likely):
-    """How much cloud, 0 to 1. Even a clear sky looks a few degrees colder than the ground, because of the
-    moisture in the air, and more so over land, where the model knows the temperature less well, most of
-    all where the sun bakes it. Where clouds are likely, half of that is enough for a low one."""
-    below, land = at(temperature), np.clip(at(solid), 0, 1)
-    doubt, chance = 6 + land * (3 + .4 * np.clip(below - 300, 0, None)), np.clip(at(likely), 0, 1)
-    beyond = lambda doubt: np.clip(np.nan_to_num(below - warmth - doubt, nan=0), 0, None)
+def cover(seen, below, land, chance, sure):
+    """How much cloud, 0 to 1, in the picture of one satellite, or NaN where it saw nothing. Even a clear sky looks a few
+    degrees colder than the ground, because of the moisture in the air, and more so over land, where the
+    model knows the temperature less well, most of all where the sun bakes it. What is colder than that is
+    a high cloud. A low one is where the cloud map has it, and the colder, the more. Without a map, half of
+    that is enough for one where clouds are likely."""
+    import cv2
+    warmth, share = seen[..., 0], seen[..., 1]
+    doubt, mapped = 6 + land * (3 + .4 * np.clip(below - 300, 0, None)), np.isfinite(share)
+    beyond = lambda doubt: np.clip(below - warmth - doubt, 0, None)
     much = lambda colder, soft: 1 - np.exp(-colder ** 2 / (soft * (colder + 6)))
-    amount = 1 - (1 - much(beyond(doubt), 28)) * (1 - LOW * chance * much(beyond(doubt * (1 - chance / 2)), 6))
-    t = np.clip((np.abs(LAT) - FADE[0]) / (FADE[1] - FADE[0]), 0, 1)
-    return amount * (1 - t * t * (3 - 2 * t))[:, None]
+    guessed = LOW * chance * much(beyond(doubt * (1 - chance / 2)), 6)
+    least = LEAST * sure
+    low = np.nan_to_num(share, nan=0) * (least + (LOW - least) * np.minimum(beyond(0) / doubt, 1))
+    trust = np.clip(2 * cv2.GaussianBlur(np.float32(mapped), (0, 0), MARGIN / 2) - 1, 0, 1) * mapped
+    return 1 - (1 - much(beyond(doubt), 28)) * (1 - low * trust - guessed * (1 - trust))
 
 
 def webp(image, **how):
@@ -133,33 +146,37 @@ def plan(when, times):
     return parts
 
 
-def late(when, parts):
-    """The satellites that have no picture of their own for that time or later in that, with the time of the last one that it is made from, and of what."""
-    return {name: [f'{from_[-1]:%Y-%m-%dT%H:%MZ}', eye] for name, (eye, from_) in parts.items() if from_[-1] < when or eye != name}
+def late(when, parts, mapped):
+    """The satellites that have no picture of their own for that time or later in that, or no cloud map for it: the time of the last
+    one that it is made from, of what that is, and whether there is a map for any. mapped says so for a satellite and a time."""
+    behind = {name: [f'{from_[-1]:%Y-%m-%dT%H:%MZ}', eye, any(mapped(eye, t) for t in from_)] for name, (eye, from_) in parts.items()}
+    return {name: one for name, one in behind.items() if parts[name][1][-1] < when or one[1:] != [name, True]}
 
 
 def better(one, other):
     """Whether a picture gains from being made again, by its late from now and the one from before. Not if any satellite has less than it had, which is out of order for now."""
-    rank = lambda late, name: (late[name][1] == name, late[name][0]) if name in late else (True, 'whole')
+    rank = lambda late, name: (late[name][1] == name, late[name][2], late[name][0]) if name in late else (True, True, 'whole')
     gains = [(rank(one, name), rank(other, name)) for name in one.keys() | other.keys()]
     return any(new > old for new, old in gains) and all(new >= old for new, old in gains)
 
 
 def make(when, parts, views, grounds):
     """How much cloud there is at that time, in grey."""
+    hour = when.replace(minute=0)
+    part = (when - hour) / HOUR
+    fields = grounds[hour] if not part else [a * (1 - part) + b * part for a, b in zip(grounds[hour], grounds[hour + HOUR])]
+    below, land, chance = at(fields[0]), np.clip(at(fields[1]), 0, 1), np.clip(at(fields[2]), 0, 1)
     seen = []
     for one in SATELLITES:
         eye, from_ = parts[one.name]
         pictures = {t: views[eye, t] if eye == one.name else views[eye, t][:, one.columns] for t in from_}
-        seen.append((one, satellites.view(pictures, from_, when)))
-    warmth = satellites.join(seen)
-    lost = np.isnan(warmth[np.abs(LAT) < 60]).mean()
+        seen.append((one, cover(satellites.view(pictures, from_, when), *(field[:, one.columns] for field in (below, land, chance)), one.sure)))
+    whole = satellites.join(seen)
+    lost = np.isnan(whole[np.abs(LAT) < 60]).mean()
     if lost > .02:
         raise ValueError(f'{lost:.0%} of the picture is missing')
-    hour = when.replace(minute=0)
-    part = (when - hour) / HOUR
-    fields = grounds[hour] if not part else [a * (1 - part) + b * part for a, b in zip(grounds[hour], grounds[hour + HOUR])]
-    return np.uint8(np.rint(cover(warmth, *fields) * 255))
+    t = np.clip((np.abs(LAT) - FADE[0]) / (FADE[1] - FADE[0]), 0, 1)
+    return np.uint8(np.rint(np.nan_to_num(whole, nan=0) * (1 - t * t * (3 - 2 * t))[:, None] * 255))
 
 
 def write(when, amount, earlier, folder):
@@ -177,13 +194,13 @@ def write(when, amount, earlier, folder):
 
 
 def held(folder):
-    """The index that is there, without pictures of which a file is missing."""
+    """What the index that is there says about each picture, without those of which a file is missing, or that were made in another way. And the names of the files of all of them."""
     try:
         index = json.loads((folder / 'index.json').read_text(encoding='utf-8'))
-        index['pictures'] = [one for one in index['pictures'] if all((folder / one[k]).is_file() for k in ('picture', 'flow'))]
-        return index
+        pictures = [one for one in index['pictures'] if all((folder / one[k]).is_file() for k in ('picture', 'flow'))]
+        return {moment(one['time']): one for one in pictures if index.get('recipe') == RECIPE}, {one[k] for one in pictures for k in ('picture', 'flow')}
     except (OSError, ValueError, KeyError, TypeError):
-        return {'pictures': []}
+        return {}, set()
 
 
 def moment(text):
@@ -222,7 +239,7 @@ class Work:
     """Makes the pictures. It keeps what is needed again."""
 
     def __init__(self, folder, there, pool, waiting):
-        self.folder, self.there, self.pool, self.waiting, self.views, self.grounds, self.amounts, self.plans = folder, there, pool, waiting, {}, {}, {}, {}
+        self.folder, self.there, self.pool, self.waiting, self.views, self.mapped, self.grounds, self.amounts, self.plans = folder, there, pool, waiting, {}, {}, {}, {}, {}
         self.failed = collections.Counter()
 
     def each(self, jobs):
@@ -248,6 +265,7 @@ class Work:
             pool = lambda name: self.waiting if EYES[name].slow else self.pool
             got = dict(self.each({(name, t): pool(name).submit(look, name, self.there[name][t]) for name, t in sorted(need)}))
             self.views |= got
+            self.mapped |= {(eye, t): bool(np.isfinite(view[::9, ::9, 1]).any()) for (eye, t), view in got.items()}
             for eye, t in need - got.keys():
                 del self.there[eye][t]
                 self.failed[eye] += 1
@@ -276,7 +294,7 @@ class Work:
         jobs = {when: self.pool.submit(write, when, *pair, self.folder) for when, pair in pairs.items() if all(one is not None for one in pair)}
         done = {}
         for when, entry in self.each(jobs):
-            behind = late(when, self.plans[when])
+            behind = late(when, self.plans[when], lambda *view: self.mapped[view])
             done[when] = entry | ({'late': behind} if behind else {})
         return done
 
@@ -284,10 +302,9 @@ class Work:
 def main(folder):
     began, folder = time.monotonic(), pathlib.Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    now, old = dt.datetime.now(UTC), held(folder)
+    now, (have, files) = dt.datetime.now(UTC), held(folder)
     there = find(now - BACK * MINUTE, now)
     last = max((t - t.minute % 10 * MINUTE for one in SATELLITES for t in there[one.name]), default=None)
-    have = {moment(one['time']): one for one in old['pictures']}
     if last is None or have and last < max(have):
         return keep(have, now)
     todo = []
@@ -295,7 +312,7 @@ def main(folder):
         one = have.get(when)
         if one and 'late' in one:  # it can be made better once there is more
             try:
-                one = None if better(late(when, plan(when, there)), one['late']) else one
+                one = None if better(late(when, plan(when, there), lambda eye, t: bool(there[eye][t][1])), one['late']) else one
             except ValueError:
                 pass
         if not one:
@@ -306,10 +323,12 @@ def main(folder):
     earliest = min(todo) - (BEFORE + MOSAIC.gap) * MINUTE
     if earliest < now - BACK * MINUTE:
         there |= find(earliest, now, [name for name, times in there.items() if times])  # one that does not answer would not now either
-    files = {one[k] for one in old['pictures'] for k in ('picture', 'flow')}
     with concurrent.futures.ProcessPoolExecutor() as pool, concurrent.futures.ThreadPoolExecutor(8) as waiting:  # eight is what EUMETSAT allows
+        begun = []  # when each step was begun, in seconds
         for i in range(0, len(todo), AT_ONCE):  # the newest first, and the index after each step
-            if i and time.monotonic() - began > ENOUGH_TIME:
+            begun.append(time.monotonic() - began)
+            slowest = max((b - a for a, b in zip(begun, begun[1:])), default=0)
+            if i and (begun[-1] > ENOUGH_TIME or begun[-1] + slowest > MOST_TIME):
                 print(f'clouds: no time for {len(todo) - i} more pictures, which are left for the next run')
                 break
             work = work if i else Work(folder, there, pool, waiting)
@@ -341,10 +360,10 @@ def save(folder, have, files):
         return
     pictures = [have[when] for when in sorted(wanted(max(have))) if when in have]
     newest, areas = pictures[-1], {one.name: one.area for one in SATELLITES}
-    behind = [[areas[name], time] for name, (time, _) in newest.get('late', {}).items() if moment(newest['time']) - moment(time) >= LATE * MINUTE]
+    behind = [[areas[name], time] for name, (time, *_) in newest.get('late', {}).items() if moment(newest['time']) - moment(time) >= LATE * MINUTE]
     named = {one[k] for one in pictures for k in ('picture', 'flow')}
     top = round(float(LAT_TOP), 4)
-    index = {'updated': newest['time'], 'made': f'{dt.datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}', 'west': -180, 'north': top, 'south': -top, 'pictures': pictures, 'late': behind, 'before': sorted(files - named)}
+    index = {'updated': newest['time'], 'recipe': RECIPE, 'made': f'{dt.datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}', 'west': -180, 'north': top, 'south': -top, 'pictures': pictures, 'late': behind, 'before': sorted(files - named)}
     making = folder / 'index.making'
     making.write_text(json.dumps(index, separators=(',', ':')), encoding='utf-8')
     making.replace(folder / 'index.json')
