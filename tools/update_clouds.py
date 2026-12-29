@@ -11,8 +11,9 @@ colder than the ground below it, so this compares the picture with the
 temperature of the ground and the sea in the GFS weather model at the same time.
 Without that, Siberia in winter would look like one big cloud. Low clouds are
 hardly colder than the ground, so those come from the cloud maps that NOAA and
-EUMETSAT make from all colours of light that the satellites see. Where there is
-no such map, they are taken for clouds only where the model has some too.
+EUMETSAT make from all colours of light that the satellites see. When the sun is
+low, those miss some too, most of all over snow. So on land, by night and while
+the sun is low, there are also low clouds where the weather model has many.
 
 Only pictures that are not in the folder yet are made, and those in which a
 satellite or its cloud map was missing that is there now. The index changes only
@@ -71,10 +72,11 @@ BACK = 240  # minutes to look for pictures in, so that there are two of MOSAIC, 
 LATE = 45  # minutes. From then on the page says that an area is behind
 QUALITY = 40
 FLOW = WIDTH // 12, HEIGHT // 12  # to write the movement down in
+DAY = 20, 30  # degrees above the horizon, where the sun is high enough to believe a cloud map that shows no clouds on land: not yet, and fully
 FADE = 62, 70  # degrees from the equator where the clouds start to fade, and where they are gone
-GROUND, LAND, ICE, SKY = 'TMP:surface', 'LAND:surface', 'ICEC:surface', 'TCDC:entire atmosphere'
+GROUND, LAND, ICE, SKY = 'TMP:surface', 'LAND:surface', 'ICEC:surface', 'LCDC:low cloud layer'
 LOW, LEAST = .65, .35  # how much cloud a low one is, and one that looks no colder than the ground
-RECIPE = 2  # to be raised when clouds are found in another way, so that all pictures are made again and look the same
+RECIPE = 3  # to be raised when clouds are found in another way, so that all pictures are made again and look the same
 MARGIN = 12  # points, from the edge of a cloud map to where only that counts
 AT_ONCE = 4  # pictures, so that not too much is in memory
 ENOUGH_TIME = 150  # seconds, after which no more pictures are begun
@@ -95,34 +97,42 @@ def at(field):
 
 def ground(when):
     """The temperature of the ground and the sea at that hour, how much of each place is land or ice, and how
-    likely clouds are there, 0 to 1, by the model."""
+    much of the sky around it is under low clouds, 0 to 1, by the model."""
     for source in SOURCES:
         try:
             run = newest(source, when)
             found = messages(source + FILE.format(run, round((when - run) / HOUR)), [GROUND, LAND, ICE, SKY])
             fields = {name: read(message, when) for name, message in found.items()}
-            return fields[GROUND], fields[LAND] + fields[ICE], blur(fields[SKY] / 100, 3) ** 2  # smooth, since the model has them a little beside
+            return fields[GROUND], fields[LAND] + fields[ICE], blur(fields[SKY] / 100, 3)  # smooth, since the model has them a little beside
         except Exception as error:  # whatever went wrong, there is another copy
             print(f'clouds: {source}: {error!r}', file=sys.stderr)
     raise ValueError('no ground temperature')
 
 
-def cover(seen, below, land, chance, sure):
+def sun(when):
+    """How many degrees above the horizon the sun is at the points of the picture, to within a few."""
+    tilt, lat = np.radians(-23.44 * np.cos(2 * np.pi * (when.timetuple().tm_yday + 10) / 365.25)), np.radians(LAT)[:, None]
+    around = np.radians(LON + 15 * (when.hour + when.minute / 60 - 12))
+    return np.degrees(np.arcsin(np.sin(lat) * np.sin(tilt) + np.cos(lat) * np.cos(tilt) * np.cos(around)))
+
+
+def cover(seen, below, land, likely, unsure, sure):
     """How much cloud, 0 to 1, in the picture of one satellite, or NaN where it saw nothing. Even a clear sky looks a few
     degrees colder than the ground, because of the moisture in the air, and more so over land, where the
     model knows the temperature less well, most of all where the sun bakes it. What is colder than that is
-    a high cloud. A low one is where the cloud map has it, and the colder, the more. Without a map, half of
-    that is enough for one where clouds are likely."""
+    a high cloud. A low one is where the cloud map has it, and the colder, the more. Without a map, or as
+    far as it is unsure that there are none, a low one is also where the model has many: on more than 60%
+    of the sky, or 35% if it looks 10 degrees colder than the ground. That comes from airport reports."""
     import cv2
     warmth, share = seen[..., 0], seen[..., 1]
     doubt, mapped = 6 + land * (3 + .4 * np.clip(below - 300, 0, None)), np.isfinite(share)
     beyond = lambda doubt: np.clip(below - warmth - doubt, 0, None)
     much = lambda colder, soft: 1 - np.exp(-colder ** 2 / (soft * (colder + 6)))
-    guessed = LOW * chance * much(beyond(doubt * (1 - chance / 2)), 6)
     least = LEAST * sure
-    low = np.nan_to_num(share, nan=0) * (least + (LOW - least) * np.minimum(beyond(0) / doubt, 1))
+    known = np.nan_to_num(share, nan=0) * (least + (LOW - least) * np.minimum(beyond(0) / doubt, 1))
     trust = np.clip(2 * cv2.GaussianBlur(np.float32(mapped), (0, 0), MARGIN / 2) - 1, 0, 1) * mapped
-    return 1 - (1 - much(beyond(doubt), 28)) * (1 - low * trust - guessed * (1 - trust))
+    guessed = LOW * np.clip(5 * likely + np.clip(below - warmth, -10, 10) / 8 - 3, 0, 1)
+    return 1 - (1 - much(beyond(doubt), 28)) * (1 - np.maximum(known * trust, guessed * (1 - trust * (1 - unsure))))
 
 
 def webp(image, **how):
@@ -165,12 +175,13 @@ def make(when, parts, views, grounds):
     hour = when.replace(minute=0)
     part = (when - hour) / HOUR
     fields = grounds[hour] if not part else [a * (1 - part) + b * part for a, b in zip(grounds[hour], grounds[hour + HOUR])]
-    below, land, chance = at(fields[0]), np.clip(at(fields[1]), 0, 1), np.clip(at(fields[2]), 0, 1)
+    below, land, likely = at(fields[0]), np.clip(at(fields[1]), 0, 1), at(fields[2])
+    unsure = np.float32(land * np.clip((DAY[1] - sun(when)) / (DAY[1] - DAY[0]), 0, 1))
     seen = []
     for one in SATELLITES:
         eye, from_ = parts[one.name]
         pictures = {t: views[eye, t] if eye == one.name else views[eye, t][:, one.columns] for t in from_}
-        seen.append((one, cover(satellites.view(pictures, from_, when), *(field[:, one.columns] for field in (below, land, chance)), one.sure)))
+        seen.append((one, cover(satellites.view(pictures, from_, when), *(field[:, one.columns] for field in (below, land, likely, unsure)), one.sure)))
     whole = satellites.join(seen)
     lost = np.isnan(whole[np.abs(LAT) < 60]).mean()
     if lost > .02:
