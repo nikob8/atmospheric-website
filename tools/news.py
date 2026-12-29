@@ -31,7 +31,8 @@ SOURCES = 'https://data.gdeltproject.org/gdeltv2/', 'https://storage.googleapis.
 SORTS = {'english': '', 'translated': '.translation'}  # the lists that there are, with a part of their names
 EVERY = dt.timedelta(minutes=15)
 LONGEST = 200  # letters in the name of a place
-LARGEST = 200_000_000  # bytes to read of a list, which has up to 40 million, so that a broken or harmful file cannot fill the memory
+LARGEST = 100_000_000  # bytes to read of a list, which has up to 40 million
+LINE = 5_000_000  # and of one article in it
 BACK = dt.timedelta(hours=12)  # do not read lists older than this
 TIME = 75  # seconds for all of the lists. What is left waits for the next run
 KEEP = dt.timedelta(hours=36)
@@ -224,18 +225,19 @@ def stories(data):
     """The articles of one list that are about unusual weather."""
     archive = zipfile.ZipFile(io.BytesIO(data))
     found = []
-    with archive.open(archive.namelist()[0]) as file:
-        text = file.read(LARGEST + 1)
-    if len(text) > LARGEST:
-        raise zipfile.BadZipFile(f'more than {LARGEST} bytes')
-    for line in text.decode('utf-8', 'replace').split('\n'):
-        row = line.split('\t')
-        if len(row) < 27:
-            continue
-        title = re.search(r'<PAGE_TITLE>(.*?)</PAGE_TITLE>', row[26])
-        one = story(html.unescape(title[1]) if title else '', row[1], row[4], row[7], row[10], not row[25])
-        if one:
-            found.append(one)
+    size = 0
+    with io.BufferedReader(archive.open(archive.namelist()[0])) as file:  # line by line, because all lines at once take many times the memory
+        while line := file.readline(LINE):
+            size += len(line)
+            if size > LARGEST or len(line) == LINE:
+                raise zipfile.BadZipFile(f'more than {LARGEST} bytes, or a line of more than {LINE}')
+            row = line.decode('utf-8', 'replace').rstrip('\n').split('\t')
+            if len(row) < 27:
+                continue
+            title = re.search(r'<PAGE_TITLE>(.*?)</PAGE_TITLE>', row[26])
+            one = story(html.unescape(title[1]) if title else '', row[1], row[4], row[7], row[10], not row[25])
+            if one:
+                found.append(one)
     return found
 
 
@@ -260,6 +262,8 @@ def ask(url):
                 data = answer.read(LARGEST + 1)
             if len(data) > LARGEST:
                 raise ValueError(f'more than {LARGEST} bytes from {url}')
+            if answer.length:  # what is still to come
+                raise http.client.IncompleteRead(data, answer.length)
             return data
         except (OSError, http.client.HTTPException) as error:  # the second is a download cut short
             if last or isinstance(error, urllib.error.HTTPError) and error.code == 404:

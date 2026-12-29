@@ -981,6 +981,7 @@ nhk.or.jp
 nikkei.com
 okinawatimes.co.jp
 yomiuri.co.jp
+-komachi.yomiuri.co.jp
 
 # KE
 businessdailyafrica.com

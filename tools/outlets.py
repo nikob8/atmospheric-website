@@ -7,6 +7,7 @@ those where URLhaus of abuse.ch has found malware that is still there. Neither n
 """
 import concurrent.futures
 import datetime as dt
+import email.utils
 import hashlib
 import json
 import pathlib
@@ -22,10 +23,13 @@ LINK = re.compile(r"https://([a-z0-9-]+(?:\.[a-z0-9-]+)+)(/[\w.~!$&'()*+,;=:@%/?
 LONGEST = 1000  # letters in an address
 # Where newspapers have what readers and advertisers write: names in the address of the site, and folders. Anybody could get a headline in there.
 READERS = {'blog', 'blogs', 'forum', 'forums', 'foro', 'foros', 'community', 'comunidad', 'homepage', 'members', 'users', 'branded', 'sponsored', 'patrocinados', 'promociones', 'oferplan'}
-ADVERTS = re.compile(
-    r'/(?:press[-_]?releases?[^/]*|pressemitteilung(?:en)?|comunicados?[^/]*|(?:globe-?|business-?|pr-?|tmt-?)(?:news-?)?wires?|sponsor(?:ed|izzato)?(?:-[^/]*)?|promoted|partner-?content|'
-    r'brand(?:ed|hub|story|stories|studio|channel|voice|rap)?-?(?:content|stories)?|especial-?publicitario|informe-publicitario|publir?reportaj?g?es?|publicidad|publicidade|advertorials?|advertising|'
-    r'foros?|forums?|blogs?|blogs-[^/]*|toi-blogs|users|usuarios)/', re.I)
+ADVERTS = re.compile(  # always whole folders, because on many sites the headline is a folder too. _ counts as - here
+    r'/(?:(?:ani-)?press-?releases?[^/]*|company-releases|contributor-content|immediapress|pressemitteilung(?:en)?|comunicados?[^/]*|(?:globe-?|business-?|pr-?|tmt-?)(?:news-?)?wires?|'
+    r'sponsor(?:ed|izzato)?(?:-[^/]*)?|promoted|promotions?|promocionales|partner-?content|unsere-partner|patrocinados?|genesis|content-?factory|mas-contenido|'
+    r'brand(?:ed|hub|story|stories|studio|channel|voice|rap)?-?(?:content|stories)?|brands|brand-(?:connect|post|strategy|studio)|branding-voice|brandavestudios|'
+    r'contenu-(?:publicitaire|sponsorise)|contenido-?(?:patrocinado|promocionado)|conteudo-(?:de-marca|patrocinado)|messaggio-promozionale|informacion-comercial|'
+    r'(?:especial|espacio|informe)-?publicitario|publir?reportaj?g?es?|publicidad|publicidade|advertorials?(?:-[^/]*)?|advertising|'
+    r'foros?|foro-de-lectores|forums?|forum-dos-leitores|blogs?|blogs-[^/]*|toi-blogs|readers-?blog|u-?report|participacion|segnalazioni|community-(?:bulletins|calendar)|users|usuarios)/', re.I)
 
 RESOLVER = 'https://security.cloudflare-dns.com/dns-query?type=A&name='
 NOWHERE = '0.0.0.0'  # its answer for a site that is not safe
@@ -64,7 +68,7 @@ def article(address):
     """The address of an article as the page may use it, and the site of the list that it is on, or None twice. Always by the address itself, whatever
     anyone says it is."""
     address = link(address)
-    site = address and not ADVERTS.search(address) and outlet(host(address))
+    site = address and not ADVERTS.search(address.replace('_', '-')) and outlet(host(address))
     return (address, site) if site else (None, None)
 
 
@@ -84,12 +88,32 @@ def ask(address, until, accept='*/*'):
             data += part
             if len(data) > LARGEST or time.monotonic() > until:
                 raise ValueError(f'too long, or too slow: {len(data)} bytes so far')
+        if answer.length:
+            raise ValueError(f'cut short: {answer.length} bytes are missing')
     return data.decode('utf-8', 'replace')
 
 
-def infected(until):
+def written(text):
+    """When a list was made, by the lines at its top, or None if they do not say it in a way that this knows."""
+    found = re.search(r'^[!#]\s*(?:Updated|Last modified):\s*(.+?)\s*$', text[:5000], re.M | re.I)
+    for parse in (dt.datetime.fromisoformat, email.utils.parsedate_to_datetime):
+        try:
+            when = parse(found[1])
+            return when if when.tzinfo else when.replace(tzinfo=dt.UTC)
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+def infected(until, now):
     """The sites of the list where malware was found, on any of their hosts."""
-    hosts = re.findall(r'^\|\|([a-z0-9.-]+)(?=[/^:$?]|$)', ask(INFECTED, until), re.M)
+    text = ask(INFECTED, until)
+    when = written(text)
+    if when is None:
+        print('the list of infected sites does not say when it is from')
+    elif now - when > TRUST:  # whoever makes it has stopped
+        raise ValueError(f'the list of infected sites is from {when}')
+    hosts = re.findall(r'^\|\|([a-z0-9.-]+)(?=[/^:$?]|$)', text, re.M)
     if len(hosts) < 50:  # or an error page would make everything look clean
         raise ValueError(f'only {len(hosts)} sites in the list of infected ones')
     return sorted({site for site in map(outlet, hosts) if site})
@@ -109,7 +133,7 @@ def blocked(name, until):
 class Checks:
     """What is known about the safety of the sites. known: what this remembers until the next time, which is changed: hosts has for
     each host when it was last asked about and whether it was safe, infected the sites that the list last had, listed when that was,
-    resolved when the resolver last answered, and since when this was first asked."""
+    edition of which news sites it was asked about, resolved when the resolver last answered, and since when this was first asked."""
 
     def __init__(self, known, now):
         self.known, self.now, self.asked = known, now, set()
@@ -124,22 +148,26 @@ class Checks:
     def age(self, when):
         return self.now - dt.datetime.fromisoformat(when)
 
+    def listed(self, time):
+        """Whether the list of infected sites was read not longer ago than that, and for the news sites that there are now."""
+        return self.known.get('edition') == EDITION and 'listed' in self.known and self.age(self.known['listed']) <= time
+
     def look(self, addresses):
         """Ask about the hosts of some addresses, unless that was done a short time ago, or in vain in this run. Whatever goes wrong with that, the rest goes on."""
         known, stamp, hosts, until = self.known, self.now.isoformat(timespec='seconds'), self.known['hosts'], time.monotonic() + TIME
         names = [name for name in sorted(set(map(host, addresses))) if name not in hosts or self.age(hosts[name][0]) > AGAIN]
-        if 'listed' not in known or self.age(known['listed']) > AGAIN:
+        if not self.listed(AGAIN):
             names.insert(0, INFECTED)
         names = [name for name in names if name not in self.asked]
         self.asked.update(names)
         pool, wrong = concurrent.futures.ThreadPoolExecutor(8), []
-        answers = {pool.submit(infected, until) if name == INFECTED else pool.submit(blocked, name, until): name for name in names}
+        answers = {pool.submit(infected, until, self.now) if name == INFECTED else pool.submit(blocked, name, until): name for name in names}
         try:
             for answer in concurrent.futures.as_completed(answers, TIME):
                 name = answers[answer]
                 try:
                     if name == INFECTED:
-                        known['infected'], known['listed'] = answer.result(), stamp
+                        known['infected'], known['listed'], known['edition'] = answer.result(), stamp, EDITION
                     else:
                         hosts[name], known['resolved'] = [stamp, not answer.result()], stamp
                 except Exception as error:
@@ -157,7 +185,7 @@ class Checks:
 
     def fine(self, address):
         """Whether both lists were asked about an address not long ago, and neither has it."""
-        return not self.bad(address) and host(address) in self.known['hosts'] and 'listed' in self.known and self.age(self.known['listed']) <= TRUST
+        return not self.bad(address) and host(address) in self.known['hosts'] and self.listed(TRUST)
 
     def late(self):
         """Whether one of the two has not answered for a day."""

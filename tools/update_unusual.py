@@ -769,7 +769,6 @@ def main(folder):
 
     if work.get('outlets') != outlets.EDITION:  # another list of news sites, so the days that are over have to be read again
         work['outlets'] = outlets.EDITION
-        work.get('checks', {}).pop('listed', None)
         for there in work['past'].values():
             there.pop('news', None)
     # The work file comes from the public site, so what is in it has to pass again each time.
