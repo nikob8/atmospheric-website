@@ -184,7 +184,7 @@ export class Weather {
   /** What the menu says when the model has heights at a level but no wind. */
   get windless() {
     const { weather: { name, index }, weathered } = this.forecast, { upper } = this.layers;
-    return weathered && upper.on && index && !index.fields[`wind${upper.level}`] ? `No wind by ${name}. ` : '';
+    return weathered && upper.on && index && !index.fields[`wind${upper.level}`] ? `No wind at this level by ${name}. ` : '';
   }
 
   /** What the air layer shows, in words. */

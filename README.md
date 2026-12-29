@@ -81,7 +81,7 @@ blocks whoever asks more than 120 times a minute. NOAA also has files called `ai
 
 The NGM is the [Nested Grid Model](https://github.com/nikob8/NGM_Rebirth), which the US weather service ran from 1985 into the 2000s, written anew. It runs in its
 own repository, on GitHub too: every three hours, from what GFS has for that time, and it puts a chart for every hour of two days
-[on its page](https://nikob8.github.io/NGM_Rebirth/). The job looks there for a new run each time, downloads its charts, 21 MB, and puts them on the grid of GFS, 16 MB, which takes
+[on its page](https://nikob8.github.io/NGM_Rebirth/). The job looks there for a new run each time, downloads its charts, 24 MB, and puts them on the grid of GFS, 16 MB, which takes
 half a minute. The model is still being worked on, and nothing has to be done here for that: a new version of it shows from its next run on, also when its grids or its
 number of hours change. A new field needs a line in `tools/update_ngm.py`. If its charts are ever packed in another way, or a field that the globe shows is gone, the
 site keeps the last run, and the job goes on with a warning. `read()` in that file is what to change then.

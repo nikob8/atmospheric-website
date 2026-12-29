@@ -87,9 +87,9 @@ export class Timebar {
     if (models) this.choose($('models-row'), models.options, models.picked, id => this.weather.forecast.pick(id));
   }
 
-  /** Fill a picker. Its buttons stay the same ones while the choice does, to keep keyboard focus. */
+  /** Fill a picker. Its buttons stay the same ones while the choice does, and new ones take over the keyboard focus. */
   choose(row, options, picked, pick, unit) {
-    const offered = JSON.stringify([options, unit]);
+    const offered = JSON.stringify([options, unit]), held = row.contains(document.activeElement);
     if (offered !== row.offered) {
       row.offered = offered;
       row.replaceChildren(...options.map(({ id, name, missing = '' }) => {
@@ -100,5 +100,6 @@ export class Timebar {
       }), ...unit ? [make('span', unit)] : []);
     }
     for (const radio of row.querySelectorAll('input')) radio.checked = radio.value === picked;
+    if (held && !row.contains(document.activeElement)) row.querySelector(':checked')?.focus();
   }
 }

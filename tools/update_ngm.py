@@ -8,7 +8,7 @@ for the globe.
 Needs no keys, but the forecast of GFS that update_weather.py keeps in the folder beside it, for the height of the ground.
 The NGM runs in its own repository every three hours, by whatever its program is by then, and puts a chart for every hour of
 two days on its page. So a new version of it shows here from its next run on, by itself. Its grids and hours are read from what
-comes with each run, and may change. Does nothing when the folder already has the newest run. A new one is 21 MB to download,
+comes with each run, and may change. Does nothing when the folder already has the newest run. A new one is 24 MB to download,
 in 50 files, and 16 MB once shrunk.
 
 The folder is like the one that update_weather.py makes, and its maps are on the same grid and treated in the same way, so that
