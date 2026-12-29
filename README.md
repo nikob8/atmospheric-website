@@ -3,7 +3,7 @@
 An interactive black Earth with the clouds of the past five hours as satellites see them, the rain and snow that
 radars saw in the past two hours, city lights at night, live cyclones, fires, weather stations, and US weather warnings and
 watches, red circles where the weather, fires or the air are [extreme for the place](#how-unusual-events-are-found), a
-five-day weather forecast, also [as the airports would report it](#how-the-forecast-for-the-stations-is-made), and forecasts of dust, smoke and air quality, with [what is measured on the ground](#how-measured-air-quality-is-compared-with-the-model) to compare, and of [turbulence and icing](#how-turbulence-and-icing-are-worked-out) for aircraft, with what pilots report. Cities and US counties appear as you zoom in.
+five-day weather forecast, with [the air above any place](#how-the-skew-ts-are-made) as a skew-T when you click there, also [as the airports would report it](#how-the-forecast-for-the-stations-is-made), and forecasts of dust, smoke and air quality, with [what is measured on the ground](#how-measured-air-quality-is-compared-with-the-model) to compare, and of [turbulence and icing](#how-turbulence-and-icing-are-worked-out) for aircraft, with what pilots report. Cities and US counties appear as you zoom in.
 Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
 
 Every visit and every refresh opens the same way: the whole globe, turning slowly, with the clouds, the radar and the red circles. Of what
@@ -27,6 +27,7 @@ fetch those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
     .venv/bin/pip install -r tools/requirements.txt
     .venv/bin/python tools/update_clouds.py site/data
     .venv/bin/python tools/update_weather.py site/data/gfs
+    .venv/bin/python tools/soundings.py site/data/gfs
     .venv/bin/python tools/update_aigfs.py site/data/aigfs
     .venv/bin/python tools/update_ngm.py site/data/ngm
     .venv/bin/python tools/update_geos.py site/data
@@ -66,23 +67,27 @@ on again, open Actions, choose Backup timer, and press Enable workflow.
 
 The weather comes from GFS, the global model of the US weather service, which makes a new forecast at
 00, 06, 12 and 18 UTC. Each is complete about four hours later, and is on the site within the next half
-hour. The job downloads only the fields the globe shows, about 1.8 GB, and shrinks them to 118 MB. The
-site holds the last two forecasts of each model, about 880 MB with everything else, and GitHub Pages allows 1 GB. A map is
+hour. The job downloads only the fields the globe shows, about 1.8 GB, and shrinks them to 118 MB. It then gets another 170 MB for the skew-Ts, which
+are 69 MB on the site. A map is
 90 to 450 kB for each layer, and the page fetches only those it needs: one, or for an hour in between the two around it. No server is needed for this. GitHub Pages is meant for up to
 100 GB of visits a month, which is some thousands of people watching a forecast from start to end.
+
+GitHub Pages allows 1 GB. The newest forecast of each model, with its skew-Ts, and everything else make about 650 MB. The site also has the one before of each model, for
+pages that are open while a new one comes, but without the skew-Ts. That would be about 1,050 MB with all of them, so `tools/make_room.py` leaves some of those out
+at the end of each job: first that of the model whose newest forecast has been there for the longest. A page that still needs it then gets the newest one a little earlier.
 
 The site has a map for every third hour of these forecasts, and the page makes [the hours in between](#how-the-hours-in-between-are-made) itself.
 NOAA has maps of GFS for every hour, but those would take another 220 MB for each forecast. So only what they have at the airports is taken from them, for [Forecast METAR](#how-the-forecast-for-the-stations-is-made): 5 MB, and half of what the job downloads.
 
 AIGFS is the version of GFS that NOAA makes with artificial intelligence, and is there to compare with GFS. It starts at the same
-times and is complete just under four hours later. It has only every sixth hour, and the job makes the third hours between those. It downloads 1 GB, and 0.5 GB of GFS
-to help with it, and shrinks that to 94 MB. That takes three to four minutes, part of it waiting: NOAA's server for it, [NOMADS](https://nomads.ncep.noaa.gov/),
+times and is complete just under four hours later. It has only every sixth hour, and the job makes the third hours between those. It downloads 1.9 GB, and 0.5 GB of GFS
+to help with it, and shrinks that to 94 MB of maps and 34 MB for the skew-Ts. That takes three to four minutes, part of it waiting: NOAA's server for it, [NOMADS](https://nomads.ncep.noaa.gov/),
 blocks whoever asks more than 120 times a minute. NOAA also has files called `aigfs` on Amazon's servers. Those are from a version that is still in development.
 
 The NGM is the [Nested Grid Model](https://github.com/nikob8/NGM_Rebirth), which the US weather service ran from 1985 into the 2000s, written anew. It runs in its
 own repository, on GitHub too: every three hours, from what GFS has for that time, and it puts a chart for every hour of two days
-[on its page](https://nikob8.github.io/NGM_Rebirth/). The job looks there for a new run each time, downloads its charts, 52 MB, and puts them on the grid of GFS, 41 MB, which takes
-less than a minute. The model is still being worked on, and nothing has to be done here for that: a new version of it shows from its next run on, also when its grids or its
+[on its page](https://nikob8.github.io/NGM_Rebirth/). The job looks there for a new run each time, downloads its charts, 87 MB, and puts them on the grid of GFS, 41 MB and another 14 for the skew-Ts, which takes
+about a minute. The model is still being worked on, and nothing has to be done here for that: a new version of it shows from its next run on, also when its grids or its
 number of hours change. A new field needs a line in `sources()` in `tools/update_ngm.py`. If its charts are ever packed in another way, the site keeps the last run, and the job
 goes on with a warning: `read()` in that file is what to change then. The same happens when a field is gone that every run must have, those in `ALWAYS` and `NEEDED`.
 Any other that is gone is left out without a warning, and another model stands in for it.
@@ -90,7 +95,7 @@ Any other that is gone is left out without a warning, and another model stands i
 Dust, smoke and air quality come from two models of NASA. GEOS-FP makes a new forecast at 00 and 12 UTC, which is there
 9 to 15 hours later, and GEOS-CF one at 09 UTC, which is there about 11 hours later. GEOS-FP also has the weather, to compare
 with GFS. NASA's files for one forecast add up to hundreds of gigabytes, but its server also gives out parts of a file, so the
-job downloads 1.2 to 1.5 GB and 230 MB, and shrinks them to about 115 and 32 MB. The two models do not wait for each other or for GFS. NASA calls these forecasts experimental, and
+job downloads 2 to 2.4 GB and 230 MB, and shrinks them to about 180 and 32 MB, of which some 65 are for the skew-Ts. The two models do not wait for each other or for GFS. NASA calls these forecasts experimental, and
 [made for research](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/): they can come late or
 stay away for a day. The site then keeps the last one and says how old it is, and the job fails only when one is three days old.
 `MODELS` in `tools/update_geos.py` has the addresses.
@@ -115,6 +120,7 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | Wind, height, vorticity at a level | The same | 850, 700, 500 and 300 mb, and 200 mb for wind. Where the ground is higher than a level in the standard atmosphere, nothing is shown. Vorticity is relative to the Earth, a little smoothed, and coloured so that turning the way storms do is orange in both hemispheres. That fades out within 3° of the equator, where neither way is a storm's. |
 | Pressure, height lines | The same | Ripples of under 1 mb, or 8 m, are smoothed out. Every second height line is stronger and says its height in tens of metres (dam). The last blue height line is 144 dam at 850 mb, 294 at 700, 552 at 500 and 912 at 300: the numbered line closest to where that level is when the thickness is 540 and the pressure at sea level is normal. |
 | Thickness | The same, the height of 500 mb less that of 1000 mb | A dashed line every 60 m, numbered in tens of metres (dam). The colder the air, the thinner the layer: near sea level, rain often turns into snow around 540, the last blue line. Over high land, 1000 mb is far under the ground and the model makes up the air down there, so the lines are smoothed more. |
+| Skew-T | The model that is on the globe | With a weather layer on, click a place on the map, and the card draws the air above it, from the ground up to 100 mb, for the time on the bar. Moving the mouse still reads the layer, as before. A click on a station, a storm or a red circle opens the card of that, with a Skew-T button when there is one, and so does a click on a place with an urgent warning or a fire. Red is the temperature, green the dew point, and the dashed line a parcel that rises from the ground. Move along it, or use the arrow keys, to read a level. A point of the model every degree, about 110 km, and the four around the place are mixed, so valleys, coasts and single storms are smoothed away. Every third hour up to 2 days ahead and every sixth after that, AIGFS every sixth, and the hours between are interpolated. The NGM has them north of the equator only. See [how they are made](#how-the-skew-ts-are-made). |
 | Dust and smoke | [NASA GEOS-FP](https://gmao.gsfc.nasa.gov/gmao-products/geos-fp/), a point every 25 to 35 km | Every hour, up to 5 days ahead, but only 4 for some hours each day. Every third hour is a map of the model, and those between are blended. An experimental forecast. Optical depth counts all the dust or smoke from the ground up: 0.1 is a thin veil, and 1 takes 63% out of the direct light of a sun overhead. So it can be high up, with clean air at the ground. Smoke is what the model calls brown carbon, from fires. The soot and haze of cities are not in it. |
 | Air quality | [NASA GEOS-CF](https://gmao.gsfc.nasa.gov/gmao-products/geos-cf/), a point every 28 km | Every hour, 3.5 to 4.5 days ahead. Every third hour is a map of the model, and those between are blended. An experimental forecast of the lowest 130 m of the air, at that moment. A point is the mean of a whole area, so a busy street is worse. PM2.5 is all particles under 2.5 micrometres, and that includes desert dust and sea salt. NASA found PM2.5 about 15% too high on average, more so in winter, and the ozone peaks over the US [about 10 ppb too high](https://gmao.gsfc.nasa.gov/science-snapshots/improved-atmospheric-composition-forecasting-in-geos-cf-version-2/). The card gives the [US standard](https://www.epa.gov/criteria-air-pollutants/naaqs-table) for scale, which is for an average over hours or a day and not for one moment. |
 | Measured air quality, US and Canada | [AirNow](https://www.airnow.gov/) of the US EPA, which collects the measurements of state, local, tribal, Canadian and other agencies, and of a few US embassies | Off until you switch it on, and then the model comes on with it. About 1,700 official monitors: 1,250 for PM2.5, 850 for ozone, 400 for nitrogen dioxide, and fewer for the other two. White circles in the colours of the model. Each is the mean of an hour, mostly one to three hours old, and one that began more than eight hours ago is not shown. AirNow says that its data [are preliminary](https://docs.airnowapi.org/docs/DataUseGuidelines.pdf): not fully checked, and subject to change. |
@@ -253,6 +259,8 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
   `forecast.js` their data, from which model it is, the time that is showing, and what is between two maps, `field-build.js` unpacks a file, `ramp.js` holds a
   colour scale, `streaks.js` draws the moving wind, and `timebar.js` is the time slider with the picker for
   the model and the start of each run, the key to the colours and the picker for a level
+- `site/js/skewt.js`: draws the skew-T on the card. `sounding.js` works out the parcel, CAPE and the other numbers, and `soundings.js` fetches the air above a place and mixes
+  the points of the model around it
 - `site/js/outlines.js`, `names.js`, `grid.js`, `daylight.js`: the map layers. `outlines.js` has the borders of the counties too, and `names.js` all names, with the cities
 - `site/js/surface.js`, `lines.js`, `dots.js`, `overlay.js`: ways to draw, described below
 - `tools/update_events.py`: fetches the live files
@@ -263,6 +271,8 @@ For the keys that turn, zoom and ask, click the globe first. A button, a switch 
 - `tools/update_clouds.py`: fetches the satellite pictures of the last hours, and finds the clouds in them and how they move
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it. `tools/motion.py` finds how the weather moves from one map to the next, and
   `tools/station_forecast.py` writes what the models have at the airports
+- `tools/soundings.py`: fetches the air above every place from GFS, for the skew-Ts, and has what the other models need for theirs
+- `tools/make_room.py`: leaves out older forecasts when the site gets too large for GitHub Pages
 - `tools/update_aigfs.py`: does the same for the weather of AIGFS, and makes a map halfway between every two that it has. `tools/precipitation_type.py` works out for it whether rain, snow, freezing rain or
   ice pellets fall
 - `tools/update_geos.py`: does the same for the forecasts of dust, smoke and air quality, and for the weather of GEOS-FP
@@ -429,6 +439,29 @@ So the map shows where turbulence is more likely, not where it is. On one more d
 about equally good: 81% here and 78% there above 20,000 ft with 843 reports, and 69% for both below. For icing NOAA's map was better: 73% against 68%. One day is little, and nearly all of the reports are from the US, so how good the maps are elsewhere is not known.
 
 More detail does not help: with the points of GFS that are twice as close, the signs were no better at telling rough air from smooth.
+
+## How the skew-Ts are made
+
+`tools/soundings.py` keeps the air above every place for the newest forecast of each model, near the ground and at 18 levels from 1000 to 100 mb, 12 for AIGFS, in a file for each square of 20 degrees. The first click in a square
+fetches up to 0.5 MB, and then all hours of it are there. Between the hours the page mixes the ones before and after, and does not move the air along as on the maps.
+
+There is a point for every degree, because the site has no room for more. The page mixes the four around a place. Against the full columns of GFS with a point every half degree, at 3,880 places and times, half of the
+temperatures are less than 0.2 °C off, near the ground and at 850 mb, half of the totals of water vapour less than 0.5 mm, and where CAPE is over 700 J/kg, half of the values less than 96 J/kg.
+
+The page works out the numbers under the drawing itself, in `site/js/sounding.js`, in the same way for all models, so that they can be compared:
+
+- **CAPE and CIN** are for the mean air of the lowest 15 mb, about 130 m, with the weight of its water vapour counted (virtual temperature). For GFS that comes within 50 to 110 J/kg of the CAPE that the model gives itself.
+  The parcel is the dashed line.
+- **0 °C at** is the highest place where the temperature goes through zero, above sea level. **PWAT** is all water vapour above the place, as the depth of rain it would make. **6 km shear** is the difference between the wind 6 km up and that near the ground.
+
+What each model lacks near the ground is filled in:
+
+- **AIGFS** has no humidity at 2 m. It is read off between its levels, and made damper by as much as the same reading is too dry in GFS, or a fifth of the CAPE would be missing. Its own hours are six apart, and it has nothing between 1000, 925, 850 and
+  700 mb, so shallow inversions can be missing.
+- **GEOS-FP** has nothing at levels under the ground or just above it. That is read off between the ground and the next level. Its wind near the ground is the mean of two hours. Its air near the ground was about 0.4 °C warmer and
+  its dew point 0.9 °C higher than those of GFS on 29 and 30 December 2026, and its CAPE by the page some 500 J/kg higher where there was any to speak of. The CAPE that it gives itself is a third lower than by the page, because that starts with the air
+  some 60 m up.
+- **The NGM** has the humidity of its lowest layer, about 30 m up, and nothing at 2 m. Its soundings are read off between the 22 lowest of its 25 layers, on its grid with a point every 91 km, and elsewhere on that with one every 182 km.
 
 ## How the hours in between are made
 

@@ -179,18 +179,16 @@ def pack(parts, every, step, zero, low, high):
     differences of either sign are small numbers. All the low bytes come first, then all the high
     bytes, compressed with zlib. site/js/field-build.js undoes it."""
     import numpy as np
-    folded = []
-    for part in parts:
-        if not (part.min() >= low and part.max() <= high):  # also catches missing values
-            raise ValueError(f'out of range: {part.min()} to {part.max()}')
-        whole = np.rint((part[::every, ::every] - zero) / step).astype(np.int32)
-        around = np.pad(whole, ((1, 0), (1, 0)))
-        left, above, corner = around[1:, :-1], around[:-1, 1:], around[:-1, :-1]
-        small, large = np.minimum(left, above), np.maximum(left, above)
-        guess = np.where(corner >= large, small, np.where(corner <= small, large, left + above - corner))
-        off = whole - guess
-        folded.append(np.where(off < 0, -2 * off - 1, 2 * off).astype('<u2'))
-    numbers = np.stack(folded)
+    parts = np.stack(parts)
+    if not (parts.min() >= low and parts.max() <= high):  # also catches missing values
+        raise ValueError(f'out of range: {parts.min()} to {parts.max()}')
+    whole = np.rint((parts[:, ::every, ::every] - zero) / step).astype(np.int32)
+    around = np.pad(whole, ((0, 0), (1, 0), (1, 0)))
+    left, above, corner = around[:, 1:, :-1], around[:, :-1, 1:], around[:, :-1, :-1]
+    small, large = np.minimum(left, above), np.maximum(left, above)
+    guess = np.where(corner >= large, small, np.where(corner <= small, large, left + above - corner))
+    off = whole - guess
+    numbers = np.where(off < 0, -2 * off - 1, 2 * off).astype('<u2')
     zip = zlib.compressobj(6, strategy=zlib.Z_FILTERED)  # as small as the slowest setting without it, in a seventh of the time
     return zip.compress((numbers & 255).astype(np.uint8).tobytes() + (numbers >> 8).astype(np.uint8).tobytes()) + zip.flush()
 

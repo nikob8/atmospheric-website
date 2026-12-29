@@ -8,8 +8,8 @@ for the globe.
 Needs no keys, but the forecast of GFS that update_weather.py keeps in the folder beside it, for the height of the ground.
 The NGM runs in its own repository every three hours, by whatever its program is by then, and puts a chart for every hour of
 two days on its page. So a new version of it shows here from its next run on, by itself. Its grids and hours are read from what
-comes with each run, and may change. Does nothing when the folder already has the newest run. A new one is 52 MB to download,
-in 99 files, and 41 MB once shrunk.
+comes with each run, and may change. Does nothing when the folder already has the newest run. A new one is 87 MB to download,
+in 116 files, and 55 MB once shrunk.
 
 The folder is like the one that update_weather.py makes, and its maps are on the same grid and treated in the same way, so that
 the two can be compared. But:
@@ -19,6 +19,8 @@ the two can be compared. But:
 - There is no motion, because no map has to be made from those before and after.
 - The wind, and height and vorticity at most levels, are in files of their own, which only the newest run has: it has `winds` in the list of
   runs. A run can come without them, or without some of the fields in them, and then those are left out here too. sources() is where to look.
+- So are the layers of the model, for the soundings: `soundings` in that list has the hours. They come without the finest grid, because the next one lies
+  under all of it and has a point about every degree. The humidity near the ground is that of its lowest layer, about 30 m up. The model has no other.
 - `temperature` and `wind` were the mean of the lowest layer of the model until the end of December 2026, and not those 2 and 10 m above the
   ground. They still are for a run without the latter, and `layer` in their fields says so.
 - `precipitation` is the mean of the hour before and the one after, because the model has only totals. `over` says of how many
@@ -38,6 +40,7 @@ import sys
 import time
 import urllib.request
 
+import soundings
 import update_weather as weather
 from update_events import moment
 from update_unusual import unpack
@@ -102,14 +105,14 @@ def straight(x):
 
 
 @functools.lru_cache(1)
-def places(meta):
-    """For each grid of the model, which comes as text: the points of the globe that need it, how much it counts there, and where they are
+def places(meta, every):
+    """For each grid of the model, which comes as text: the points of every so many of those of the grid of GFS that need it, how much it counts there, and where they are
     on it: the number of the first of the 16 points around, when there is one row more on all sides, and how far they are from the second to the third."""
     import numpy as np
     meta = json.loads(meta)
-    lat, lon = np.radians(90 - np.arange(NORTH) / 4)[:, None], np.radians(np.arange(WIDTH) / 4 - meta['lonc'] - 90)
+    lat, lon = np.radians(90 - np.arange(0, NORTH, every) / 4)[:, None], np.radians(np.arange(0, WIDTH, every) / 4 - meta['lonc'] - 90)
     away = meta['re'] * np.cos(lat) / (1 + np.sin(lat))  # from the pole, on a polar stereographic map
-    left, found = np.ones((NORTH, WIDTH)), []  # how much is left for the coarser ones
+    left, found = np.ones((len(lat), len(lon))), []  # how much is left for the coarser ones
     for grid in reversed(meta['grids']):  # the finest first
         x, y = ((away * part - grid[start]) / grid['dx'] for part, start in ((np.cos(lon), 'x0'), (np.sin(lon), 'y0')))
         inside = np.minimum(np.minimum(x, grid['nx'] - 1 - x), np.minimum(y, grid['ny'] - 1 - y))
@@ -124,19 +127,19 @@ def places(meta):
     return found[::-1]
 
 
-def regrid(values, meta, curve=cubic):
-    """A field on the grid of GFS, from its numbers on each grid of the model: from the finest one there is, which takes over from the next little by little.
-    South of the equator the last row goes on."""
+def regrid(values, meta, curve=cubic, every=1):
+    """A field on the grid of GFS, or every so many of its points, from its numbers on each grid of the model: from the finest one there is, which takes over from the
+    next little by little. South of the equator the last row goes on."""
     import numpy as np
-    out = np.zeros((NORTH, WIDTH))
-    for numbers, (here, share, first, x, y) in zip(values, places(json.dumps(meta))):
+    out = np.zeros(((NORTH - 1) // every + 1, WIDTH // every))
+    for numbers, (here, share, first, x, y) in zip(values, places(json.dumps(meta), every)):
         wide, across, down = np.pad(numbers, (1, 2), 'edge'), curve(x), curve(y)
         rows = (weight * sum(part * wide.ravel()[first + i * wide.shape[1] + j] for j, part in enumerate(across) if part is not None) for i, weight in enumerate(down) if weight is not None)
         out[here] += share * sum(rows)
-    return np.concatenate([out, np.repeat(out[-1:], HEIGHT - NORTH, 0)])
+    return np.concatenate([out, np.repeat(out[-1:], (HEIGHT - NORTH) // every, 0)])
 
 
-def turn(meta, east, north):
+def turn(meta, east, north, curve=cubic, every=1):
     """The wind on the grid of GFS, as its parts eastward and northward. Which way is east changes from one point of the model to the next, and all the way round
     at the pole. So for regrid() it is turned to the two directions of the map of the model, along which nothing jumps."""
     import numpy as np
@@ -149,8 +152,8 @@ def turn(meta, east, north):
         for row, column in np.argwhere(np.hypot(x, y)[1:-1, 1:-1] < grid['dx'] / 100) + 1:  # on the pole itself no way is east, so it gets the mean of the four points around
             for part in across[-1], up[-1]:
                 part[row, column] = (part[row - 1, column] + part[row + 1, column] + part[row, column - 1] + part[row, column + 1]) / 4
-    across, up = regrid(across, meta), regrid(up, meta)
-    way = np.radians(np.arange(WIDTH) / 4 - meta['lonc'] - 90)
+    across, up = regrid(across, meta, curve, every), regrid(up, meta, curve, every)
+    way = np.radians(np.arange(0, WIDTH, every) / 4 - meta['lonc'] - 90)
     return [up * np.cos(way) - across * np.sin(way), -across * np.cos(way) - up * np.sin(way)]
 
 
@@ -184,6 +187,32 @@ def make(meta, ground, folder, hours, charts, found, more):
         (folder / f'{name}-{hours[2]}.bin').write_bytes(pack(part, **weather.FIELDS[name]))
     centres = weather.centres(pressure, np.where(lat > 0, ground, 9999))  # which looks for none where the land is high
     return [centre for centre in centres if centre[1] > CALM]
+
+
+def at(level, sigma, pressure, layers):
+    """Maps on the layers of the model, which are at so much of the pressure at the ground, from the ground up, read off at a level. Under the ground it is as near it."""
+    import numpy as np
+    depth, want = np.log(sigma), np.log(level / pressure)
+    above = np.clip((depth[:, None, None] > want).sum(0), 1, len(sigma) - 1)
+    part = np.clip((want - depth[above - 1]) / (depth[above] - depth[above - 1]), 0, 1)
+    low, high = (np.take_along_axis(layers, i[None], 0)[0] for i in (above - 1, above))
+    return low + (high - low) * part
+
+
+def air(meta, folder, hour, chart):
+    """Leave the soundings of an hour for soundings.finish(). The chart has the pressure and the height of the ground, and what is near it and then on each layer: the
+    temperature, how far the dew point is below it, and the wind."""
+    import numpy as np
+    about, every, sigma = json.loads(chart), soundings.APART * 4, meta['sigma']
+    meta = meta | {'grids': meta['grids'][:len(about['slabs']) // len(about['fields'])]}
+    now, deep = read(chart, meta), range(len(sigma))
+    put = lambda name: regrid(now[name], meta, straight, every)
+    ground, pressure = put('zs'), put('psfc')
+    celsius, below = (np.stack([put(f'{part}@{i}') for i in deep]) for part in ('t', 'dew'))
+    winds = np.stack([turn(meta, now[f'u@{i}'], now[f'v@{i}'], straight, every) for i in deep], 1)
+    warmer = np.stack([np.zeros_like(pressure), *soundings.under(celsius[0], pressure)])
+    celsius, dew, east, north = (np.stack([part[0], *(at(level, sigma, pressure, part) for level in soundings.LEVELS)]) for part in (celsius, celsius - below, *winds))
+    soundings.keep(folder, hour, ground, pressure, celsius + warmer, dew + warmer, east, north)
 
 
 def land(path):
@@ -256,9 +285,16 @@ def build(run, path, folder):
         except Exception:
             pool.shutdown(cancel_futures=True)
             raise
+        above, times = None, run.get('soundings', [])
+        with soundings.spare('the NGM'):
+            with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as fetchers:
+                layers = list(fetchers.map(lambda hour: ask(name(f's_{hour:03d}')).decode(), times))
+            list(pool.map(functools.partial(air, meta, folder), times, layers))
+            above = soundings.finish(folder, pool.map, south=0)
+    weather.tidy(folder)
     (folder / 'ground.bin').write_bytes(pack([ground], **weather.FIELDS['ground']))
     fields = shapes(2 * run['every'], names, [name for name in found if set(found[name]) & set(LOWEST)])
-    return {'updated': run['start'], 'made': run['made'], 'folder': folder.name, 'south': 0, 'hours': hours, 'fields': fields, 'centres': centres}
+    return {'updated': run['start'], 'made': run['made'], 'folder': folder.name, 'south': 0, 'hours': hours, 'soundings': above, 'fields': fields, 'centres': centres}
 
 
 def main(path):
