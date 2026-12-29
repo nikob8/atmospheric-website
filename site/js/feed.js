@@ -46,7 +46,7 @@ export class Feed {
       const data = await answer.json();
       this.last = Date.now();
       this.failed = false;
-      const updated = this.made(data), stamp = `${updated} ${data.made} ${Object.keys(data.fields ?? {})}`; // a forecast may be made again, with more in it or from newer data
+      const updated = this.made(data), stamp = `${updated} ${data.made} ${Object.keys(data.fields ?? {})} ${data.soundings?.hours ?? ''}`; // a forecast may be made again, with more in it or from newer data
       if (stamp !== this.stamp) {
         await this.take(data);
         this.stamp = stamp;

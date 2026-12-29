@@ -4,6 +4,7 @@ import { Clouds } from './clouds.js';
 import { Controls } from './controls.js';
 import { Cyclones } from './cyclones.js';
 import { Daylight } from './daylight.js';
+import { clock } from './feed.js';
 import { Fires } from './fires.js';
 import { FlightWarnings } from './flight-warnings.js';
 import { Grid } from './grid.js';
@@ -17,6 +18,8 @@ import { Overlay } from './overlay.js';
 import { KEY as REPORT_KEY, Reports } from './pilots.js';
 import { Player } from './player.js';
 import { Radar } from './radar.js';
+import { SkewT } from './skewt.js';
+import { Soundings } from './soundings.js';
 import { KEY as FORECAST_KEY, StationForecast } from './station-forecast.js';
 import { KEY as STATION_KEY, Stations } from './stations.js';
 import { body } from './surface.js';
@@ -30,6 +33,7 @@ import { Weather } from './weather.js';
 const $ = id => document.getElementById(id);
 const RAD = Math.PI / 180, HOUR = 3600000;
 const COARSE = matchMedia('(pointer: coarse)').matches; // fingers
+const LOW = matchMedia('(max-height: 500px) and (max-width: 1239px)'); // where site.css hides the time bar behind a skew-T
 const AT_STATION = ['temperature', 'falls', 'wind', 'pressure']; // of the weather by the model, what a card about a station has already
 
 function start() {
@@ -63,6 +67,7 @@ function start() {
   const weather = new Weather(arrived, () => card.refresh());
   const radar = new Radar(arrived), stations = new Stations(arrived), reports = new Reports(arrived, () => weather.flight), sigmets = new FlightWarnings(arrived);
   const monitors = new Monitors(() => weather.layers.air.showing, arrived), expected = new StationForecast(stations, weather);
+  const soundings = new Soundings(weather.forecast, arrived);
   const clouds = new Clouds(COARSE || !!navigator.connection?.saveData, map => renderer.initTexture(map), arrived), lights = new NightLights(COARSE || renderer.capabilities.maxTextureSize < 8192, arrived);
   scene.add(body(), lights.mesh, daylight.mesh, clouds.mesh, radar.mesh, weather.group, grid.group, outlines.group, fires.group, sigmets.group, watches.group, warnings.group, cyclones.group, unusual.group);
 
@@ -77,10 +82,13 @@ function start() {
     return () => {
       const alert = describe([...warnings.at(place, tapped), ...watches.at(place), ...sigmets.at(place, sign)]);
       const event = (alert?.urgent || sign ? alert : fires.about(place, near)) ?? alert;
-      if (event?.beside) return event; // the weather would be that of another place
+      if (event?.beside) return { ...event, name }; // the weather would be that of another place
       const more = weather.lines(place), seen = radar.about(place, name, more);
-      if (!event) return seen ?? weather.about(place, name);
-      return { ...event, lines: [...event.lines, ...onRadar(seen), ...more] };
+      if (!event) {
+        const said = seen ?? weather.about(place, name);
+        return said && { ...said, name };
+      }
+      return { ...event, name, lines: [...event.lines, ...onRadar(seen), ...more] };
     };
   };
   /**
@@ -100,9 +108,62 @@ function start() {
       const alert = describe([...warnings.at(station, tapped), ...watches.at(station), ...sigmets.at(station)]);
       const echo = onRadar(radar.about(station)), others = !when || same ? more : [`${when}:`, ...more]; // says first what it is, or it could be taken for what the station reports
       const rest = now !== expected ? [...echo, ...model.length ? [`${expected.when}:`, ...model] : [], ...others] : same ? [...others, ...said.rest, ...echo] : [...said.rest, ...echo, ...others];
-      if (alert?.urgent) return { ...alert, lines: [...alert.lines, `${said.title}:`, ...said.lines], hours: said.hours, coming: said.coming, rest };
+      if (alert?.urgent) return { ...alert, name: said.title, lines: [...alert.lines, `${said.title}:`, ...said.lines], hours: said.hours, coming: said.coming, rest };
       return { ...said, lines: [...alert ? [`${alert.title}${alert.also ? `, ${alert.also}` : ''}. ${alert.when}`] : [], ...said.lines], rest };
     };
+  };
+  /** Whether a click on a place has a skew-T to show: with weather on the globe by a model that has the air above it for that hour. */
+  const airy = place => weather.on && weather.forecast.weathered && soundings.over(place);
+  /** Another card about the same place. The button that was pressed for it goes, so the keyboard needs a place to be. */
+  const swap = ask => { card.show(ask); $('card').focus({ preventScroll: true }); };
+  /** The same card with a button for the skew-T of its place, while there is one. */
+  const aired = (ask, place) => () => {
+    const said = ask();
+    return said && airy(place) ? { ...said, air: { text: 'Skew-T', go: () => { swap(air(place, ask)); aside(place); } } } : said;
+  };
+  /**
+   * The skew-T for a place, with the values of the layers there. back: the card to go back to, about a station or an event, if it was opened from
+   * there. Warnings and watches have a line here, and a button for the rest, unless that goes back.
+   */
+  const air = (place, back) => {
+    const first = back?.(), name = first?.name ?? first?.title ?? where(place); // it stays, also at an hour that the station says nothing about, so it is not that of a warning, which ends
+    const ask = () => {
+      const found = airy(place) && soundings.at(place), old = back?.(), alert = describe([...warnings.at(place), ...watches.at(place), ...sigmets.at(place)]);
+      if (!found) return (back && aired(back, place)()) ?? about(place, 0)();
+      const lines = [...onRadar(radar.about(place)), weather.read(place), LOW.matches && `${weather.forecast.weather.name} forecast for ${clock(soundings.time)}`];
+      if (alert) lines.unshift(`${alert.title}. ${alert.when}`);
+      if (found.failed) lines.push('The air above did not load. Trying again.');
+      return {
+        title: name, lines: lines.filter(Boolean), coming: found.coming,
+        plot: found.failed ? null : { name: `${found.name ?? 'coming'} ${view.width} ${view.height}`, draw: (width, last, height) => found.about ? new SkewT(found.about, { south: place.lat < 0, filled: found.filled, width, height, pointed: last?.pointed }) : blank(height + 89, last?.pointed) },
+        action: old ? { text: 'Back', go: () => swap(aired(back, place)) } : alert ? { text: alert.link?.text ?? 'More about it', go: () => swap(aired(about(place, 0), place)) } : null,
+      };
+    };
+    return Object.assign(ask, { spot: place });
+  };
+  /** Room for a drawing that is on its way, which keeps the height that was pointed at, and the keyboard. */
+  const blank = (height, pointed) => {
+    const node = document.createElement('p');
+    node.textContent = 'Loading the air above';
+    node.style.height = `${height}px`;
+    node.tabIndex = -1;
+    return { node, pointed, focus() { node.focus({ preventScroll: true }); } };
+  };
+  /** A ring on the globe where the skew-T is from. */
+  const spot = {
+    visible: () => !!card.ask?.spot && airy(card.ask.spot) && !$('card').hidden,
+    paint(pen, view, taken) {
+      const { x, y, facing } = view.project(card.ask.spot.lon, card.ask.spot.lat);
+      if (facing < .05) return;
+      taken.push([x - 9, y - 9, x + 9, y + 9]);
+      for (const [color, width] of [['#000', 5], ['#fff', 1.8]]) {
+        pen.strokeStyle = color;
+        pen.lineWidth = width;
+        pen.beginPath();
+        pen.arc(x, y, 6, 0, 7);
+        pen.stroke();
+      }
+    },
   };
   let moving = 0;
   const settle = () => { clearTimeout(moving); $('card').style.pointerEvents = ''; };
@@ -111,6 +172,15 @@ function start() {
     const radius = view.focal / Math.sqrt(view.dist ** 2 - 1), x = view.width / 2, y = view.height / 2;
     const top = Math.max(0, y - radius), right = Math.min(view.width, x + radius);
     return box.top - top > right - box.right ? [x, (top + box.top) / 2] : [(box.right + right) / 2, y];
+  };
+  /** Turn the globe so that a place comes out from under the card. When it was tapped, only after a moment, because that may be the first half of a double click, which must reach the globe. */
+  const aside = (place, tapped = false) => {
+    const { x, y } = view.project(place.lon, place.lat), box = $('card').getBoundingClientRect();
+    if (x < box.left - 20 || x > box.right + 20 || y < box.top - 20 || y > box.bottom + 20) return;
+    const go = () => { settle(); controls.bring(place, ...clear(box)); };
+    if (!tapped) { go(); return; }
+    $('card').style.pointerEvents = 'none';
+    moving = setTimeout(go, 300);
   };
   let pointer = null, hint = COARSE ? 'Drag to rotate, pinch to zoom' : 'Drag to rotate, scroll to zoom';
   const controls = new Controls(canvas, view, {
@@ -124,7 +194,7 @@ function start() {
     tapped(p) {
       const reach = COARSE ? 22 : 12, place = view.unproject(...p);
       const near = reach / view.scale, warning = warnings.tapped(p, view, reach);
-      const event = unusual.at(p, view, reach), storm = cyclones.at(p, view, reach), sign = sigmets.signed(p, view, reach);
+      const event = unusual.at(p, view, place && airy(place) && !COARSE ? 6 : reach), storm = cyclones.at(p, view, reach), sign = sigmets.signed(p, view, reach);
       const beside = ({ away }) => away > 8 && place && fires.about(place, 6 / view.scale); // not on its circle or its numbers, but on a fire
       const [station] = [stations, expected, reports, monitors].map(layer => ({ layer, ...layer.at(p, view, reach) })).filter(found => found.item && !beside(found)).sort((a, b) => a.away - b.away);
       // Within 12 pixels, the line under the pointer has named the event.
@@ -132,15 +202,13 @@ function start() {
         : event && !(event.away > 12 && (station?.away < event.away || sign?.away < event.away));
       if (first && !(storm?.away < event.away + 3)) { travel(event.item, unusual.describer(event.item, reveal), true); return; }
       const signed = sign && !(station?.away <= sign.away) && sign.item;
-      card.show(storm ? cyclones.describer(storm.item) : signed ? about(signed, near, warning, signed) : station ? report(station.layer, station.item, warning) : place && about(place, near, warning));
+      const thing = storm ? [cyclones.describer(storm.item), storm.item] : signed ? [about(signed, near, warning, signed), signed] : station ? [report(station.layer, station.item, warning), station.item] : null;
+      if (thing) card.show(aired(...thing));
+      // On the map itself: the skew-T, but first what is urgent there, or a fire or a small warning that was meant.
+      else if (place && airy(place) && !(warning || fires.about(place, near) || describe(warnings.at(place))?.urgent)) card.show(air(place));
+      else card.show(place && aired(about(place, near, warning), place));
       forget();
-      if (!place || $('card').hidden) return;
-      const box = $('card').getBoundingClientRect();
-      const under = p[0] > box.left - 20 && p[0] < box.right + 20 && p[1] > box.top - 20 && p[1] < box.bottom + 20;
-      if (!under) return;
-      // Out from under the card, unless this is the first half of a double click, which must reach the globe.
-      $('card').style.pointerEvents = 'none';
-      moving = setTimeout(() => { settle(); controls.bring(place, ...clear(box)); }, 300);
+      if (place && !$('card').hidden) aside(place, true);
     },
   });
 
@@ -150,7 +218,7 @@ function start() {
    */
   function travel(place, ask, tapped = false) {
     settle();
-    card.show(ask);
+    card.show(aired(ask, place));
     const box = $('card').getBoundingClientRect(), beside = box.top < view.height / 2 + 30 && box.right > view.width / 2 - 30;
     const over = beside && view.width - box.right < 120; // a phone has no room beside the card, but above it
     const closer = 1 + (view.fitDist - 1) / Math.max(3, Math.min(view.zoom, 8)), dist = tapped ? Math.min(view.dist, closer) : closer;
@@ -403,7 +471,7 @@ function start() {
       menu.refresh();
       card.refresh();
     }
-    if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [cyclones, warnings, weather, sigmets, stations, expected, weather.figures, reports, monitors, names, monitors.numbers]); }
+    if (stale) { timebar.refresh(); overlay.draw(view, ratio, controlBoxes, [spot, cyclones, warnings, weather, sigmets, stations, expected, weather.figures, reports, monitors, names, monitors.numbers]); }
     renderer.render(scene, camera);
     if (outlines.ready) $('message').textContent = '';
     const words = read();
@@ -436,6 +504,7 @@ function start() {
     shared.ratio.value = ratio;
     camera.aspect = view.width / view.height;
     camera.updateProjectionMatrix();
+    card.refresh(); // a skew-T is as large as there is room
     measure();
     if (frame) cancelAnimationFrame(frame);
     stale = true;

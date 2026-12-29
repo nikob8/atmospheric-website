@@ -6,8 +6,9 @@ shrink it for the page.
     python3 tools/update_aigfs.py site/data/aigfs
 
 Needs no keys. AIGFS starts anew at 00, 06, 12 and 18 UTC and arrives just under four hours later. Does nothing when the
-folder already has the newest complete run. A new one is about 1 GB to download from NOAA's server, in some 200
-requests, and 0.5 GB of GFS from its public copy, and 90 MB once shrunk.
+folder already has the newest complete run. A new one is about 1.9 GB to download from NOAA's server, in some 100
+requests, and 0.5 GB of GFS from its public copy, and 128 MB once shrunk. 0.7 GB of that is only for the soundings. But without them
+it takes twice as many requests, and it is those that take the time.
 
 The folder is like the one that update_weather.py makes, with the same hours, but AIGFS has only every sixth. The maps in
 between are made here, from those before and after: `own` in index.json lists the hours that are its own. motion.py says
@@ -19,6 +20,8 @@ the middle of them. So here it is the other way round: the hours in between have
 are made from two of them. AIGFS does not say what falls. precipitation_type.py works that out, with a little help from GFS.
 The height of the ground is from GFS too. For the stations there is no dew point either, so it is worked out from the humidity at the
 levels closest to the ground. Clouds and gusts are left out.
+
+The soundings are only for its own hours. See soundings.py, and air() for what it lacks near the ground.
 """
 import concurrent.futures
 import datetime as dt
@@ -32,9 +35,10 @@ import time
 import urllib.error
 
 import motion
+import soundings
 import station_forecast
 import update_weather as weather
-from precipitation_type import at_ground, kind
+from precipitation_type import at_ground, kind, saturated
 from update_geos import spin
 from update_weather import HOURS, JET, KINDS, LEVELS, UTC, WIND, get, held, read, renew
 
@@ -46,6 +50,7 @@ OWN = range(0, HOURS[-1] + EVERY + 1, EVERY)  # the hours to download: one more 
 SIGN = OWN[-1] + 30  # the hour to look for. Files arrive nearly in order, so by then all of the others are there
 PAUSE = .75  # seconds from one request to the next. The server blocks whoever asks more than 120 times a minute
 UNTIL = 300 if os.environ.get('GITHUB_ACTIONS') else 7200  # seconds after the start to ask for the last thing. On GitHub the job has a limit
+SPARE = 150  # and to ask for the soundings too. After that there is only time for what the maps need
 HELPERS = 4  # each needs up to 2 GB, and more of them would only wait for the downloads
 GAP = 4 << 20  # bytes that nobody needs to download between two messages, rather than ask twice
 LATE = dt.timedelta(hours=18)  # a forecast this old means that something is wrong
@@ -59,6 +64,11 @@ ALOFT = [f'{part}:{level} mb' for part in WIND for level in (*LEVELS, JET)] + [f
 RAIN = 'APCP:surface'
 MASS = [f'HGT:{level} mb' for level in (1000, *LEVELS)]
 RHYTHM = {HEAT: 12, PRESSURE: 36, **{name: 36 for name in MASS}}  # what has one, and over how many points of the grid it is about the same
+AIR = 1000, 925, 850, 700, 600, 500, 400, 300, 250, 200, 150, 100  # all levels that it has up to there, for the soundings
+FEET = AIR[:7]  # those that the ground can be between. The highest point of their grid is at about 480 mb
+MORE = [f'{part}:{level} mb' for part in ('TMP', 'SPFH', *WIND) for level in AIR] + [f'HGT:{level} mb' for level in FEET]
+DAMP = [GROUND, 'SPFH:2 m above ground', *(f'{part}:{level} mb' for part in ('HGT', 'SPFH') for level in FEET)]  # of GFS, on the grid of the soundings
+MAPS = {*PROFILE, *ALOFT, *NEAR, RAIN}  # and what the maps need
 STEER = [f'{part}:850 mb' for part in WIND]  # for the motion of rain
 WETNESS = 0, 6  # of amount() / 10, black and white in the pictures of rain
 
@@ -102,13 +112,17 @@ def fetch(url, wanted, hour, get=get, gap=0):
 
 
 def download(run, hour, helper):
-    """The messages for one hour, from AIGFS and from GFS, which has a public copy at helper. Of an hour in between only GFS has any."""
-    found, other = {}, [*RHYTHM]
+    """The messages for one hour, from AIGFS and from GFS, which has a public copy at helper. Of an hour in between only GFS has any.
+    The last ones are those of GFS that only the soundings need, or None when there will be none."""
+    found, other, damp = {}, [*RHYTHM], None
     if hour in OWN:
-        for file, wanted in {'pres': PROFILE + ALOFT, 'sfc': [*NEAR, RAIN] if hour else NEAR}.items():
+        if hour <= HOURS[-1] and time.monotonic() - began < SPARE:
+            with soundings.spare(f'AIGFS for hour {hour}'):
+                damp = weather.messages(helper + soundings.FILE.format(run, hour), DAMP)
+        for file, wanted in {'pres': PROFILE + ALOFT + (MORE if damp else []), 'sfc': [*NEAR, RAIN] if hour else NEAR}.items():
             found |= fetch(SOURCE + FILE.format(run, hour, file), wanted, hour, politely, GAP)
         other += [f'TMP:{level} mb' for level in BETWEEN] + [GROUND]
-    return found, fetch(helper + weather.FILE.format(run, hour), other, hour)
+    return found, fetch(helper + weather.FILE.format(run, hour), other, hour), damp
 
 
 def newest(now):
@@ -253,14 +267,14 @@ def needs(hour):
     return [hour - EVERY, hour, hour + EVERY] if hour in OWN else sorted([hour, *(time for time in OWN if abs(time - hour) < 2 * EVERY)])
 
 
-def some(hour, time, found, other):
+def some(hour, time, found, other, _):
     """Of what download() found for a time, only what the map for an hour needs, because it has to go to another process."""
     if hour in OWN and time != hour:
         names = [*PROFILE, *STEER, HEAT, RAIN]
     elif abs(time - hour) > EVERY:
         names = [*RHYTHM]
     else:
-        return found, other
+        names = MAPS
     return {name: message for name, message in found.items() if name in names}, other
 
 
@@ -268,6 +282,35 @@ def make(run, hour, folder, parts):
     """Write the files of one hour from what download() found for the hours around, and return its highs and lows."""
     hours = {time: Hour(run, time, *part) for time, part in parts.items()}
     return weather.write(folder, hour, hour == HOURS[0], **(own if hour in OWN else between)(hours, hour))
+
+
+def air(run, hour, folder, found, other, damp):
+    """Leave the soundings of an hour for soundings.finish(). AIGFS has no humidity at 2 m, and a line through its levels is too dry there, mostly at sea, by about as
+    much as the same line is in GFS. So it is made damper by that. Without it, a fifth of the CAPE would be missing."""
+    import numpy as np
+    valid, every = run + dt.timedelta(hours=hour), soundings.APART * 4
+    own = lambda name, messages=found: read(messages[name], valid)[::every, ::every]
+    gfs = lambda name: read(damp[name], valid, soundings.WIDTH, soundings.HEIGHT)
+    line = lambda take, ground: at_ground(FEET, *(np.stack([take(f'{part}:{level} mb') for level in FEET]) for part in ('HGT', 'SPFH')), ground)
+    ground = own(GROUND, other)
+    pressure, humidity = line(own, ground)
+    humidity = humidity * np.clip(gfs('SPFH:2 m above ground') / np.maximum(line(gfs, gfs(GROUND))[1], 1e-6), .5, 2)
+    celsius, dew = [own(name) - 273.15 for name in (HEAT, *(f'TMP:{level} mb' for level in AIR))], []
+    for level, warm in zip((None, *AIR), celsius):
+        at, humid = (level, own(f'SPFH:{level} mb')) if level else (pressure, humidity)
+        if not level or level >= 250:  # some of its dry air has no humidity at all, which would be a spike. GFS seldom has less than 1% there
+            humid = np.maximum(humid, saturated(warm, at)[0] / 100)
+        dew.append(np.minimum(station_forecast.dew_point(humid, at), warm))
+    soundings.keep(folder, hour, ground, pressure, celsius, dew, *([own(f'{part}:{where}') for where in ('10 m above ground', *(f'{level} mb' for level in AIR))] for part in WIND), AIR)
+
+
+def squares(folder, each, jobs):
+    """What the index says of the soundings, once their files are made, or None."""
+    for job in jobs:
+        with soundings.spare('AIGFS for an hour'):
+            job.result()
+    with soundings.spare('AIGFS'):
+        return soundings.finish(folder, each, AIR)
 
 
 def shapes():
@@ -282,14 +325,18 @@ def build(run, helper, folder):
     with concurrent.futures.ProcessPoolExecutor(min(HELPERS, os.cpu_count() or 1)) as pool, concurrent.futures.ThreadPoolExecutor(6) as fetchers:
         parts = {hour: fetchers.submit(download, run, hour, helper) for hour in range(0, OWN[-1] + 1, HOURS.step)}
         try:
-            jobs = []
+            jobs, airs = [], []
             for hour in HOURS:
                 for job in jobs:  # when one went wrong, the rest need not be downloaded
                     if job.done():
                         job.result()
                 jobs.append(pool.submit(make, run, hour, folder, {time: some(hour, time, *parts[time].result()) for time in needs(hour)}))
+                for time in (0, hour) if hour == HOURS[0] else (hour,):  # the first map is halfway between two hours, so it needs the one before
+                    if time in OWN and parts[time].result()[2]:
+                        airs.append(pool.submit(air, run, time, folder, *parts[time].result()))
                 parts.pop(hour - 2 * EVERY, None)
             found = [job.result() for job in jobs]
+            above = squares(folder, pool.map, airs)
             list(pool.map(functools.partial(weather.moves, folder), itertools.pairwise(HOURS)))
         except Exception:
             fetchers.shutdown(cancel_futures=True)
@@ -298,13 +345,13 @@ def build(run, helper, folder):
     index = {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(HOURS), 'own': [hour for hour in OWN if hour in HOURS]}
     index['stations'] = station_forecast.finish(folder, HOURS, OWN)
     weather.tidy(folder)
-    return index | {'fields': shapes(), 'centres': found}
+    return index | {'soundings': above, 'fields': shapes(), 'centres': found}
 
 
 def main(path):
     path, now = pathlib.Path(path), dt.datetime.now(UTC)
     path.mkdir(parents=True, exist_ok=True)
-    last, have = held(path, lambda last, run: last['hours'] == list(HOURS) and last['fields'] == shapes() and weather.files())
+    last, have = held(path, lambda last, run: last['hours'] == list(HOURS) and last['fields'] == shapes() and 'soundings' in last and weather.files())
     try:
         run = newest(now)
         if have and run <= have:

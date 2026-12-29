@@ -6,11 +6,11 @@
 
 Needs no keys. The two models are GEOS-FP, which starts anew at 00 and 12 UTC and arrives 9 to 15 hours later, and
 GEOS-CF, which starts at 09 UTC and arrives 11 hours later. Each has its own folder, geos-fp and geos-cf, which stays
-as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is 1.2 or 1.5 GB to
-download for GEOS-FP and 230 MB for GEOS-CF, of files that are a hundred times as large: only the fields below are read.
+as it is until the whole of a new run is ready. Looking for one takes a second or two. A run is 2 or 2.4 GB to
+download for GEOS-FP, 0.8 or 0.9 of them for the soundings, and 230 MB for GEOS-CF, of files that are a hundred times as large: only the fields below are read.
 
 <model>/index.json
-                As the one that update_weather.py makes, but GEOS-CF has no centres and no stations. A field may also have `log`. Its
+                As the one that update_weather.py makes, but GEOS-CF has no centres, no stations and no soundings. A field may also have `log`. Its
                 numbers are then on the scale of amount() there, and log is the amount that is 10 on it.
 <model>/<run>/<field>-<hour>.bin
                 One field, written by pack() in update_weather.py, with rows from the north pole to the south pole, and
@@ -37,6 +37,7 @@ import sys
 import time
 import urllib.request
 
+import soundings
 import station_forecast
 import update_weather as weather
 from update_weather import KINDS, UTC, amount, held, pack, renew
@@ -71,7 +72,9 @@ MODELS = {
 # The weather of GEOS-FP, which is in other files: at the levels, near the ground, and what falls. The wind near the ground and
 # the height of 1000 hPa are only there as the means of an hour. The mean of the hours before and after is used for those.
 ALOFT, HEAT, RAIN, MEANS = 'inst3_3d_asm_Cp', 'inst3_2d_smp_Nx', 'inst3_2d_met_Nx', 'tavg1_2d_slv_Nx'
+AIR = {'T': 'K', 'QV': 'kg kg-1', 'U': 'm s-1', 'V': 'm s-1'}  # what the soundings have of each level
 WEATHER = {ALOFT: (0,), HEAT: (0,), RAIN: (0,), MEANS: (-.5, .5)}  # with how many hours from the moment they are for
+SPARE = 150  # seconds before the time is up, from when on an hour gets no soundings any more
 MOST = 250  # on either scale: a million times what is 10 on amount()'s, or 250 parts of ozone in a billion. More is a mistake
 
 
@@ -102,7 +105,7 @@ class Remote(io.RawIOBase):
     BLOCK = 1 << 19
 
     def __init__(self, url):
-        self.url, self.place, self.blocks = url, 0, {}
+        self.url, self.place, self.blocks, self.ready = url, 0, {}, []
         self.blocks[0], self.size = part(url, 0, self.BLOCK - 1)
         if self.size is None:
             raise ValueError('no such file')
@@ -126,11 +129,24 @@ class Remote(io.RawIOBase):
             self.blocks[number], _ = part(self.url, start, min(self.size, start + self.BLOCK) - 1)
         return self.blocks[number]
 
+    def ahead(self, places):
+        """Get what is about to be read, from each first to last byte, and in one go where that is close together."""
+        spans = []
+        for first, last in sorted(places):
+            if spans and first - spans[-1][1] < self.BLOCK * 2:
+                spans[-1][1] = max(last, spans[-1][1])
+            else:
+                spans.append([first, last])
+        self.ready += [(first, part(self.url, first, last)[0]) for first, last in spans]
+
     def readinto(self, room):
         first, last = self.place, min(self.size, self.place + len(room))
         if last <= first:
             return 0
-        if last - first > self.BLOCK // 4:
+        ready = next((data[first - start:last - start] for start, data in self.ready if start <= first and last <= start + len(data)), None)
+        if ready is not None:
+            found = ready
+        elif last - first > self.BLOCK // 4:
             found, _ = part(self.url, first, last - 1)
         else:
             numbers = range(first // self.BLOCK, (last - 1) // self.BLOCK + 1)
@@ -164,7 +180,9 @@ def opened(model, run, hour, width, height=HEIGHT, collection=None):
     import numpy as np
     url, valid = address(model, run, hour, collection), run + dt.timedelta(hours=hour)
     try:
-        with h5py.File(Remote(url)) as file:
+        remote = Remote(url)
+        with h5py.File(remote) as file:
+            file.ahead = remote.ahead
             when, unit = file['time'][0], file['time'].attrs['units'].decode()
             if when != 0 or unit != f'minutes since {valid:%Y-%m-%d %H:%M:%S}':
                 raise ValueError(f'for {when} {unit} instead of {valid:%Y-%m-%d %H:%M:%S}')
@@ -187,8 +205,48 @@ def numbers(file, name, unit, level=None):
     return np.where(values > 1e14, np.nan, values)
 
 
-def make(name, run, folder, hour):
-    """Write the files of one hour, and return its highs and lows, if the model has weather."""
+def levels(file):
+    """The fields of AIR, each at all levels of the soundings. They lie side by side in the file, so they come in a few requests, and not one for each."""
+    import numpy as np
+    order, places = file['lev'][:].tolist(), []
+    for name in AIR:
+        for level in soundings.LEVELS:
+            chunk = file[name].id.get_chunk_info(order.index(level))
+            if chunk.chunk_offset[1] != order.index(level):
+                raise ValueError(f'{name} is not in the order of its levels')
+            places.append((chunk.byte_offset, chunk.byte_offset + chunk.size - 1))
+    file.ahead(places)
+    return [np.stack([numbers(file, name, unit, level) for level in soundings.LEVELS]) for name, unit in AIR.items()]
+
+
+def degrees(values):
+    """Maps on the grid of the levels, with a point every .5 degrees from pole to pole and every .625 from 180° W, on that of the soundings."""
+    import numpy as np
+    x = (np.arange(soundings.WIDTH) / soundings.WIDTH + .5) % 1 * values.shape[-1]
+    left, down = np.floor(x + 1e-9).astype(int), (values.shape[-2] - 1) // (soundings.HEIGHT - 1)
+    return values[..., ::down, left] * (1 - x + left) + values[..., ::down, (left + 1) % values.shape[-1]] * (x - left)
+
+
+def air(folder, hour, ground, pressure, near, aloft):
+    """Leave the soundings of an hour for soundings.finish(). ground and pressure: in m and mb, on the grid of the levels. near and aloft: the fields of AIR near the
+    ground and at the levels. The model has nothing at a level that is under the ground, nor up to 7.5 mb above it. There, this is on the line from the
+    ground to the next level, and what is near the ground goes on below it."""
+    import numpy as np
+    full = []
+    for low, high in zip(near, aloft):
+        for i in range(len(soundings.LEVELS) - 2, -1, -1):
+            level, next = soundings.LEVELS[i:i + 2]
+            part = np.clip(np.log(pressure / level) / np.maximum(np.log(pressure / next), 1e-6), 0, 1)
+            high[i] = np.where(np.isnan(high[i]), low + (high[i + 1] - low) * part, high[i])
+        full.append(np.stack([low, *high]))
+    celsius, humidity, east, north = full[0] - 273.15, *full[1:]
+    dew = station_forecast.dew_point(humidity, np.stack([pressure, *(np.minimum(pressure, level) for level in soundings.LEVELS)]))
+    warmer = np.stack([np.zeros_like(pressure), *soundings.under(celsius[0], pressure)])
+    soundings.keep(folder, hour, *(degrees(part) for part in (ground, pressure, celsius + warmer, dew + warmer, east, north)))
+
+
+def make(name, run, folder, until, hour):
+    """Write the files of one hour, and return its highs and lows, if the model has weather. until: when to begin with an hour that gets soundings."""
     import numpy as np
     model = MODELS[name]
     with opened(model, run, hour, model['width']) as file:
@@ -198,17 +256,21 @@ def make(name, run, folder, hour):
             if not all(values.min() >= -1e-3 and values.max() < 1e9 for values in parts):
                 raise ValueError(f'{kind} out of range: {[(values.min(), values.max()) for values in parts]}')
             (folder / f'{kind}-{hour}.bin').write_bytes(pack([amount(values, field['log']) for values in parts] if 'log' in field else parts, 1, 1, 0, 0, MOST))
-    return sky(model, run, folder, hour) if model.get('weather') else None
+    return sky(model, run, folder, until, hour) if model.get('weather') else None
 
 
-def sky(model, run, folder, hour):
+def sky(model, run, folder, until, hour):
     """Write the weather of one hour on the grid of GFS, treated in the same way, so that the two can be compared. Returns
     its highs and lows."""
     import numpy as np
     look = lambda collection, off=0, grid=(model['width'],): opened(model, run, hour + off, *grid, collection=collection)
-    winds, heights, spins = {}, {}, {}
+    winds, heights, spins, aloft = {}, {}, {}, None
     with look(ALOFT, grid=(576, 361)) as file:
-        pressure, ground = regrid(numbers(file, 'SLP', 'Pa') / 100), regrid(numbers(file, 'PHIS', 'm+2 s-2') / 9.80665)
+        if hour in soundings.chosen(model['hours'][run.hour]) and time.monotonic() < until:
+            with soundings.spare(f'GEOS-FP for hour {hour}'):
+                aloft = levels(file)  # first, because the maps need some of the same
+        height = numbers(file, 'PHIS', 'm+2 s-2') / 9.80665
+        pressure, ground = regrid(numbers(file, 'SLP', 'Pa') / 100), regrid(height)
         for level in (*weather.LEVELS, weather.JET):
             wind = [numbers(file, part, 'm s-1', level) for part in 'UV']
             winds[level] = [regrid(fill(part, weather.blur)) for part in wind]  # not around a pole, where east is another way for each point
@@ -218,10 +280,14 @@ def sky(model, run, folder, hour):
     for off in WEATHER[MEANS]:
         with look(MEANS, off) as file:
             hours.append([numbers(file, 'U10M', 'm s-1'), numbers(file, 'V10M', 'm s-1'), numbers(file, 'H1000', 'm')])
-    *winds[''], heights[1000] = (regrid((before + after) / 2) for before, after in zip(*hours))
+    *breeze, low = ((before + after) / 2 for before, after in zip(*hours))
+    winds[''], heights[1000] = [regrid(part) for part in breeze], regrid(low)
     with look(HEAT) as file:
-        celsius = regrid(numbers(file, 'T2M', 'K') - 273.15)
-        dew = regrid(station_forecast.dew_point(numbers(file, 'QV2M', 'kg kg-1'), numbers(file, 'PS', 'Pa') / 100))
+        kelvin, humidity, surface = numbers(file, 'T2M', 'K'), numbers(file, 'QV2M', 'kg kg-1'), numbers(file, 'PS', 'Pa') / 100
+        celsius, dew = regrid(kelvin - 273.15), regrid(station_forecast.dew_point(humidity, surface))
+    if aloft:
+        with soundings.spare(f'GEOS-FP for hour {hour}'):  # every other point of the files near the ground is one of the grid that the levels are on
+            air(folder, hour, height, surface[::2, ::2], [part[::2, ::2] for part in (kelvin, humidity, *breeze)], aloft)
     with look(RAIN) as file:
         clouds = [regrid(numbers(file, name, '1')) for name in ('CLDLOW', 'CLDMID')]
         rate, snow = (regrid(numbers(file, name, 'kg m-2 s-1') * 3600) for name in ('PRECTOT', 'PRECSNO'))
@@ -287,8 +353,9 @@ def build(name, run, end, folder):
     hours = model['hours'][run.hour]
     if model.get('weather'):
         station_forecast.prepare(folder)
+    above = None
     with multiprocessing.Pool(AT_ONCE) as pool:  # which stops its helpers at once when one of them fails, or at the end
-        made, centres = pool.imap(functools.partial(make, name, run, folder), hours), []
+        made, centres = pool.imap(functools.partial(make, name, run, folder, end - SPARE), hours), []
         for _ in hours:
             try:
                 centres.append(made.next(max(0, end - time.monotonic())))
@@ -296,9 +363,11 @@ def build(name, run, end, folder):
                 raise ValueError(f'only {len(centres)} of {len(hours)} times before the time was up') from None
         if model.get('weather'):
             pool.map(functools.partial(weather.moves, folder), itertools.pairwise(hours))
+            with soundings.spare('GEOS-FP'):
+                above = soundings.finish(folder, pool.map)
     index = {'updated': f'{run:%Y-%m-%dT%H:%M:%SZ}', 'folder': folder.name, 'hours': list(hours), 'fields': shapes(model)}
     if model.get('weather'):
-        index |= {'centres': centres, 'stations': station_forecast.finish(folder, hours)}
+        index |= {'centres': centres, 'stations': station_forecast.finish(folder, hours), 'soundings': above}
         weather.tidy(folder)
     return index
 
@@ -307,7 +376,7 @@ def update(name, path, now, end):
     """Bring one model up to date. Returns whether what the folder has now will do, so that one missed run is no alarm."""
     model = MODELS[name]
     path.mkdir(parents=True, exist_ok=True)
-    fits = lambda last, run: last['hours'] == list(model['hours'][run.hour]) and last['fields'] == shapes(model) and files(model, last['hours'])
+    fits = lambda last, run: last['hours'] == list(model['hours'][run.hour]) and last['fields'] == shapes(model) and ('soundings' in last or not model.get('weather')) and files(model, last['hours'])
     last, have = held(path, fits)
     began = time.monotonic()
     try:

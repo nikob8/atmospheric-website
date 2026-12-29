@@ -7,6 +7,9 @@ import { ago } from './feed.js';
 const $ = id => document.getElementById(id);
 const make = (tag, text = '', props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
 
+const BUTTONS = ['action', 'air']; // of the card
+const USUAL = 300, LEAST = 130; // pixels: how high a drawing on the card is, and has to be at least
+
 /** Scroll the menu so that a group that was just opened shows from its name on, and to its end if there is room, and the name of one that was closed. */
 function reach(fold) {
   const panel = $('menu-panel');
@@ -147,7 +150,9 @@ export class Card {
    * ask: a function that returns { title, lines, link }, or null when there is nothing (more) to say. Or null, to close. It may
    * also have timing, { stage, name, text }, to say first whether it is now, coming or over, links, a list of { text, by, at, url } to
    * read more, quote, one of these with what somebody wrote, and lang and tongue, the code and the name of the language if that is not English, hours, a list of rows
-   * of words that go in columns, with rest, the lines after those, and coming, whether some of them have yet to arrive, and action, { text, go }, for a button.
+   * of words that go in columns, with rest, the lines after those, and coming, whether some of them have yet to arrive, action and air, each { text, go }, for buttons,
+   * and plot, { name, draw }, where draw(room, last, height) returns the drawing to show under the lines, which stays until its name is another one. room is how wide it can be, last is the drawing that it takes the place of,
+   * and height is how high, which is less than usual when that does not fit on the card.
    */
   show(ask) {
     this.ask = ask;
@@ -172,7 +177,7 @@ export class Card {
   /** Ask again, so that an open card never shows something that is over. */
   refresh() {
     const about = this.ask?.(), key = JSON.stringify(about ?? null), read = [about?.quote, ...about?.links ?? []].filter(one => /^https?:\/\//.test(one?.url));
-    if (about?.action) $('card-action').onclick = about.action.go;
+    for (const button of BUTTONS) if (about?.[button]) $(`card-${button}`).onclick = about[button].go;
     if (key === this.shown) { // keep keyboard focus where it is
       if (about) $('card-lines').querySelectorAll('time').forEach((age, i) => { age.textContent = ago(read[i].at); });
       return;
@@ -184,6 +189,7 @@ export class Card {
     if (about) {
       $('card-title').textContent = about.title;
       const safe = about.link?.url.startsWith('https://');
+      const last = this.plot, held = last?.node.contains(document.activeElement), pointed = last?.pointed; // it forgets that when it goes
       const time = about.timing && make('p', '', { className: `timing ${about.timing.stage}` });
       time?.append(make('b', about.timing.name), ` ${about.timing.text}`);
       $('card-lines').replaceChildren(...time ? [time] : [], ...about.lines.map(line => make('p', line)), ...this.table(about.hours), ...(about.rest ?? []).map(line => make('p', line)), ...read.map(one => {
@@ -196,10 +202,22 @@ export class Card {
         return item;
       }));
       $('card-lines').classList.toggle('report', !!about.links);
-      $('card-action').hidden = !about.action;
-      if (about.action) $('card-action').textContent = about.action.text;
+      if (last) last.pointed = pointed;
+      for (const button of BUTTONS) {
+        $(`card-${button}`).hidden = !about[button];
+        if (about[button]) $(`card-${button}`).textContent = about[button].text;
+      }
       $('card-link').hidden = !safe;
       if (safe) { $('card-link').textContent = about.link.text; $('card-link').href = about.link.url; }
+      this.plot = null;
+      if (about.plot) {
+        const room = make('div', '', { className: 'plot' }), draw = height => { this.plot = about.plot.draw(room.clientWidth, last, height); room.replaceChildren(this.plot.node); };
+        $('card-lines').append(room);
+        draw(USUAL);
+        const over = Math.max(...['card', 'card-lines'].map(id => $(id).scrollHeight - $(id).clientHeight));
+        if (over > 0) draw(Math.max(LEAST, USUAL - over));
+        if (held) this.plot.focus();
+      }
     }
     this.changed();
   }

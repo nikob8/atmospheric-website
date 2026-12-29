@@ -432,6 +432,9 @@ export class Forecast {
       && (this.shown?.time !== this.times[this.wanted] || [...this.kinds].some(kind => !this.settled(kind)));
   }
 
+  /** Fetch and unpack a file, as build() in field-build.js does. */
+  unpack(url, shape) { return (this.unpacker ??= new Unpacker()).unpack(url, shape); }
+
   /** Fetch what is wanted for a time, or only some kinds of it. */
   load(time, kinds = [...this.kinds]) {
     const others = new Set([...this.cache.values()].filter(field => field.busy !== undefined && field.busy !== time).map(field => field.busy));
@@ -446,8 +449,7 @@ export class Forecast {
       const loading = { failed: had?.failed, busy: time };
       const here = () => this.cache.get(name) === loading; // still wanted
       this.cache.set(name, loading);
-      this.unpacker ??= new Unpacker();
-      this.unpacker.unpack(new URL(`../data/${name}.bin`, import.meta.url).href, shape).then(data => {
+      this.unpack(new URL(`../data/${name}.bin`, import.meta.url).href, shape).then(data => {
         if (here()) this.cache.set(name, Object.assign(new (table ? Table : Field)(kind, shape, data), { model, run: model.index.folder, used: performance.now() }));
       }).catch(error => {
         console.warn(error);
