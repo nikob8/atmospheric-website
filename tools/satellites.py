@@ -204,7 +204,14 @@ class Satellite:
         column, row = np.broadcast_to(column, (2 * HEIGHT, len(lon))).copy(), np.broadcast_to(row, (2 * HEIGHT, len(lon))).copy()
         found, good = (cv2.remap(np.float32(one), column, row, cv2.INTER_LINEAR, borderValue=0) for one in (warmth, whole))
         mean = lambda one: one.reshape(HEIGHT, 2, -1, 2).mean((1, 3))
-        return np.where(mean(good) > .99, mean(found), np.nan).astype(np.float16)
+        return self.whole(np.where(mean(good) > .99, mean(found), np.nan).astype(np.float16))
+
+    def whole(self, warmth):
+        """The picture, unless some of its own part is missing. Now and then a file has only strips of the Earth."""
+        lost = np.isnan(warmth[np.abs(LAT) < 60][:, self.share > .3]).mean()
+        if lost > .01:
+            raise ValueError(f'{lost:.0%} of the picture is missing')
+        return warmth
 
 
 class Meteosat(Satellite):
@@ -219,7 +226,7 @@ class Meteosat(Satellite):
         self.layer, self.over, self.every, self.scan, self.shades = layer, over, every, scan * MINUTE, shades
 
     def find_times(self, start, end):
-        about = get(f'{EUMETSAT}{self.layer.replace(":", "/")}/wms?service=WMS&version=1.3.0&request=GetCapabilities').decode()
+        about = fetch(f'{EUMETSAT}{self.layer.replace(":", "/")}/wms?service=WMS&version=1.3.0&request=GetCapabilities', 'text/xml', PATIENCE).decode()
         newest = dt.datetime.fromisoformat(re.search(r'<Dimension name="time"[^>]*>[^<]*/([\dT:-]+)[.\d]*Z/PT', about)[1]).replace(tzinfo=dt.timezone.utc)
         return {when + self.scan: [self.address(when)] for when in every(self.every, start - self.scan, min(end, newest))}
 
@@ -232,36 +239,40 @@ class Meteosat(Satellite):
     def look(self, addresses):
         import cv2
         from PIL import Image
-        shade = np.asarray(Image.open(io.BytesIO(fetch(addresses[0], PATIENCE))).convert('L'))
+        shade = np.asarray(Image.open(io.BytesIO(fetch(addresses[0], 'image/jpeg', PATIENCE))).convert('L'))
         if shade.shape != (HEIGHT, len(self.columns)):
             raise ValueError(f'not the size that was asked for: {shade.shape}')
         warmth = np.interp(np.arange(256), *zip(*self.shades))[shade].astype(np.float16)
         far = np.cos(np.radians(LAT))[:, None] * np.cos(np.radians(LON[self.columns] - self.over)) < .4  # over 66 degrees from the place below the satellite
-        warmth[cv2.dilate(np.uint8(far & (shade > 249)), np.ones((9, 9))) > 0] = np.nan  # white, because the satellite does not see that far
-        return warmth
+        white = shade > 249
+        if (lost := white[~far].mean()) > .02:  # clouds are hardly ever that cold
+            raise ValueError(f'{lost:.0%} of the picture is blank')
+        warmth[cv2.dilate(np.uint8(far & white), np.ones((9, 9))) > 0] = np.nan  # the satellite does not see that far
+        return self.whole(warmth)
 
 
-def fetch(address, patience):
-    """A picture from EUMETSAT, if it is there and arrives within so many seconds. When many are asked for, it can be slow, or too busy."""
+def fetch(address, kind, patience):
+    """A file of that kind from EUMETSAT, if it is there and arrives within so many seconds. When many are asked for, it can be slow, or too busy."""
     end = time.monotonic() + patience
     while True:
         try:
-            return arrive(address, end, patience)
+            return arrive(address, kind, end)
         except urllib.error.HTTPError as error:
             if error.code < 500 or time.monotonic() > end - 5:
                 raise
             time.sleep(3)
 
 
-def arrive(address, end, patience):
-    with urllib.request.urlopen(urllib.request.Request(address, headers={'User-Agent': 'globe-updater/1'}), timeout=patience) as answer:
-        if answer.headers['Content-Type'] != 'image/jpeg' or answer.headers['Warning']:  # what is wrong, or a picture of another time
+def arrive(address, kind, end):
+    left = lambda: end - time.monotonic()
+    with urllib.request.urlopen(urllib.request.Request(address, headers={'User-Agent': 'globe-updater/1'}), timeout=max(1, left())) as answer:
+        if answer.headers.get_content_type() != kind or answer.headers['Warning']:  # what is wrong, or a picture of another time
             raise ValueError(f'{answer.headers["Warning"] or answer.read(600).decode(errors="replace")}')
         data = b''
         while part := answer.read1(1 << 16):
             data += part
-            if time.monotonic() > end:
-                raise TimeoutError(f'only {len(data) // 1024} kB in {patience} seconds')
+            if left() < 0:
+                raise TimeoutError(f'only {len(data) // 1024} kB in time')
     return data
 
 

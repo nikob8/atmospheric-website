@@ -56,6 +56,7 @@ export class Clouds extends Film {
     Object.assign(this, { few, upload, changed });
     this.feed = new Feed(`${FOLDER}index.json`, data => this.take(data), changed);
     this.mesh.visible = false;
+    document.addEventListener('visibilitychange', () => this.check());
   }
 
   set on(on) {
@@ -99,8 +100,10 @@ export class Clouds extends Film {
     for (let one; this.wanted && !document.hidden && (one = this.missing);) {
       try {
         const [map, way] = await Promise.all([this.fetch(one.name), this.fetch(one.flow, RGFormat)]);
-        if (this.listed.some(({ name }) => name === one.name)) this.put({ ...one, map, way });
-        else this.drop([{ map, way }]); // the list is a newer one by now
+        this.tried = 0;
+        if (!this.listed.some(({ name }) => name === one.name)) continue; // the list is a newer one by now
+        for (const texture of [map, way]) this.upload(texture);
+        this.put({ ...one, map, way });
       } catch (error) {
         console.warn(error);
         this.tried = Date.now();
@@ -118,8 +121,7 @@ export class Clouds extends Film {
     const answer = await fetch(new URL(FOLDER + name, import.meta.url), { signal: AbortSignal.timeout(120000) });
     if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
     const map = await picture(await answer.blob(), format);
-    map.onUpdate = () => { map.image.close(); map.onUpdate = null; }; // the graphics card has it, and it would take four times as much room here
-    this.upload(map);
+    map.onUpdate = () => { map.image.close(); map.onUpdate = null; }; // the graphics card has it then, and it would take four times as much room here
     return map;
   }
 
@@ -214,14 +216,17 @@ export class Clouds extends Film {
     if (!this.time || this.hidden || Date.now() - this.time > LAST) return ''; // the note of the clouds says why
     const beyond = this.led !== null ? ` Estimated after ${clock(this.time)}` : '';
     if (this.paused) return `Stands still, like the radar.${beyond}`;
-    if (!this.there) return this.busy || !this.tried ? 'Loading' : 'Not available right now';
+    if (!this.complete && !this.begun) return this.state;
     if (beyond) return `In step with the radar.${beyond}`;
     const hours = Math.round((this.time - this.times[0]) / HOUR), span = hours > 1 ? `${hours} hours` : 'hour';
     return this.feed.fresh ? `The past ${span} in a loop` : `The ${span} up to ${clock(this.time)}, in a loop`;
   }
 
+  /** Why something is not here. */
+  get state() { return this.busy || !this.tried ? 'Loading' : 'Not available right now'; }
+
   get note() {
-    if (!this.wanted || !this.time) return this.feed.note;
+    if (!this.wanted || !this.time) return this.wanted && this.listed.length ? this.state : this.feed.note;
     if (!this.feed.fresh) return `No current picture. The last is from ${ago(this.time)}`;
     const late = (this.late ?? []).map(([area, time]) => `. ${area}: last seen ${ago(Date.parse(time))}, and estimated since`).join('');
     return `Seen by satellites ${ago(this.time)}${this.hidden ? '. Hidden while the weather forecast is showing' : late}`;

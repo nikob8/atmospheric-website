@@ -156,9 +156,10 @@ jobs:
         run: |
           mkdir -p site/data/clouds && cd site/data/clouds
           from="${{ steps.pages.outputs.base_url }}/data/clouds"
-          curl -sfL --retry 3 --retry-all-errors "$from/index.json" -o /tmp/clouds.json || exit 0
+          fetch="curl -sfL --connect-timeout 10 --speed-limit 1000 --speed-time 10 --retry 3 --retry-all-errors"
+          $fetch "$from/index.json" -o /tmp/clouds.json || exit 0
           jq -r '.pictures[] | .picture, .flow' /tmp/clouds.json | grep -E '^[0-9a-f-]+(-flow)?\.webp$' | sed "s|^|$from/|" |
-            xargs -r curl -sfLZ --parallel-max 8 --retry 3 --retry-all-errors --remove-on-error --remote-name-all || true
+            xargs -r $fetch -Z --parallel-max 8 --remove-on-error --remote-name-all || true
           mv /tmp/clouds.json index.json
       - name: Fetch the newest clouds
         if: ${{ !cancelled() }}

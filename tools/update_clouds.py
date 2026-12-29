@@ -27,8 +27,9 @@ index.json      {updated, made, west, north, south, pictures, late, before}: upd
                     flow        and of the one that says how its clouds move
                     reach       what that is counted in, as below
                     late        if some satellite's picture was not there yet: which,
-                                and the time of its last one. There the clouds are
-                                carried on from that, and it is made again later
+                                the time of the last one, and whether that is its
+                                own or from the mosaic that stands in for it. There
+                                the clouds are carried on, and it is made again later
                 late lists the areas where the newest picture goes back to one of
                 much earlier, each with the time of that. before has the files that
                 were in the index before this one, for pages that still have that.
@@ -51,6 +52,7 @@ import io
 import json
 import pathlib
 import sys
+import time
 
 import numpy as np
 
@@ -68,6 +70,7 @@ FADE = 62, 70  # degrees from the equator where the clouds start to fade, and wh
 GROUND, LAND, ICE, SKY = 'TMP:surface', 'LAND:surface', 'ICEC:surface', 'TCDC:entire atmosphere'
 LOW = .6  # how much cloud a low one is at most, when it is not colder than that
 AT_ONCE = 4  # pictures, so that not too much is in memory
+ENOUGH_TIME = 150  # seconds, after which no more pictures are begun
 ENOUGH = 3  # pictures of a satellite that did not arrive, and none that did, until it is taken to be out of order
 HOUR = 60 * MINUTE
 EYES = {eye.name: eye for eye in (*SATELLITES, MOSAIC)}
@@ -131,8 +134,15 @@ def plan(when, times):
 
 
 def late(when, parts):
-    """The satellites of which that has no picture for that time or later, and the time of the last one."""
-    return {name: f'{from_[-1]:%Y-%m-%dT%H:%MZ}' for name, (_, from_) in parts.items() if from_[-1] < when}
+    """The satellites that have no picture of their own for that time or later in that, with the time of the last one that it is made from, and of what."""
+    return {name: [f'{from_[-1]:%Y-%m-%dT%H:%MZ}', eye] for name, (eye, from_) in parts.items() if from_[-1] < when or eye != name}
+
+
+def better(one, other):
+    """Whether a picture gains from being made again, by its late from now and the one from before. Not if any satellite has less than it had, which is out of order for now."""
+    rank = lambda late, name: (late[name][1] == name, late[name][0]) if name in late else (True, 'whole')
+    gains = [(rank(one, name), rank(other, name)) for name in one.keys() | other.keys()]
+    return any(new > old for new, old in gains) and all(new >= old for new, old in gains)
 
 
 def make(when, parts, views, grounds):
@@ -186,11 +196,11 @@ def wanted(last):
     return [last - i * MINUTE for i in range(0, RECENT + 1, 10)] + [t for t in (first - i * HOUR for i in range(OLDER // 60 + 1)) if RECENT < (last - t) / MINUTE <= OLDER]
 
 
-def find(start, end):
-    """The addresses of all pictures between two times, by satellite and time."""
+def find(start, end, names=EYES):
+    """The addresses of all pictures of those satellites between two times, by satellite and time."""
     found = {}
     with concurrent.futures.ThreadPoolExecutor(len(EYES)) as pool:
-        for eye, job in [(eye, pool.submit(eye.find, start, end)) for eye in EYES.values()]:
+        for eye, job in [(EYES[name], pool.submit(EYES[name].find, start, end)) for name in names]:
             try:
                 found[eye.name] = job.result()
             except Exception as error:  # the others may do
@@ -272,7 +282,7 @@ class Work:
 
 
 def main(folder):
-    folder = pathlib.Path(folder)
+    began, folder = time.monotonic(), pathlib.Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     now, old = dt.datetime.now(UTC), held(folder)
     there = find(now - BACK * MINUTE, now)
@@ -285,7 +295,7 @@ def main(folder):
         one = have.get(when)
         if one and 'late' in one:  # it can be made better once there is more
             try:
-                one = one if late(when, plan(when, there)) == one['late'] else None
+                one = None if better(late(when, plan(when, there)), one['late']) else one
             except ValueError:
                 pass
         if not one:
@@ -295,15 +305,19 @@ def main(folder):
         return
     earliest = min(todo) - (BEFORE + MOSAIC.gap) * MINUTE
     if earliest < now - BACK * MINUTE:
-        there = find(earliest, now)
+        there |= find(earliest, now, [name for name, times in there.items() if times])  # one that does not answer would not now either
     files = {one[k] for one in old['pictures'] for k in ('picture', 'flow')}
     with concurrent.futures.ProcessPoolExecutor() as pool, concurrent.futures.ThreadPoolExecutor(8) as waiting:  # eight is what EUMETSAT allows
-        for i in range(0, len(todo), AT_ONCE):  # the newest first, and the index after each step, in case there is no time for the rest
+        for i in range(0, len(todo), AT_ONCE):  # the newest first, and the index after each step
+            if i and time.monotonic() - began > ENOUGH_TIME:
+                print(f'clouds: no time for {len(todo) - i} more pictures, which are left for the next run')
+                break
             work = work if i else Work(folder, there, pool, waiting)
             for when, one in have.items():
                 if when + BEFORE * MINUTE in todo and when not in todo and when not in work.amounts:
                     work.amounts[when] = grey(folder / one['picture'])
             done = work.run(todo[i:i + AT_ONCE])
+            done = {when: one for when, one in done.items() if when not in have or better(one.get('late', {}), have[when]['late'])}  # not if a file did not arrive after all
             have |= done
             if done:
                 save(folder, have, files)
@@ -327,7 +341,7 @@ def save(folder, have, files):
         return
     pictures = [have[when] for when in sorted(wanted(max(have))) if when in have]
     newest, areas = pictures[-1], {one.name: one.area for one in SATELLITES}
-    behind = [[areas[name], time] for name, time in newest.get('late', {}).items() if moment(newest['time']) - moment(time) >= LATE * MINUTE]
+    behind = [[areas[name], time] for name, (time, _) in newest.get('late', {}).items() if moment(newest['time']) - moment(time) >= LATE * MINUTE]
     named = {one[k] for one in pictures for k in ('picture', 'flow')}
     top = round(float(LAT_TOP), 4)
     index = {'updated': newest['time'], 'made': f'{dt.datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}', 'west': -180, 'north': top, 'south': -top, 'pictures': pictures, 'late': behind, 'before': sorted(files - named)}
