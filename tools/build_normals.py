@@ -2,7 +2,8 @@
 """Make the files in tools/normals, which say what is normal and what is extreme for every place and time of year. Those about
 fires and the air are from build_air_normals.py.
 
-    pip install -r tools/requirements.txt numcodecs==0.18.0
+    pip install -r tools/requirements.txt
+    pip install numcodecs==0.18.0
     python3 tools/build_normals.py /tmp/normals
 
 Do this once a year, and when NOAA has changed GFS. The folder is for what it downloads, and needs 12 GB. All together it
