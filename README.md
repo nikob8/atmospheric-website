@@ -1,8 +1,8 @@
 # Atmospheric website
 
 An interactive black Earth with the clouds of the past five hours as satellites see them, the rain and snow that
-radars saw in the past two hours, city lights at night, live cyclones, fires, weather stations, and US weather warnings and
-watches, red circles where the weather, fires or the air are [extreme for the place](#how-unusual-events-are-found), a
+radars saw in the past two hours, city lights at night, live cyclones, fires, weather stations, US weather warnings and
+watches, [how dangerous each storm over the US is](#how-the-danger-of-storms-is-shown) and where severe ones are expected there, red circles where the weather, fires or the air are [extreme for the place](#how-unusual-events-are-found), a
 five-day weather forecast, with [the air above any place](#how-the-skew-ts-are-made) as a skew-T when you click there, also [as the airports would report it](#how-the-forecast-for-the-stations-is-made), and forecasts of dust, smoke and air quality, with [what is measured on the ground](#how-measured-air-quality-is-compared-with-the-model) to compare, and of [turbulence and icing](#how-turbulence-and-icing-are-worked-out) for aircraft, with what pilots report. Cities and US counties appear as you zoom in.
 Plain HTML, CSS and JavaScript, with no build step. `site/` is the whole website.
 
@@ -20,7 +20,7 @@ browsers block modules opened from disk:
     python3 tools/update_pilots.py site/data
     python3 -m http.server --directory site
 
-Then open http://localhost:8000. For the clouds, the weather and air layers, turbulence and icing, and all of the US warnings and watches, also
+Then open http://localhost:8000. For the clouds, the weather and air layers, turbulence and icing, the outlook for severe storms in the US, and all of the US warnings and watches, also
 fetch those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
 
     python3 -m venv .venv
@@ -34,6 +34,7 @@ fetch those. This needs Python 3.12 or newer, and on a Mac, macOS 15 or newer:
     .venv/bin/python tools/update_monitors.py site/data
     .venv/bin/python tools/update_aviation.py site/data/aviation
     .venv/bin/python tools/update_alerts.py site/data
+    .venv/bin/python tools/update_outlook.py site/data
     .venv/bin/python tools/update_unusual.py site/data
 
 On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
@@ -41,11 +42,11 @@ On Windows, write `.venv\Scripts\` in place of `.venv/bin/`.
 ## How it stays live
 
 `.github/workflows/site.yml` runs on GitHub. An outside timer starts it every 30 minutes, because GitHub's own schedule
-comes only every few hours. It fetches new clouds, fires, cyclones, reports of weather stations and pilots, measurements of air quality, warnings for aircraft, US warnings and watches, and news of unusual events, and publishes the site to GitHub Pages. If a
+comes only every few hours. It fetches new clouds, fires, cyclones, reports of weather stations and pilots, measurements of air quality, warnings for aircraft, US warnings and watches, the outlook for severe storms in the US, and news of unusual events, and publishes the site to GitHub Pages. If a
 source is down, the site keeps what it last said, and the menu shows how old it is. US warnings for tornadoes,
 thunderstorms, floods and snow squalls change by the minute, and there is a new radar picture every ten minutes, so
 the page looks for those itself, every three minutes, and for the list of tornado and severe thunderstorm watches
-too.
+and the danger of each storm over the US too.
 
 The timer is `tools/timer.gs`, which runs in [Google Apps Script](https://script.google.com) under the owner's Google
 account, at no cost. It holds a GitHub token that may do one thing, Actions, in this repository only. To set it up:
@@ -142,6 +143,8 @@ time, for the height of the ground and the type of precipitation, and keeps its 
 | Night lights | [NASA Black Marble for 2025](https://doi.org/10.5067/VIIRS/VJ146A4.002), from the VIIRS instrument on NOAA-20, a point every 5 km, or 10 km on phones | Not live: a map of a year of clear nights, so a blackout of a few weeks hardly shows. Gas flares count as lights. Beyond 50° north and south the faintest lights are left out, because aurora looks the same there. Shown only where the sun is down now, and like the clouds, not under the colours of the weather or with a forecast for another time. |
 | US weather warnings | National Weather Service, through [Iowa State University](https://mesonet.agron.iastate.edu/) | Solid lines: dangerous weather is there or on its way. Tornado in red, severe thunderstorm in yellow, hurricane, tropical storm and storm surge in purple, winter storm, cold and freeze in blue, wind on land and at sea in orange, flood in green, and heat and fire weather in pink. Where lines run together, the one shown is the more urgent, in that order. Tornado, thunderstorm, flash flood, flood and snow squall warnings, and those for the extreme wind of a hurricane, are for a small area each, and the page asks for them every three minutes. Without an answer they disappear after an hour. Those for a river say how high the flood is expected to be. The others go by county, and neighbouring ones of one colour are drawn as one area. Rivers and counties are as old as the last run of the job, and not shown from a file older than 12 hours. High surf, dust and short warnings at sea are left out. |
 | US weather watches | The same | Dashed lines in the same colours: dangerous weather is possible, hours or days from now. Drawn as the warnings by county are, but each tornado or thunderstorm watch by itself. A new one of those is the box that the Storm Prediction Center announced, until the next run of the job brings its counties. A watch that becomes a warning turns into a solid line. |
+| US storm danger | [ProbSevere](https://cimss.ssec.wisc.edu/probsevere/ps) of NOAA and the University of Wisconsin | Storms over the mainland US, with the chance that each brings large hail (an inch or more), damaging wind (58 mph or more) or a tornado within the next hour. A dot from far away and an outline from close by, from violet at 10% to nearly white at 90%, and thin and grey below 10%. The chance is written beside it once you are closer, with that of a tornado in red from 10% on. The menu lists the five most dangerous from 30% on, one for each city. New every two minutes, and the page asks every three, or every nine when the browser is set to save data. A computer works it out, and it is not a warning. See [how it is shown](#how-the-danger-of-storms-is-shown). |
+| US storm outlook | [Storm Prediction Center](https://www.spc.noaa.gov/products/outlook/) of the National Weather Service | Off until you switch it on. Where its forecasters expect severe thunderstorms, today and on each of the next seven days, in their colours: marginal, slight, enhanced, moderate and high risk, and a pale green for storms that are hardly ever severe. Pick the day in the panel, or move the time of the forecast. From the fourth day on they give only a chance, from 15% up. The card has the chances of hail, wind and tornadoes within 25 miles for the first two days, and a link to what the forecasters write. A day goes from 12:00 to 12:00 UTC. It is as old as the last run of the job, and not shown from a file older than 12 hours. |
 | US counties | [Natural Earth](https://www.naturalearthdata.com/), as the other outlines | From the zoom at which a state fills much of the screen. Also the parishes of Louisiana, the boroughs of Alaska and the municipalities of Puerto Rico. Connecticut has its eight counties, as in the weather warnings, and not the planning regions that the Census uses since 2022. A name shows once it fits in its county. |
 | Cities | [Natural Earth](https://www.naturalearthdata.com/) for 7,300 places and how early each appears, and [GeoNames](https://www.geonames.org/) for most of the names and for 23,000 more towns | The largest and those that matter most in their region first, and close up nearly all places with over 15,000 people. Most parts of large cities are left out. A name that has no room waits until you are closer, so some suburbs never show. Names are mostly the English ones, and without accents where a place is written in other letters. |
 
@@ -247,6 +250,7 @@ They work anywhere on the page, and the menu has a list of them, `#keys` in `sit
 - `site/js/controls.js`: mouse, touch and keyboard
 - `site/js/fires.js`, `cyclones.js`, `warnings.js`, `watches.js`: what happens now, each with a `Feed` from `feed.js`. `alerts.js` has what
   warnings and watches share: their colours, their outlines and what the card says
+- `site/js/storms.js`, `outlook.js`: the danger of each storm over the US, which the page fetches from NOAA itself, and the outlook for the coming days
 - `site/js/unusual.js`: the red circles and what their cards say. `pulses.js` draws the circles
 - `site/js/stations.js`: the weather stations. `station-draw.js` draws one, and puts the letters of a METAR into words. `station-forecast.js` has what the model
   has at the same stations, on the map and on the card
@@ -270,6 +274,7 @@ They work anywhere on the page, and the menu has a list of them, `#keys` in `sit
 - `tools/update_monitors.py`: fetches what air quality monitors measure, checks the citizen sensors, and looks up what GEOS-CF has at the same place and hour. A network more is a function like `airnow()` there, in `NETWORKS`
 - `tools/update_pilots.py`: fetches the reports of pilots and the warnings for aircraft
 - `tools/update_alerts.py`: fetches the counties and rivers of the US weather warnings and watches, and joins them
+- `tools/update_outlook.py`: fetches the outlook for severe storms in the US
 - `tools/update_clouds.py`: finds the clouds in what the satellites saw in the last hours, and how they move. `tools/satellites.py` fetches the pictures of each satellite and joins them
 - `tools/update_weather.py`: fetches the weather forecast and shrinks it. `tools/motion.py` finds how the weather moves from one map to the next, and
   `tools/station_forecast.py` writes what the models have at the airports
@@ -305,8 +310,8 @@ They work anywhere on the page, and the menu has a list of them, `#keys` in `sit
 
 Call `changed()` whenever something should be drawn again. Nothing is drawn while nothing changes.
 
-Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 daylight, 1.5 clouds, 1.7 radar, 2 to 4 fields, 5 grid,
-9 to 13 outlines, 20 points, just above 20 the warnings for aircraft, watches and then warnings, 21 storm tracks, 22 the red circles. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
+Angles are in radians. Drawing order: 0 the black Earth, 0.5 night lights, 1 daylight, 1.5 clouds, 1.6 the colours of the storm outlook, 1.7 radar, 2 to 4 fields, 5 grid,
+9 to 13 outlines, 20 points, just above 20 the lines of the storm outlook, the warnings for aircraft, watches and then warnings, 21 storm tracks, 22 the red circles. Of the weather, 2 is colours, 3 pressure and height lines, and 4 wind.
 
 - **A field on a latitude and longitude grid**, such as a weather model, is a `surface()` with the
   data as a texture. Its shader gets the point on the Earth for every pixel, poles included.
@@ -422,8 +427,8 @@ malware was found and is still there. If one of them has the site, its headlines
 
 ## Security
 
-- **The page runs only its own programs.** Its `Content-Security-Policy`, at the top of `site/index.html`, tells the browser to run nothing but the files of this site, and to ask nobody but RainViewer and Iowa State
-  University for data. three.js is one of those files too, so that no other site can change it. For another version, take `three.module.min.js` and `three.core.min.js` from its npm package, and change the credits below.
+- **The page runs only its own programs.** Its `Content-Security-Policy`, at the top of `site/index.html`, tells the browser to run nothing but the files of this site, and to ask nobody but RainViewer, Iowa State
+  University and NOAA's public files at Amazon for data. three.js is one of those files too, so that no other site can change it. For another version, take `three.module.min.js` and `three.core.min.js` from its npm package, and change the credits below.
 - **Whatever comes from outside is only text.** Headlines, quotes and reports are put on the page as text and never as code. For the unusual events, letters that do not show are taken out first. Links have to be encrypted (`https`), and the site that they lead to gets neither a
   way back to this page nor its address.
 - **The articles are never opened,** neither by the programs here nor by the page. They read the lists of GDELT, which have the headline, the address and the places. An article is opened when a visitor clicks on it, in a tab of its own.
@@ -431,6 +436,17 @@ malware was found and is still there. If one of them has the site, its headlines
 
 What this cannot do: other sites are not under the control of this one. A reliable newspaper can be broken into, or show a harmful advertisement, and lists of unsafe sites learn of that only after some time. A browser that is up to date protects
 against most of that.
+
+## How the danger of storms is shown
+
+ProbSevere finds every storm on the radars of the mainland US and works out from radar, satellites, lightning and a weather model how likely it is to bring severe weather in the next 60 minutes. Severe has the meaning that it has for the weather service: hail of an inch (2.5 cm) or more,
+wind of 58 mph (93 km/h) or more, or a tornado. NOAA puts a file with all storms into its public store at Amazon every two minutes. The page asks that store for the names of the files of the last hour, and then for the newest file. It never fetches an address that does not look exactly like one of these names.
+
+- **What is shown is up to 20 minutes old,** and mostly two to five. Older storms go, because by then they have moved on. The card says from when it is. The radar layer plays the past two hours, while the outlines are always those of now, so they only fit its newest picture.
+- **A chance is not a warning.** Below 10%, where most storms are, it is only a grey outline. The warnings of the weather service, which people have looked at, are a layer of their own, and one for a storm goes first on its card.
+- **The card says where a storm moves to, and not how fast.** Followed over a few minutes, 834 pairs of storms on 27 April 2026 did go the way that the file says, half of them within 11 degrees, but it had their speed about a third too low. The description of the files says that
+  positive numbers mean north. In the files they mean south, and the page reads them so.
+- **The outlook is something else:** what forecasters expect for a whole day and a wide area. `tools/update_outlook.py` takes it from the files that the Storm Prediction Center has for maps, checks that those of one day belong together, and keeps the last good one of a day while a file is missing.
 
 ## How turbulence and icing are worked out
 
@@ -597,6 +613,8 @@ little warm air to melt snow by the method, 286 were rain, 130 snow and 20 both.
 - Measured air quality: from the US EPA [AirNow](https://www.airnow.gov/) program and the federal, state, local, tribal, Canadian and other agencies that run the monitors, accessed from https://files.airnowtech.org. These data are
   preliminary, and not for regulation, trends or public decisions. And from the volunteers of [Sensor.Community](https://sensor.community/), under the
   [Database Contents License](https://opendatacommons.org/licenses/dbcl/1-0/). Neither endorses this site.
+- Danger of storms: ProbSevere, version 3, by NOAA and the Cooperative Institute for Meteorological Satellite Studies at the University of Wisconsin-Madison, accessed from https://registry.opendata.aws/noaa-mrms-pds, open data. Outlook for storms: the Storm Prediction Center of NOAA's National Weather Service, public domain,
+  simplified a little, with colours that are lighter than its own. Neither endorses this site.
 - Radar: weather data by [RainViewer](https://www.rainviewer.com/). Its free service is for personal and educational use,
   must be credited with a link, and may stop at any time. A site that earns money needs an agreement with them, or another
   source: [LibreWXR](https://github.com/JoshuaKimsey/LibreWXR) answers in the same way, with fewer countries. `SOURCE` and `CREDIT`

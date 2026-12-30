@@ -7,6 +7,7 @@ site/data/pilot-reports.json
 site/data/flight-warnings.json
 site/data/us-warnings.json
 site/data/us-watches.json
+site/data/storm-outlook.json
 site/data/clouds/
 site/data/unusual.json
 site/data/unusual-work.json

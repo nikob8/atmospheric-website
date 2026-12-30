@@ -131,7 +131,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
   display: flex; flex-direction: column; align-items: flex-start; gap: 14px; pointer-events: none;
 }
 #foot > * { pointer-events: auto; flex: none; }
-#levels, #key, .player, #readout { background: var(--shade); border-radius: 4px; box-shadow: 0 0 0 6px var(--shade); }
+#outlook, #levels, #key, .player, #readout { background: var(--shade); border-radius: 4px; box-shadow: 0 0 0 6px var(--shade); }
 #readout:empty { visibility: hidden; }
 
 #card {
@@ -198,8 +198,10 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 .skewt dd small { font-size: 13px; color: var(--quiet); }
 #card-close { position: absolute; top: 2px; right: 2px; background: none; }
 
-#levels { max-width: var(--room); }
-#levels-row, #models-row { display: flex; align-items: center; margin: -4px 0; }
+#levels, #outlook { max-width: var(--room); }
+#outlook-row { flex-wrap: wrap; }
+#outlook p { margin: 0 0 2px; text-shadow: var(--halo); }
+#levels-row, #models-row, #outlook-row { display: flex; align-items: center; margin: -4px 0; }
 #levels-row > span { margin-left: 8px; color: var(--quiet); }
 .picker label { position: relative; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; padding: 0 5px; border: 0; color: var(--quiet); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .picker label:first-child { margin-left: -5px; }
@@ -266,11 +268,14 @@ main:has(#globe:focus-visible)::after {
 @media (max-width: 440px) { .skewt .energy { display: none; } }
 @media (max-width: 440px) { #film, #readout { font-size: 14px; } #readout { white-space: normal; margin-right: -16px; } .player:not([hidden]) ~ #readout { min-height: 2.8em; } }
 @media (max-width: 360px) { .player p, #film, #readout, #levels { font-size: 14px; } #levels label { min-width: 32px; padding: 0 4px; } #card { padding-right: 16px; } #card h2 { margin-right: 32px; } }
+@media (max-width: 383px) { #outlook-row label { min-width: 0; padding: 0 2px; } #outlook-row label:first-child { margin-left: -2px; } } /* so that eight days fit in a row */
+@media (max-width: 699px) and (max-height: 700px) { #card:not([hidden]) ~ #outlook:not([hidden]) ~ #key { display: none; } }
+@media (max-width: 699px) and (max-height: 600px), (max-width: 1239px) and (max-height: 420px) { #card:not([hidden]) ~ #outlook:has(~ #time:not([hidden])) { display: none; } } /* nor is there room for all three */
 @media (max-height: 420px) { #zoom { grid-auto-flow: column; } #foot { --room: calc(100vw - 2 * var(--edge) - 140px); gap: 10px; } #card { max-height: calc(100vh - 208px); overflow-y: auto; }
   #past { margin-bottom: -2px; }
   #foot > #card { min-height: 64px; } #card > * { flex: none; } #card-lines { overflow: visible; } #card-close { position: sticky; top: -10px; right: auto; order: -1; align-self: flex-end; margin: -10px -46px -34px 0; } }
 @media (max-height: 500px) and (max-width: 1239px) { /* a skew-T needs all the height of a phone on its side */
   #foot:has(.plot) { max-height: calc(100% - 2 * var(--edge)); } #foot > #card:has(.plot) { max-height: none; }
-  #card:has(.plot):not([hidden]) ~ :is(#levels, #key, .player, #film, #readout) { display: none; } }
+  #card:has(.plot):not([hidden]) ~ :is(#outlook, #levels, #key, .player, #film, #readout) { display: none; } }
 @media (max-height: 420px) { #card:has(.plot) #card-close { margin-right: -14px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
