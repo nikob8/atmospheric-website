@@ -85,9 +85,10 @@ export function describe(all) {
   all.sort((a, b) => a.rank - b.rank || a.until - b.until);
   const [first, ...others] = all.filter((area, i) => all.findIndex(a => a.name === area.name && a.also === area.also && when(a) === when(area)) === i);
   const place = area => area.beside ? 'Nearby' : first.beside ? 'At this place:' : 'Also';
+  const more = others.map(area => `${place(area)} ${area.name[0].toLowerCase()}${area.name.slice(1)}${area.also ? `, ${area.also}` : ''}. ${when(area)}`);
   return first ? {
     urgent: first.urgent, beside: first.beside, also: first.also, when: when(first), title: first.beside ? `${first.name} nearby` : first.name,
-    lines: [...first.notes ?? [], when(first), first.source, ...others.map(area => `${place(area)} ${area.name[0].toLowerCase()}${area.name.slice(1)}${area.also ? `, ${area.also}` : ''}. ${when(area)}`)].filter(Boolean),
+    lines: [...first.notes ?? [], when(first), first.source, ...more].filter(Boolean), others: more,
     link: { text: `Read the ${/watch/.test(first.name) ? 'watch' : 'warning'}`, url: first.url },
   } : null;
 }

@@ -103,8 +103,9 @@ export class Outlook {
   follow(time) {
     const day = this.days.find(({ until }) => time < until);
     if (!day || day.until === this.led) return;
+    const over = this.led && this.led <= Date.now(); // the last one ended by itself, and nobody moved the time
     this.led = day.until;
-    if (day !== this.day) this.pick(day.until);
+    if (day !== this.day && !over) this.pick(day.until);
   }
 
   draw() {

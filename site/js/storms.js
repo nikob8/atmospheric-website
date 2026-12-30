@@ -134,16 +134,19 @@ export class Storms {
     }
   }
 
-  /** The storm at a screen position: { item, away, within }, or null. Those within reach pixels of their middle count while they are small. within: in the outline of a larger one. The most dangerous goes first. */
+  /** The storm at a screen position: { item, away, within, weak }, or null. Those within reach pixels of their middle count while they are small. within: in the outline of a larger one. The most dangerous goes first. */
   at([x, y], view, reach) {
     if (!this.visible()) return null;
     for (const storm of this.drawn.toReversed()) {
       const at = view.project(storm.lon, storm.lat), away = Math.hypot(at.x - x, at.y - y), size = storm.radius * view.scale;
       const within = size >= reach;
-      if (within ? away <= size && inside(x, y, [shape(storm, view)]) : away < reach) return { item: storm, away, within };
+      if (within ? away <= size && inside(x, y, [shape(storm, view)]) : away < reach) return { item: storm, away, within, weak: storm.severe < SHOWN };
     }
     return null;
   }
+
+  /** Whether a place is in the outline of a storm, as that is now. */
+  over({ ring }, { lon, lat }) { return inside(lon, lat, [ring]); }
 
   /** Its middle and some places on its edge, to ask for the warnings that it is in: a line of storms can be over 100 km long. */
   places({ lon, lat, ring }) {

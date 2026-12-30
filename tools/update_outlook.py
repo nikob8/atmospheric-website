@@ -130,7 +130,10 @@ def main(folder):
     for day in last:  # of two for the same day, the one that was issued last. The first day is issued again in the course of it, and then begins later
         if day['until'] > now.timestamp() and day['issued'] >= days.get(day['until'], day)['issued']:
             days[day['until']] = day
-    data = {'updated': iso(now), 'days': [days[until] for until in sorted(days)]}
+    page, kept = f'{FOLDER}day1otlk.html', [days[until] for until in sorted(days)]
+    if len(kept) > 1 and kept[0]['url'] == kept[1]['url'] == page:  # it is about the coming day already, and that of the rest of the night has moved
+        kept[0]['url'] = f"{FOLDER}archive/{dt.datetime.fromtimestamp(kept[0]['from'], UTC):%Y/day1otlk_%Y%m%d_%H%M}.html"
+    data = {'updated': iso(now), 'days': kept}
     text = json.dumps(data, separators=(',', ':'))
     file.write_text(text, encoding='utf-8')
     print(f"storm-outlook: {answered} of {len(DAYS)} days, highest risks {[max((area['risk'] for area in day['areas']), default=None) for day in data['days']]}, {len(text) / 1024:.1f} kB")
