@@ -76,15 +76,15 @@ export class Names {
     }
   }
 
-  /** The name of the closest city to a place, up to about 160 km away, or null. Not those that show only from close by, whose file comes later. Undefined while the first file is not here. */
+  /** The closest city to a place, up to about 160 km away, or null. Not those that show only from close by, whose file comes later. Undefined while the first file is not here. */
   town({ lon, lat }) {
     const file = this.files.find(({ list }) => list === 'cities'), [x, y, z] = toVector(lon, lat);
     if (file.state === 'idle' && performance.now() > file.retry) this.load(file);
     if (file.state !== 'ready') return undefined;
     let best = null, most = Math.cos(.025);
-    for (const { up, from, lines } of this.lists.cities) {
-      const near = up[0] * x + up[1] * y + up[2] * z;
-      if (from < 7 && near > most) { best = lines[0]; most = near; }
+    for (const city of this.lists.cities) {
+      const near = city.up[0] * x + city.up[1] * y + city.up[2] * z;
+      if (city.from < 7 && near > most) { best = city; most = near; }
     }
     return best;
   }

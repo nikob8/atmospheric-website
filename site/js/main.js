@@ -101,8 +101,9 @@ function start() {
    * What a weather station, a pilot, an air quality monitor or ProbSevere about a storm says, with the first of the warnings and watches there, what the radars see and the weather of
    * the forecast. An urgent warning there, or the one that was tapped beside it, goes before all that. layer: stations, expected, reports, monitors or storms.
    * With both kinds of stations on, the card goes from what one reports to what is expected there, and back, with the time.
+   * spot: the place that was tapped in the outline of a storm. The warnings there go first, and then those that other parts of the storm are in.
    */
-  const report = (layer, station, tapped) => {
+  const report = (layer, station, tapped, spot) => {
     let gone = false; // once the station is hidden, its card does not come back with it
     const place = [stations, expected].includes(layer);
     return () => {
@@ -110,13 +111,21 @@ function start() {
       gone = !said;
       if (gone) return null;
       const model = place ? expected.lines(station) : []; // the same by the model, if that is on
-      const more = weather.lines(station, layer === monitors ? ['air'] : model.length ? AT_STATION : []), when = more.pop(), same = model.length && when === expected.when;
-      const alert = describe([...warnings.at(station, tapped), ...watches.at(station), ...sigmets.at(station)]);
-      const echo = onRadar(radar.about(station)), others = !when || same ? more : [`${when}:`, ...more]; // says first what it is, or it could be taken for what the station reports
+      const at = spot ?? station;
+      const more = weather.lines(at, layer === monitors ? ['air'] : model.length ? AT_STATION : []), when = more.pop(), same = model.length && when === expected.when;
+      const here = [...warnings.at(at, tapped), ...watches.at(at), ...sigmets.at(at)];
+      const alert = describe(layer === storms ? [...along(station, here, spot), ...here] : here);
+      const echo = onRadar(radar.about(at)), others = !when || same ? more : [`${when}:`, ...more]; // says first what it is, or it could be taken for what the station reports
       const rest = now !== expected ? [...echo, ...model.length ? [`${expected.when}:`, ...model] : [], ...others] : same ? [...others, ...said.rest, ...echo] : [...said.rest, ...echo, ...others];
       if (alert?.urgent) return { ...alert, name: said.title, lines: [...alert.lines, `${said.title}:`, ...said.lines], hours: said.hours, coming: said.coming, rest };
       return { ...said, lines: [...alert ? [`${alert.title}${alert.also ? `, ${alert.also}` : ''}. ${alert.when}`] : [], ...said.lines], rest };
     };
+  };
+  /** The urgent warnings that some part of a storm is in, without those in here. They are beside the place that was tapped, if it was one. */
+  const along = (storm, here, spot) => {
+    const found = new Map(storms.places(storm).flatMap(place => warnings.at(place)).filter(({ urgent }) => urgent).map(area => [area.url, area]));
+    for (const { url, beside } of here) if (!beside) found.delete(url);
+    return [...found.values()].map(area => spot ? { ...area, beside: true, rank: area.rank + 100 } : area); // after all that is at the place itself
   };
   /** Whether a click on a place has a skew-T to show: with weather on the globe by a model that has the air above it for that hour. */
   const airy = place => weather.on && weather.forecast.weathered && soundings.over(place);
@@ -202,14 +211,14 @@ function start() {
       const near = reach / view.scale, warning = warnings.tapped(p, view, reach);
       const event = unusual.at(p, view, place && airy(place) && !COARSE ? 6 : reach), storm = cyclones.at(p, view, reach), sign = sigmets.signed(p, view, reach);
       const beside = ({ away }) => away > 8 && place && fires.about(place, 6 / view.scale); // not on its circle or its numbers, but on a fire
-      const cell = storms.at(p, view, reach);
+      const found = storms.at(p, view, reach), cell = found && !beside(found) ? found : null, spot = cell?.within && place ? place : undefined;
       const [station] = [stations, expected, reports, monitors].map(layer => ({ layer, ...layer.at(p, view, reach) })).filter(found => found.item && !beside(found)).sort((a, b) => a.away - b.away);
       // Within 12 pixels, the line under the pointer has named the event.
       const first = event?.over && (warning || storm || station || sign || cell) ? event.away <= reach / 2 && !(station?.away < event.away || sign?.away < event.away) // what is past only if it is meant
         : event && !(event.away > 12 && (station?.away < event.away || sign?.away < event.away));
       if (first && !(storm?.away < event.away + 3)) { travel(event.item, unusual.describer(event.item, reveal), true); return; }
       const signed = sign && !(station?.away <= sign.away) && sign.item;
-      const thing = storm ? [cyclones.describer(storm.item), storm.item] : signed ? [about(signed, near, warning, signed), signed] : station ? [report(station.layer, station.item, warning), station.item] : cell ? [report(storms, cell.item, warning), cell.item] : null;
+      const thing = storm ? [cyclones.describer(storm.item), storm.item] : signed ? [about(signed, near, warning, signed), signed] : station ? [report(station.layer, station.item, warning), station.item] : cell ? [report(storms, cell.item, warning, spot), spot ?? cell.item] : null;
       if (thing) card.show(aired(...thing));
       // On the map itself: the skew-T, but first what is urgent there, or a fire or a small warning that was meant.
       else if (place && airy(place) && !(warning || fires.about(place, near) || describe(warnings.at(place))?.urgent)) card.show(air(place));

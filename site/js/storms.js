@@ -61,17 +61,20 @@ export class Storms {
   drawn = []; // those on the globe
   numbers = { visible: view => this.visible() && view.level >= NEAR, paint: (pen, view, taken) => this.chances(pen, view, taken) };
 
-  /** town(place) is the name of the nearest one, null if there is none, or undefined while that is not known. */
+  /** town(place) is the nearest one, with its name in lines, null if there is none, or undefined while that is not known. */
   constructor(changed, town) {
     this.town = town;
-    this.feed = new Newest(SOURCE, data => this.take(data), changed, 3, LAST / MINUTE, data => new Date(moment(data.validTime)).toISOString());
+    this.feed = new Newest(SOURCE, data => this.take(data), changed, navigator.connection?.saveData ? 9 : 3, LAST / MINUTE, data => new Date(moment(data.validTime)).toISOString());
   }
 
   set on(on) { this.feed.on = on; }
 
+  /** A storm that was there before stays the same object, with where and how it is now, so that its card and its row in the menu go along with it. */
   take({ validTime, features }) {
-    this.time = moment(validTime);
-    this.all = features.map(read).filter(Boolean).sort((a, b) => a.severe - b.severe || a.tornado - b.tornado);
+    const time = moment(validTime), before = new Map(this.all.map(storm => [storm.id, storm]));
+    const all = features.map(read).filter(Boolean).sort((a, b) => a.severe - b.severe || a.tornado - b.tornado);
+    this.all = all.map(storm => { const same = before.get(storm.id) ?? {}; before.delete(storm.id); return Object.assign(same, storm); });
+    this.time = time; // last, because old storms must not get a new time when the file is not as it should be
   }
 
   /** Drop them all once they are old. Returns whether there were any. */
@@ -131,26 +134,32 @@ export class Storms {
     }
   }
 
-  /** The storm at a screen position: { item, away }, or null. Those within reach pixels of their middle count while they are dots. The most dangerous goes first. */
+  /** The storm at a screen position: { item, away, within }, or null. Those within reach pixels of their middle count while they are small. within: in the outline of a larger one. The most dangerous goes first. */
   at([x, y], view, reach) {
     if (!this.visible()) return null;
     for (const storm of this.drawn.toReversed()) {
       const at = view.project(storm.lon, storm.lat), away = Math.hypot(at.x - x, at.y - y), size = storm.radius * view.scale;
-      if (size < reach ? away < reach : away <= size && inside(x, y, [shape(storm, view)])) return { item: storm, away };
+      const within = size >= reach;
+      if (within ? away <= size && inside(x, y, [shape(storm, view)]) : away < reach) return { item: storm, away, within };
     }
     return null;
+  }
+
+  /** Its middle and some places on its edge, to ask for the warnings that it is in: a line of storms can be over 100 km long. */
+  places({ lon, lat, ring }) {
+    const step = Math.ceil(ring.length / 24);
+    return [{ lon, lat }, ...ring.filter((_, i) => i % step === 0).map(([lon, lat]) => ({ lon, lat }))];
   }
 
   /** For the line under the pointer. */
   read(storm) { return `Storm: ${storm.severe}% severe${storm.tornado >= TORNADO ? `, tornado ${storm.tornado}%` : ''}`; }
 
   /** For the card: a storm as it is now, or null when it is over. It is the same one for as long as it keeps its number. */
-  about({ id }) {
-    const s = this.visible() && this.all.find(storm => storm.id === id);
-    if (!s) return null;
+  about(s) {
+    if (!this.visible() || !this.all.includes(s)) return null;
     const town = this.town(s);
     return {
-      title: town ? `Storm near ${town}` : 'Storm',
+      title: town ? `Storm near ${town.lines[0]}` : 'Storm',
       lines: [
         `${s.severe}% chance of severe weather within the hour`,
         `Hail ${s.hail}%, damaging wind ${s.wind}%, tornado ${s.tornado}%`,
@@ -168,7 +177,7 @@ export class Storms {
     if (!this.visible()) return [];
     const named = this.all.filter(({ severe }) => severe >= LISTED).toReversed().map(storm => ({ storm, town: this.town(storm) }));
     return named.filter(({ town }, i) => !town || named.findIndex(other => other.town === town) === i).slice(0, MOST)
-      .map(({ storm, town }) => ({ storm, name: town ? `Near ${town}` : town === null ? 'Far from any city' : 'Storm', detail: `${storm.severe}%` }));
+      .map(({ storm, town }) => ({ storm, name: town ? `Near ${town.lines[0]}` : town === null ? 'Far from any city' : 'Storm', detail: `${storm.severe}%` }));
   }
 
   get note() {
@@ -182,8 +191,9 @@ export class Storms {
 const shape = ({ ring }, view) => ring.map(([lon, lat]) => { const { x, y } = view.project(lon, lat); return [x, y]; });
 
 /** One storm of the file, or null if it is not as it should be. */
-function read({ geometry, models, properties: p }) {
-  const ring = geometry?.type === 'Polygon' && geometry.coordinates[0].map(([lon, lat]) => [lon * RAD, lat * RAD]);
+function read({ geometry, models, properties }) {
+  const p = properties ?? {};
+  const ring = geometry?.type === 'Polygon' && geometry.coordinates?.[0]?.map(([lon, lat]) => [lon * RAD, lat * RAD]);
   const [severe, hail, wind, tornado] = ['probsevere', 'probhail', 'probwind', 'probtor'].map(model => Math.round(models?.[model]?.PROB));
   if (!ring || ring.length < 4 || ![...ring.flat(), severe, hail, wind, tornado].every(Number.isFinite)) return null;
   const middle = k => (Math.min(...ring.map(at => at[k])) + Math.max(...ring.map(at => at[k]))) / 2, lon = middle(0), lat = middle(1);

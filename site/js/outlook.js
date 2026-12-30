@@ -23,8 +23,9 @@ const RISKS = [ // the names of the Storm Prediction Center and, a little lighte
 const HAZARDS = { // each with what it means that it has an intensity level, and how many of those there are
   tornado: ['tornado', 'Tornadoes could be strong', 3], wind: ['damaging wind', 'Wind could be very strong', 3], hail: ['large hail', 'Hail could be very large', 2], any: ['severe weather', 'It could be very severe', 2],
 };
-const WHY = { 'too uncertain': 'too uncertain to say', 'too low': 'severe storms unlikely' };
+const WHY = { 'too uncertain': 'too uncertain to say', 'too low': 'severe storms unlikely', none: 'no area marked' };
 const AHEAD = 12 * 3600000; // how long a file may be used
+const DAYS = 8;    // today and the next seven. In the morning the file has one more, before today is over
 const LONG = .5;   // degrees: a longer line is cut into pieces, so that it follows the Earth as the veil does
 const FINE = 2048; // pixels across the veil
 const ink = ([r, g, b]) => `rgb(${[r, g, b].map(part => Math.round(part * 255))})`;
@@ -64,26 +65,27 @@ export class Outlook {
 
   set on(on) {
     this.group.visible = this.feed.on = on;
-    this.picked = null;
+    this.picked = this.led = null;
     this.draw();
   }
 
-  /** The file is described in tools/update_outlook.py. */
+  /** The file is described in tools/update_outlook.py. start is when a day begins, while from is later once today's outlook was issued again, and in the night already on the next date. */
   take({ updated, days }) {
     const read = ({ rings, ...area }) => ({ ...area, rings: rings.map(pairs) });
     this.good = Date.parse(updated) + AHEAD;
     this.all = days.map(day => ({
-      ...day, from: day.from * 1000, until: day.until * 1000, issued: day.issued * 1000, areas: day.areas.map(read),
+      ...day, from: day.from * 1000, until: day.until * 1000, start: (day.until - 86400) * 1000, issued: day.issued * 1000, areas: day.areas.map(read),
       chances: Object.entries(day.chances).map(([hazard, parts]) => ({ hazard, parts: parts.map(read) })),
     }));
     this.draw();
   }
 
-  current() { return this.group.visible ? this.all.filter(({ until }) => until > Date.now() && this.good > Date.now()) : []; }
+  current() { return this.group.visible ? this.all.filter(({ until }) => until > Date.now() && this.good > Date.now()).slice(0, DAYS) : []; }
 
   /** Drop the days that are over. Returns whether there were any. */
   expire() {
-    if (this.current().length === this.days.length) return false;
+    const now = this.current();
+    if (now.length === this.days.length && now[0]?.until === this.days[0]?.until) return false;
     this.draw();
     return true;
   }
@@ -97,12 +99,12 @@ export class Outlook {
     this.changed();
   }
 
-  /** Go to the day that a time of the forecast is in, when that is another time than before. */
+  /** Go to the day that a time of the forecast is in, when that is another day than before. So one that was picked by hand stays while the time goes on. */
   follow(time) {
-    if (time === this.led) return;
-    this.led = time;
     const day = this.days.find(({ until }) => time < until);
-    if (day && day !== this.day) this.pick(day.until);
+    if (!day || day.until === this.led) return;
+    this.led = day.until;
+    if (day !== this.day) this.pick(day.until);
   }
 
   draw() {
@@ -130,6 +132,7 @@ export class Outlook {
         pen.closePath();
       }
       pen.globalCompositeOperation = 'destination-out'; // or the veils would add up
+      pen.fillStyle = '#000';
       pen.fill('evenodd');
       pen.globalCompositeOperation = 'lighter';
       pen.fillStyle = `rgb(${RISKS[risk].color.map(part => Math.round(part * 255)).join(' ')} / ${RISKS[risk].veil})`;
@@ -174,7 +177,7 @@ export class Outlook {
 
   line(place) {
     const said = this.read(place);
-    return said && `Storm outlook for ${date.format(this.day.from).replace(',', '')}: ${said[0].toLowerCase()}${said.slice(1)}`;
+    return said && `Storm outlook for ${date.format(this.day.start).replace(',', '')}: ${said[0].toLowerCase()}${said.slice(1)}`;
   }
 
   /** The card about a place, or null. name: how to call the place. */
@@ -214,8 +217,8 @@ export class Outlook {
     const { days, day } = this, was = this.layout;
     $('outlook').hidden = !day;
     if (day) {
-      $('outlook-words').textContent = `Outlook, ${date.format(day.from).replace(',', '')}: ${this.worst(day)}`;
-      choose($('outlook-row'), days.map(({ from, until }) => ({ id: `${until}`, name: from <= Date.now() ? 'Now' : weekday.format(from) })), `${day.until}`, until => this.pick(+until));
+      $('outlook-words').textContent = `Outlook, ${date.format(day.start).replace(',', '')}: ${this.worst(day)}`;
+      choose($('outlook-row'), days.map(({ start, until }) => ({ id: `${until}`, name: start <= Date.now() ? 'Now' : weekday.format(start) })), `${day.until}`, until => this.pick(+until));
     }
     this.layout = day ? `${days.length} ${$('outlook-words').textContent}` : '';
     if (this.layout !== was) this.moved();

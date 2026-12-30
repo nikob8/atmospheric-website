@@ -199,6 +199,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--ink); outline-offs
 #card-close { position: absolute; top: 2px; right: 2px; background: none; }
 
 #levels, #outlook { max-width: var(--room); }
+#outlook-row { flex-wrap: wrap; }
 #outlook p { margin: 0 0 2px; text-shadow: var(--halo); }
 #levels-row, #models-row, #outlook-row { display: flex; align-items: center; margin: -4px 0; }
 #levels-row > span { margin-left: 8px; color: var(--quiet); }

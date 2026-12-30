@@ -11,7 +11,8 @@ file as it is, with its own time on it.
 {updated, days: [{from, until, issued, url, why, areas, chances}]}, from the first day on, times in seconds since 1970.
 Rings are longitude and latitude in 0.01 degree steps, encoded as in the outlines.
 
-why      only if there are no areas: what the forecasters say instead, 'too uncertain' or 'too low'.
+why      only if there are no areas: what the forecasters say instead, 'too uncertain' or 'too low', or 'none' if they say
+         neither of it, from the fourth day on. Nothing for the first three days, when it means no thunderstorms.
 areas    [{risk, percent, rings, names}], from the lowest risk to the highest, each also around the ones after it. risk: 0
          thunderstorms that are hardly ever severe, 1 marginal, 2 slight, 3 enhanced, 4 moderate, 5 high. From the fourth
          day on there are only chances, and percent has them. By the center's own words 15% is as much as a slight risk,
@@ -78,7 +79,7 @@ def outlook(day):
     begin, end, issued = times
     said = {'from': begin, 'until': end, 'issued': issued, 'url': f"{FOLDER}day{day if day <= 3 else '48'}otlk.html"}
     if not areas:
-        said['why'] = next((why for word, why in WHY.items() if word in found[0][0].lower()), '') if found else ''
+        said['why'] = next((why for word, why in WHY.items() if word in found[0][0].lower()), '' if day <= 3 else 'none') if found else ''
     return {**said, 'areas': [{**area, 'rings': rings(around), 'names': names(around, [more for _, more in areas[i + 1:]])} for i, (area, around) in enumerate(areas)], 'chances': chances}
 
 
