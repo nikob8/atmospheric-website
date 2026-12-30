@@ -16,7 +16,7 @@ export class Timebar {
     const { forecast } = weather, slider = $('time-slider');
     slider.addEventListener('input', () => forecast.go(+slider.value));
     $('time-play').addEventListener('click', () => forecast.play(!forecast.playing));
-    for (const picker of [$('levels'), $('models')]) {
+    for (const picker of [$('levels'), $('models'), $('outlook')]) {
       let pointed = false; // after a mouse or a finger has picked something, the arrow keys are for the time again
       picker.addEventListener('pointerdown', () => { pointed = true; });
       picker.addEventListener('keydown', () => { pointed = false; });
@@ -78,28 +78,28 @@ export class Timebar {
     $('levels').hidden = !levels;
     if (!levels) return;
     $('levels-title').textContent = levels.title;
-    this.choose($('levels-row'), levels.options, levels.level, id => this.weather.pick(id), levels.unit);
+    choose($('levels-row'), levels.options, levels.level, id => this.weather.pick(id), levels.unit);
   }
 
   /** The models to take the weather from. */
   compare(models) {
     $('models').hidden = !models;
-    if (models) this.choose($('models-row'), models.options, models.picked, id => this.weather.forecast.pick(id));
+    if (models) choose($('models-row'), models.options, models.picked, id => this.weather.forecast.pick(id));
   }
+}
 
-  /** Fill a picker. Its buttons stay the same ones while the choice does, and new ones take over the keyboard focus. */
-  choose(row, options, picked, pick, unit) {
-    const offered = JSON.stringify([options, unit]), held = row.contains(document.activeElement);
-    if (offered !== row.offered) {
-      row.offered = offered;
-      row.replaceChildren(...options.map(({ id, name, missing = '' }) => {
-        const label = make('label', '', { title: missing }), radio = make('input', '', { type: 'radio', name: row.id, value: id, disabled: !!missing });
-        radio.addEventListener('change', () => pick(id));
-        label.append(radio, make('span', name));
-        return label;
-      }), ...unit ? [make('span', unit)] : []);
-    }
-    for (const radio of row.querySelectorAll('input')) radio.checked = radio.value === picked;
-    if (held && !row.contains(document.activeElement)) row.querySelector(':checked')?.focus();
+/** Fill a picker. Its buttons stay the same ones while the choice does, and new ones take over the keyboard focus. */
+export function choose(row, options, picked, pick, unit) {
+  const offered = JSON.stringify([options, unit]), held = row.contains(document.activeElement);
+  if (offered !== row.offered) {
+    row.offered = offered;
+    row.replaceChildren(...options.map(({ id, name, missing = '' }) => {
+      const label = make('label', '', { title: missing }), radio = make('input', '', { type: 'radio', name: row.id, value: id, disabled: !!missing });
+      radio.addEventListener('change', () => pick(id));
+      label.append(radio, make('span', name));
+      return label;
+    }), ...unit ? [make('span', unit)] : []);
   }
+  for (const radio of row.querySelectorAll('input')) radio.checked = radio.value === picked;
+  if (held && !row.contains(document.activeElement)) row.querySelector(':checked')?.focus();
 }

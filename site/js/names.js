@@ -76,6 +76,19 @@ export class Names {
     }
   }
 
+  /** The name of the closest city to a place, up to about 160 km away, or null. Not those that show only from close by, whose file comes later. Undefined while the first file is not here. */
+  town({ lon, lat }) {
+    const file = this.files.find(({ list }) => list === 'cities'), [x, y, z] = toVector(lon, lat);
+    if (file.state === 'idle' && performance.now() > file.retry) this.load(file);
+    if (file.state !== 'ready') return undefined;
+    let best = null, most = Math.cos(.025);
+    for (const { up, from, lines } of this.lists.cities) {
+      const near = up[0] * x + up[1] * y + up[2] * z;
+      if (from < 7 && near > most) { best = lines[0]; most = near; }
+    }
+    return best;
+  }
+
   /** 0 while the whole globe shows, so that it stays clean, rising to 1 as you zoom in. */
   strength(view) { return Math.min(1, Math.max(0, (view.zoom - 1.3) / .4)); }
 
