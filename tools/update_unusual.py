@@ -80,6 +80,7 @@ QUAKES = 'https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlis
 ALERTS = {'orange': 40, 'red': 5}  # how many of them there are in a year, about
 SHAPE = 1  # version of what it keeps of the days that are over, which cannot all be had again
 VERSION = 4  # of the work file. Another one is not used
+RULES = 2  # for what counts in the news, and what is kept of it. With another number the days that are over are read again
 DAYS = 6  # to look at, today included
 HOURS = 0, 6, 12, 18
 SHOWN, ALONE = 20, 10  # how many events at most that were found here, and of the news alone
@@ -113,6 +114,8 @@ ONE = {'fire', 'smoke', 'air'}, {'volcano', 'smoke', 'dust', 'air'}, {'dust', 'w
 SORTS = {'smoke': 'air', 'dust': 'air', 'volcano': 'fire'}  # what is the same but for its cause
 # What a model can hardly miss, so headlines alone are not enough for it, and within how many km of the stories it has to be.
 CHECKED = {'snow': 150, 'heat': 150, 'cold': 150}
+SURE = 12  # sites from which on snow counts even if the model has none. One publisher can have the same article in eight papers
+WAIT = 3  # how often to try to get the weather of a day that is over before its news is read without
 HOT = 27  # degrees, from which on it is called heat and not warmth
 FLAKES = 5  # mm of water in a day, about 5 cm of snow, that somewhere there has to get before it is called heavy
 FELL, SNOWY = 'APCP:surface', 'CSNOW:surface'
@@ -299,18 +302,30 @@ def possible(days, weather):
     return {kind: base64.b64encode(zlib.compress(np.packbits(field).tobytes())).decode() for kind, field in fields.items()}
 
 
-def kind_of(group, seen):
-    """What to call what some stories are about: the first of their kinds that the weather there is like. None if it is nothing then.
-    group: from summary(). seen: from possible(), or empty if there is nothing to compare with yet."""
+def there(what, spots, seen, far):
+    """Whether a field from possible() has something within so many km of some places."""
     cells = np.stack(np.meshgrid(np.arange(360), 90 - np.arange(181)), -1).reshape(-1, 2)
-    away = np.min([news.apart(spot, cells) for spot in group['spots']], 0)
-    there = lambda what, far: np.unpackbits(np.frombuffer(zlib.decompress(base64.b64decode(seen[what])), np.uint8))[:len(cells)][away < far].any()
-    for kind in group['kinds']:
-        if kind not in CHECKED or kind not in seen:
-            return kind
-        if there(kind, CHECKED[kind]):
-            return 'warmth' if kind == 'heat' and not there('hot', CHECKED[kind]) else kind
-    return 'storm' if 'snow' in group['kinds'] else None  # so it is not snow, but something is going on
+    field = np.unpackbits(np.frombuffer(zlib.decompress(base64.b64decode(seen[what])), np.uint8))[:len(cells)]
+    return field[np.min([news.apart(spot, cells) for spot in spots], 0) < far].any()
+
+
+def true(stories, seen):
+    """Those of some stories near each other that count, and as what, after a look at what the weather there was like. Snow, heat and cold that
+    the model does not have do not count, only what else a story is about. Something is going on, though, where the snow did something, or where very
+    many sites have it, because models miss some of it in the mountains. That is a storm
+    then, with the mark instead.
+    seen: from possible(), or empty if there is nothing to compare with yet."""
+    spots = {tuple(story['place']) for story in stories}
+    missing = {kind for kind in CHECKED if kind in seen and any(kind in story['kinds'] for story in stories) and not there(kind, spots, seen, CHECKED[kind])}
+    many = len({story['site'] for story in stories if 'snow' in story['kinds']}) >= SURE
+    found = []
+    for story in stories:
+        kinds = [kind for kind in story['kinds'] if kind not in missing]
+        if kinds:
+            found.append(story | {'kinds': kinds})
+        elif 'snow' in story['kinds'] and (many or story.get('did')):
+            found.append(story | {'kinds': ['storm'], 'instead': True})
+    return found
 
 
 def forecast(run, folder, now, work):
@@ -556,10 +571,10 @@ def together(events):
     return chosen
 
 
-def headlines(stories):
-    """The three to show: in English if there are any, each different from the others, and the latest first."""
+def headlines(stories, kind=None):
+    """The three to show: in English if there are any, each different from the others, those about a kind before the rest, and the latest first."""
     chosen, seen, sites = [], set(), set()
-    for story in sorted(sorted(stories, key=lambda s: s['at'], reverse=True), key=lambda s: not s['english']):
+    for story in sorted(sorted(stories, key=lambda s: s['at'], reverse=True), key=lambda s: (not s['english'], kind not in s['kinds'])):
         if news.same(story['title']) not in seen and story['site'] not in sites and len(chosen) < 3:
             seen.add(news.same(story['title']))
             sites.add(story['site'])
@@ -573,26 +588,36 @@ def did(stories):
     return [effect for effect in sorted(count, key=count.get, reverse=True) if count[effect] >= max(2, len(stories) / 4)]
 
 
-def summary(group):
-    """What to keep of the stories that belong together. sites: on how many sites something out of the ordinary is in the title.
-    What kind of event it is comes later, with kind_of()."""
-    east, north = news.middle(group)
-    near = [story for story in group if news.apart(story['place'], [[east, north]])[0] < news.FAR]  # a group can reach further than that
-    effects, odd = did(near), [story for story in near if story['unusual']]
+def summary(group, seen):
+    """What to keep of the stories that belong together, or None if none of them counts. seen: see true().
+    kind: what to call the event, which is what most are about. sites: on how many sites something out of the ordinary is in the title."""
+    middle = news.middle(group)
+    near = true([story for story in group if news.apart(story['place'], [middle])[0] < news.FAR], seen)  # a group can reach further than that
+    if not near:
+        return None
+    east, north = news.middle(near)
+    kinds, effects, odd, spots = news.common(near), did(near), [story for story in near if story['unusual']], sorted({tuple(story['place']) for story in near})
+    plain = [story for story in near if 'instead' not in story]
+    if plain and kinds[0] == 'storm':  # which the snow alone does not make of a flood that is in as many headlines
+        first = news.common(plain)[0]
+        if sum(first in story['kinds'] for story in plain) >= len(near) - len(plain):
+            kinds = [first, *(kind for kind in kinds if kind != first)]
     return {
-        'kinds': news.common(near), 'did': effects,
+        'kind': 'warmth' if kinds[0] == 'heat' and 'hot' in seen and not there('hot', spots, seen, CHECKED['heat']) else kinds[0], 'kinds': kinds, 'did': effects,
         'led': bool(effects) and sum(effects[0] in story.get('did', ()) for story in near) >= len(near) / 2,  # that is what it is mostly about
         'at': [east, north], 'where': next((story['where'] for story in near if story['place'] == [east, north] and story['where']), None) or normals.where(round(90 - north), round(east) % 360),
-        'spots': [list(spot) for spot in sorted({tuple(story['place']) for story in near})[:20]],
-        'from': min(story['at'] for story in group), 'until': max(story['at'] for story in group),
-        'news': headlines(near), 'reports': news.spread(near), 'sites': news.spread(odd) if odd else 0,
+        'spots': [list(spot) for spot in spots[:20]], 'from': min(story['at'] for story in near), 'until': max(story['at'] for story in near),
+        'news': headlines(near, kinds[0]), 'reports': news.spread(near), 'sites': news.spread(odd) if odd else 0,
     }
 
 
-def news_of(day):
-    """The groups of stories of a day that is over."""
-    groups = [summary(group) for group in news.groups(news.of_day(day))]
-    return [group | {'rank': 1 / group['reports']} for group in groups if group['reports'] >= min(3, news.FEW.get(group['kinds'][0], 3))]
+def news_of(day, there):
+    """The groups of stories of a day that is over. there: what is kept of that day, which has the weather already, unless that cannot be had."""
+    if 'possible' not in there and there.get('forecast', 0) < WAIT:
+        raise ValueError('the weather of that day comes first')
+    seen = there.get('possible') or possible([], [])  # which is no snow, heat or cold anywhere
+    groups = filter(None, (summary(group, seen) for group in news.groups(news.of_day(day))))
+    return [group | {'rank': 1 / group['reports']} for group in groups if group['reports'] >= min(3, news.FEW.get(group['kind'], 3))]
 
 
 def identify(events, before):
@@ -638,7 +663,7 @@ def within(event):
 def known_on(there):
     """The events of a day that is over, as far as they have been found, for the forecasters' words about them. there: what is kept of that day."""
     lists = {source: events for source, events in there.items() if source in ('forecast', 'news') and isinstance(events, list)}
-    return lists.get('forecast', []) + [group | {'kind': group['kinds'][0]} for group in lists.get('news', []) if group['kinds']]
+    return lists.get('forecast', []) + lists.get('news', [])
 
 
 def spoken(work):
@@ -665,9 +690,9 @@ def join(events, stories, now, seen, written):
         if event['rank'] <= COMMON * (1 + reports + event['offices']):  # what is in the news, or what forecasters call rare, is worth more
             whole.append(event | {'news': headlines(near), 'reports': reports, 'did': did(near)})
     whole.sort(key=lambda event: event['rank'] / (1 + event['reports'] + event['offices']))
-    alone = [summary(group) for group in news.groups(left)]
-    alone = [group | {'kind': kind_of(group, seen), 'until': iso(moment(group['until']) + news.FRESH)} for group in alone if now - moment(group['until']) < news.FRESH]
-    alone = [quoted(group, written) for group in sorted((group for group in alone if group['kind'] and enough(group)), key=weight, reverse=True)[:ALONE]]
+    alone = filter(None, (summary(group, seen) for group in news.groups(left)))
+    alone = [group | {'until': iso(moment(group['until']) + news.FRESH)} for group in alone if now - moment(group['until']) < news.FRESH]
+    alone = [quoted(group, written) for group in sorted(filter(enough, alone), key=weight, reverse=True)[:ALONE]]
     whole = whole[:SHOWN] + alone
     return whole + placed(discussions.alone(written, whole, now)[:TOLD_OF])
 
@@ -692,13 +717,10 @@ def bygone(work, now, current):
     groups, whole = [], []
     for there in work['past'].values():
         if isinstance(there.get('news'), list):
-            for group in there['news']:
-                kind = kind_of(group, there.get('possible', {}))
-                if kind:
-                    groups.append(group | {'kind': kind})
+            groups += there['news']
     for event in events:
         start, end, about = event['from'], iso(moment(event['until']) + dt.timedelta(days=1)), TOLD[event['kind']]
-        near = [group for group in groups if about & {group['kind'], *group['kinds'][:1]} and group['until'] >= start and group['from'] <= end and past.near(group, event, within(event))]
+        near = [group for group in groups if about & {group['kind'], group['kinds'][0]} and group['until'] >= start and group['from'] <= end and past.near(group, event, within(event))]
         reports = max((group['reports'] for group in near), default=0)
         if event['rank'] <= COMMON * (1 + reports):
             groups = [group for group in groups if not any(group is one for one in near)]
@@ -767,8 +789,8 @@ def main(folder):
     if work.get('version') != VERSION:
         work = {'version': VERSION, 'found': {}, 'basis': {}, 'done': {}, 'volcanoes': [], 'ended': {}, 'quakes': {}, 'stories': [], 'news': {}, 'past': work.get('past', {}) if work.get('shape') == SHAPE else {}, 'shape': SHAPE}
 
-    if work.get('outlets') != outlets.EDITION:  # another list of news sites, so the days that are over have to be read again
-        work['outlets'] = outlets.EDITION
+    if work.get('outlets') != f'{outlets.EDITION}-{RULES}':  # another list of news sites, or other rules, so the days that are over have to be read again
+        work['outlets'] = f'{outlets.EDITION}-{RULES}'
         for there in work['past'].values():
             there.pop('news', None)
     # The work file comes from the public site, so what is in it has to pass again each time.
@@ -849,7 +871,7 @@ def main(folder):
     fires_of = fires_of_week(work['volcanoes'])
     past.fill(work['past'], now, {  # what the first two need is there before the day is over
         'forecast': (0, lambda day: likely(weather_of(day, work['past'][str(day)]))), 'air': (0, lambda day: likely(air_of(day))),
-        'fires': (6, lambda day: likely(fires_of(day))), 'news': (1, lambda day: news_of(day)), 'said': (1, lambda day: discussions.of_day(day, known_on(work['past'][str(day)]))),
+        'fires': (6, lambda day: likely(fires_of(day))), 'news': (1, lambda day: news_of(day, work['past'][str(day)])), 'said': (1, lambda day: discussions.of_day(day, known_on(work['past'][str(day)]))),
     }, began + ENOUGH, lambda: write('unusual-work.json', work))
     events = save()
     print(f"{len(events)} events, {len(work['stories'])} stories, {len(work['news'].get('missed', []))} lists still to read, from {work['basis']}")

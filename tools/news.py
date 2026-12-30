@@ -75,7 +75,7 @@ HARM = (
 # Titles about something else, or about another time.
 OTHER = (
     r"review|recap|look back|year in|of the year|of 2\d{3}|ago|anniversary|remember\w*|nostradamus|vanga|horoscope|film|movie|album|season tickets|match|cricket|football|nfl|nba|stocks?|shares|markets?|price|prices|recipes?|poll|election|trump|top \d+|"
-    r"ice (?:agents?|raids?|detention|custody|deaths?)|museum|book|insurance|study|(?<!baffle )(?<!baffles )(?<!puzzle )(?<!puzzles )scientists|researchers|report (?:finds|says)|(?:hottest|warmest|coldest|wettest|driest) years?|klimabilanz|rekordsommer|lawsuits?|sues|sued|before (?:the )?(?:deadly|fatal)|retrospectiva|resumen del año|balance|rückblick|bilan|rétrospective|estudio|estudo|étude|studie|studio"
+    r"ice (?:agents?|raids?|detention|custody|deaths?)|museum|book|insurance|study|(?<!baffle )(?<!baffles )(?<!puzzle )(?<!puzzles )scientists|researchers|report (?:finds|says)|(?:hottest|warmest|coldest|wettest|driest) years?|klimabilanz|rekordsommer|lawsuits?|sues|sued|before (?:the )?(?:deadly|fatal)|years? later(?! (?:today|tonight|this|next|on)\b)|(?:today|this day|this week) in (?:\w+ )?history|(?:has|have|had|long|a|look at the) history of|how rare is|shelter programs?|retrospectiva|resumen del año|balance|rückblick|chronik\w*|tiergeschichten|einst\b.{0,40}geschichte|sturmflut von (?:1\d|20)\d\d|unvergessen\w*|bilan|rétrospective|estudio|estudo|étude|studie|studio"
 )
 # Fires, bad air and volcanoes that are over, but still in court. Only for those kinds, and the English words only in English.
 PAST = r"arrest(?:ed|s)?|charged|accused|suspects?|arsonist|trial|judge|lawsuits?|sued|pleads?|sentenced|convicted|jailed|years? after"
@@ -87,7 +87,7 @@ MIGHT = re.compile(
 )
 # Where the weather is only a way to say something else, and where it is only what goes on at the time.
 FIGURE = (
-    r"(?:tributes?|donations?|messages?|memes?|complaints?|calls?|fans|tourists|reactions?|offers?) (?:flood|pour|rain)\w*(?: in)?|flood(?:s|ed|ing)? (?:social media|the (?:market|internet|web|zone))|floodlights?|(?:political|perfect|media|diplomatic|legal) storms?|"
+    r"(?:tributes?|donations?|messages?|memes?|complaints?|calls?|fans|tourists|reactions?|offers?) (?:flood|pour|rain)\w*(?: in)?|flood(?:s|ed|ing)? (?:social media|the (?:market|internet|web|zone))|floodlights?|heat pumps?|(?:extreme|severe|cold|winter|inclement) weather (?:plans?|shelters?|programs?|polic(?:y|ies)|funds?|cent(?:er|re)s?|kits?)|(?:political|perfect|media|diplomatic|legal) storms?|"
     r"weather(?:s|ed|ing)? the storm|storm(?:s|ed|ing)? (?:the|into|out of)|(?:airport|runway|parliament|capitol) storm(?:s|ed|ing)|(?:protesters?|protestors?|activists?|crowds?|fans|mob) storm\w*|storm of (?:criticism|protest\w*|controversy|outrage)|by storm|brainstorm\w*|"
     r"(?:tormentas?|tempestades?|temp[eê]tes?|tempest[ae]) (?:pol[ií]tic\w+|perfect\w+|perfeita|parfaite|perfetta|medi[aá]tic\w+|judicial(?:es)?|politiques?|médiatiques?|politiche)|"
     r"(?:floods?|storms?|deluge|avalanches?|blizzards?|lluvias?|avalanchas?|chuvas?|pluies?|piogge|pioggia|valang[ah]e?|flut|tormentas?|olas?|ondas?) (?:de|di|of|von) (?:cr[ií]tic\w+|critiques|critiche|denuncias|demandas|querellas|memes|lawsuits?|complaints?|calls|messages|donations|tributes|refugees|tourists|protestas|robos|goles|likes)"
@@ -186,17 +186,20 @@ def on_earth(north, east):
         return False
 
 
-def place(places, title, english, site='', flight=False):
+def place(places, title, english, site='', flight=False, airline=False):
     """Where an article is mostly about: latitude, longitude, whether the title names it, and what it is called. Or None. A place in the title counts most, and after
     that the one the text names most often. When that is only a country, and not the one that the site is from, it has to
-    be in the title, because small places are easily taken for another country. Where a flight came from or was going to counts little."""
-    spots, title = {}, plain(title)
+    be in the title, because small places are easily taken for another country. Where a flight came from or was going to counts little.
+    airline: whether Alaska Airlines is in the text, which GDELT takes for the state too."""
+    spots, title = {}, re.sub(r'\balaska[ -]air(?:lines?\b|(?= (?:flights?|jets?|planes?|passengers?)\b))', ' ', plain(title))
     for number, one in enumerate(places.split(';')):
         part = one.split('#')
         if len(part) < 9 or not on_earth(part[5], part[6]) or len(part[1]) > LONGEST:
             continue
         level, (name, *around), country, region = part[0], [plain(one.strip()) for one in part[1].split(',')], part[2], part[3]
         if region == 'USNV' and not english and re.search(r'\bnevad', title):  # which is snow in Spanish
+            continue
+        if airline and region == 'USAK' and level == '2' and not re.search(r'\balas[kc]a', title):
             continue
         home = HOME.get(site.rsplit('.', 1)[-1], country if english else None)
         spot = spots.setdefault(region if level != '1' else country, {'count': 0, 'names': {}, 'called': {}, 'vague': True, 'said': False})
@@ -235,20 +238,20 @@ def stories(data):
             if len(row) < 27:
                 continue
             title = re.search(r'<PAGE_TITLE>(.*?)</PAGE_TITLE>', row[26])
-            one = story(html.unescape(title[1]) if title else '', row[1], row[4], row[7], row[10], not row[25])
+            one = story(html.unescape(title[1]) if title else '', row[1], row[4], row[7], row[10], not row[25], 'alaska airlines' in (row[14] + row[23]).lower())
             if one:
                 found.append(one)
     return found
 
 
-def story(title, when, url, topics, places, english):
+def story(title, when, url, topics, places, english, airline=False):
     url, site = outlets.article(url)
     if not site:
         return None
     title = outlets.clean(title)
     title = re.sub(r'\s+[|–—-]\s+[^|–—-]{2,40}$', '', title)  # the name of the site
     what, did = kinds(title, english, topics) if 20 <= len(title) <= 220 else ([], [])
-    at = what and place(places, title, english, site, 'turbulence' in what)
+    at = what and place(places, title, english, site, 'turbulence' in what, airline)
     if not at:
         return None
     return {'at': f'{when[:4]}-{when[4:6]}-{when[6:8]}T{when[8:10]}:{when[10:12]}:00Z', 'site': site, 'url': url, 'title': title, 'english': english, 'kinds': what, 'did': did, 'unusual': bool(did or STRANGE & set(what) or UNUSUAL.search(title)), 'place': [round(at[1], 2), round(at[0], 2)], 'said': at[2], 'where': at[3]}
