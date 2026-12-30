@@ -41,9 +41,7 @@ export class Feed {
     if (!this.wanted || this.busy || document.hidden || Date.now() - (this.last ?? 0) < this.every / 2) return;
     this.busy = true;
     try {
-      const answer = await fetch(this.url, { cache: 'no-cache', signal: AbortSignal.timeout(30000) });
-      if (!answer.ok) throw new Error(`${this.url}: ${answer.status}`);
-      const data = await answer.json();
+      const data = await this.ask();
       this.last = Date.now();
       this.failed = false;
       const updated = this.made(data), stamp = `${updated} ${data.made} ${Object.keys(data.fields ?? {})} ${data.soundings?.hours ?? ''}`; // a forecast may be made again, with more in it or from newer data
@@ -58,6 +56,15 @@ export class Feed {
     }
     this.busy = false;
     this.changed();
+  }
+
+  /** The data as it is now. Another kind of feed may have more to do for it than to fetch one address. */
+  async ask() { return (await this.fetch(this.url)).json(); }
+
+  async fetch(url) {
+    const answer = await fetch(url, { cache: 'no-cache', signal: AbortSignal.timeout(30000) });
+    if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
+    return answer;
   }
 
   /** Whether the last good answer is new enough to say what is, and is not, happening. */
