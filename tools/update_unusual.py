@@ -80,7 +80,7 @@ QUAKES = 'https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlis
 ALERTS = {'orange': 40, 'red': 5}  # how many of them there are in a year, about
 SHAPE = 1  # version of what it keeps of the days that are over, which cannot all be had again
 VERSION = 4  # of the work file. Another one is not used
-RULES = 2  # for what counts in the news, and what is kept of it. With another number the days that are over are read again
+RULES = 3  # for what counts in the news and where it is. With another number the days that are over are read again
 DAYS = 6  # to look at, today included
 HOURS = 0, 6, 12, 18
 SHOWN, ALONE = 20, 10  # how many events at most that were found here, and of the news alone
@@ -611,12 +611,18 @@ def summary(group, seen):
     }
 
 
+def in_news(there):
+    """The groups of stories of a day that is over, or those from before the rules changed, until it has been read again. there: what is kept of that day."""
+    return next((there[source] for source in ('news', 'before') if isinstance(there.get(source), list)), [])
+
+
 def news_of(day, there):
     """The groups of stories of a day that is over. there: what is kept of that day, which has the weather already, unless that cannot be had."""
     if 'possible' not in there and there.get('forecast', 0) < WAIT:
         raise ValueError('the weather of that day comes first')
     seen = there.get('possible') or possible([], [])  # which is no snow, heat or cold anywhere
     groups = filter(None, (summary(group, seen) for group in news.groups(news.of_day(day))))
+    there.pop('before', None)
     return [group | {'rank': 1 / group['reports']} for group in groups if group['reports'] >= min(3, news.FEW.get(group['kind'], 3))]
 
 
@@ -662,8 +668,7 @@ def within(event):
 
 def known_on(there):
     """The events of a day that is over, as far as they have been found, for the forecasters' words about them. there: what is kept of that day."""
-    lists = {source: events for source, events in there.items() if source in ('forecast', 'news') and isinstance(events, list)}
-    return lists.get('forecast', []) + lists.get('news', [])
+    return (there['forecast'] if isinstance(there.get('forecast'), list) else []) + in_news(there)
 
 
 def spoken(work):
@@ -716,8 +721,7 @@ def bygone(work, now, current):
     events = together([event for event in [*found, *work['quakes'].values()] if moment(event['until']) <= now])
     groups, whole = [], []
     for there in work['past'].values():
-        if isinstance(there.get('news'), list):
-            groups += there['news']
+        groups += in_news(there)
     for event in events:
         start, end, about = event['from'], iso(moment(event['until']) + dt.timedelta(days=1)), TOLD[event['kind']]
         near = [group for group in groups if about & {group['kind'], group['kinds'][0]} and group['until'] >= start and group['from'] <= end and past.near(group, event, within(event))]
@@ -790,13 +794,17 @@ def main(folder):
         work = {'version': VERSION, 'found': {}, 'basis': {}, 'done': {}, 'volcanoes': [], 'ended': {}, 'quakes': {}, 'stories': [], 'news': {}, 'past': work.get('past', {}) if work.get('shape') == SHAPE else {}, 'shape': SHAPE}
 
     if work.get('outlets') != f'{outlets.EDITION}-{RULES}':  # another list of news sites, or other rules, so the days that are over have to be read again
-        work['outlets'] = f'{outlets.EDITION}-{RULES}'
+        same, work['outlets'] = str(work.get('outlets')).startswith(f'{outlets.EDITION}-'), f'{outlets.EDITION}-{RULES}'
         for there in work['past'].values():
+            old = in_news(there)
             there.pop('news', None)
+            there.pop('before', None)
+            if same and old:  # which stay until then, but not if a site may be the reason
+                there['before'] = old
     # The work file comes from the public site, so what is in it has to pass again each time.
     work['stories'] = reliable(work['stories'])
     for there in work['past'].values():
-        for group in there['news'] if isinstance(there.get('news'), list) else ():
+        for group in in_news(there):
             group['news'] = reliable(group['news'])
     checks = outlets.Checks(work.setdefault('checks', {}), now)
 
