@@ -16,7 +16,6 @@ import http.client
 import io
 import re
 import time
-import unicodedata
 import urllib.error
 import urllib.request
 import zipfile
@@ -24,13 +23,16 @@ import zipfile
 import numpy as np
 
 import incidents
+import namesakes
 import outlets
+from namesakes import plain
 from update_weather import UTC
 
 SOURCES = 'https://data.gdeltproject.org/gdeltv2/', 'https://storage.googleapis.com/data.gdeltproject.org/gdeltv2/'  # GDELT will give up the second one
 SORTS = {'english': '', 'translated': '.translation'}  # the lists that there are, with a part of their names
 EVERY = dt.timedelta(minutes=15)
 LONGEST = 200  # letters in the name of a place
+MOST = 1000  # places to read of an article. The most that one had in three weeks is 358
 LARGEST = 100_000_000  # bytes to read of a list, which has up to 40 million
 LINE = 5_000_000  # and of one article in it
 BACK = dt.timedelta(hours=12)  # do not read lists older than this
@@ -160,11 +162,6 @@ def kinds(title, english, topics):
     return found, did if found else []
 
 
-def plain(text):
-    """In small letters and without accents."""
-    return ''.join(c for c in unicodedata.normalize('NFKD', text.lower()) if not unicodedata.combining(c))
-
-
 def called(level, name, country, region):
     """A place of GDELT in words, such as: in Asansol, India. Or None for a country that is not in the list. Some regions are claimed by several, so those go without."""
     near = COUNTRIES.get(country)
@@ -176,7 +173,7 @@ def called(level, name, country, region):
     names = [re.sub(r"(?<= )(?:Of|The|And|De|Del|La|Do|Da|Dos|Des|Du)(?= )", lambda word: word[0].lower(), one.strip(' -')) for one in names]
     if re.match(r'gaza|rafah|khan yunis|khan younis|(?:azad )?kashmir|jammu|srinagar|ladakh|crimea|sevastopol|simferopol', names[0], re.I):
         return f'in {names[0]}'
-    return f"in {', '.join(names)}, {near.removeprefix('the ')}"
+    return f"in {', '.join(names)}, {near.removeprefix('the ')}" if names[0] != near else f'in {near}'
 
 
 def on_earth(north, east):
@@ -191,19 +188,23 @@ def place(places, title, english, site='', flight=False, airline=False):
     that the one the text names most often. When that is only a country, and not the one that the site is from, it has to
     be in the title, because small places are easily taken for another country. Where a flight came from or was going to counts little.
     airline: whether Alaska Airlines is in the text, which GDELT takes for the state too."""
+    written, (title, states), known = title, namesakes.spelled(title, site), []
+    own, briefly = f' {namesakes.words(written)} ', {plain(one[1].split(',')[0]) for one in states}
     spots, title = {}, re.sub(r'\balaska[ -]air(?:lines?\b|(?= (?:flights?|jets?|planes?|passengers?)\b))', ' ', plain(title))
-    for number, one in enumerate(places.split(';')):
+    for one in places.split(';')[:MOST]:
         part = one.split('#')
-        if len(part) < 9 or not on_earth(part[5], part[6]) or len(part[1]) > LONGEST:
-            continue
-        level, (name, *around), country, region = part[0], [plain(one.strip()) for one in part[1].split(',')], part[2], part[3]
+        if len(part) >= 9 and on_earth(part[5], part[6]) and len(part[1]) <= LONGEST:
+            known.append((*part[:4], float(part[5]), float(part[6])))
+    known = namesakes.right(known + states, title, site)
+    for number, (level, full, country, region, *at) in enumerate(known + namesakes.missed(written, known, site)):
+        name, *around = [plain(one.strip()) for one in full.split(',')]
         if region == 'USNV' and not english and re.search(r'\bnevad', title):  # which is snow in Spanish
             continue
         if airline and region == 'USAK' and level == '2' and not re.search(r'\balas[kc]a', title):
             continue
         home = HOME.get(site.rsplit('.', 1)[-1], country if english else None)
-        spot = spots.setdefault(region if level != '1' else country, {'count': 0, 'names': {}, 'called': {}, 'vague': True, 'said': False})
-        named = name in title or re.search(rf"\b(?:{CALLED.get(country, name)})\b", title)
+        spot = spots.setdefault(region if level != '1' else country, {'count': 0, 'names': {}, 'called': {}, 'vague': True, 'said': False, 'best': {}})
+        named = name in title or re.search(rf"\b(?:{CALLED.get(country) or re.escape(name)})\b", title)
         spot['vague'] = spot['vague'] and level == '1' and (country in VAST or country != home and not named)
         said = len(name) > 3 and name in title
         if flight and re.search(rf"\b(?<!diverted )(?<!diverts )(?:to|from|for|para|a|de|desde|nach|von|aus|vers|per|da|di)\s+{re.escape(name)}\b|\b{re.escape(name)}.bound", title):
@@ -214,13 +215,15 @@ def place(places, title, english, site='', flight=False, airline=False):
         weight = count + 8 * said + 4 * (len(around) > 1 and len(around[-2]) > 3 and around[-2] in title) + .5 * (number == 0)  # the second is the state or province
         spot['said'] = spot['said'] or weight > 4
         spot['count'] += weight * (.6 if level == '1' else 1)
-        at = float(part[5]), float(part[6])
+        at = tuple(at)
         spot['names'][at] = spot['names'].get(at, 0) + weight
-        spot['called'][at] = called(level, part[1], country, region)
+        spot['called'][at] = called(level, full, country, region)
+        # A city that the title names comes first, then a state for which it has two letters.
+        spot['best'][at] = 2 if said and level in '34' and f' {namesakes.words(name)} ' in own else said and name in briefly
     if not spots:
         return None
     best, total = max(spots.values(), key=lambda s: s['count']), sum(s['count'] for s in spots.values())
-    at = max(best['names'], key=best['names'].get)
+    at = max(best['names'], key=lambda at: (best['best'][at], best['names'][at]))
     return (*at, best['said'], best['called'][at]) if best['count'] >= .3 * total and not best['vague'] else None
 
 
@@ -238,7 +241,11 @@ def stories(data):
             if len(row) < 27:
                 continue
             title = re.search(r'<PAGE_TITLE>(.*?)</PAGE_TITLE>', row[26])
-            one = story(html.unescape(title[1]) if title else '', row[1], row[4], row[7], row[10], not row[25], 'alaska airlines' in (row[14] + row[23]).lower())
+            try:
+                one = story(html.unescape(title[1]) if title else '', row[1], row[4], row[7], row[10], not row[25], 'alaska airlines' in (row[14] + row[23]).lower())
+            except Exception as error:  # an odd one must not cost all the others
+                print(f'news: {row[4][:200]!r}: {error!r}')
+                continue
             if one:
                 found.append(one)
     return found
@@ -373,7 +380,8 @@ def middle(some):
     count = {}
     for one in some:
         spot = tuple(one['place'])
-        count[spot] = count.get(spot, 0) + (4 if one.get('said') else 1)
+        weight, number = count.get(spot, (0, 0))
+        count[spot] = weight + (3 if one.get('said') else 1), number + 1
     return max(count, key=count.get)
 
 

@@ -287,13 +287,14 @@ They work anywhere on the page, and the menu has a list of them, `#keys` in `sit
 - `tools/update_aviation.py`: works out turbulence and icing from GFS
 - `tools/update_unusual.py`: looks for unusual weather, fires, bad air and earthquakes. `tools/unusual.py` has the rules for what is extreme, `tools/normals.py` reads what is normal,
   `tools/news.py` finds the headlines, with the words of `tools/incidents.py` for what the weather did and for gas leaks, turbulence and animals, and `tools/past.py` keeps what was unusual on each day of the last three weeks.
-  `tools/outlets.txt` has the news sites that count as reliable, and `tools/outlets.py` checks the links to them.
+  `tools/outlets.txt` has the news sites that count as reliable, and `tools/outlets.py` checks the links to them. `tools/namesakes.py` tells places with the same name apart, with the list in `tools/namesakes.txt`.
   `tools/discussions.py` finds what forecasters write, with the words of `tools/tongues.py`, the names of `tools/regions.py`, and `tools/abroad.py` for countries other than the US. `tools/flights.py` has the airport delays
 - `tools/timer.gs`: the outside timer that starts all of these every 30 minutes, described above
 - `tools/build_normals.py`: rebuilds `tools/normals/`, which says what is normal, once a year. `tools/build_air_normals.py` does so for fires and the air
 - `tools/build_night_lights.py`: rebuilds the night lights from the map of a year
 - `tools/build_outlines.py`: rebuilds the outlines, and the names of countries, US states and counties, from Natural Earth
 - `tools/build_cities.py`: rebuilds the names of cities, after that. `tools/city_lists.json` says which places to leave out, or to show although a larger city is close
+- `tools/build_namesakes.py`: rebuilds `tools/namesakes.txt`, the cities and regions by which places in the news are told apart
 
 ## Adding a layer
 
@@ -377,6 +378,9 @@ pressure, and `beyond()` in `tools/unusual.py` has the limits for each. Where mo
   Headlines go with the event near the place that the article is about. Where at least four sites have one and there is no such event, they make a circle of their own. For a fire, bad air or a volcano that does harm but is not called unusual, that takes five sites.
   That is only called heavy snow, heat or cold if GFS has it there too, from yesterday to tomorrow: at least about 5 cm of snow in a day within 150 km, or a day that comes at least half way from normal to the record. Otherwise headlines that are only about that do not count, and one that is about something else too counts only for that.
   But if a headline says that the snow cut the power, stopped the traffic or caused an accident, or if at least twelve sites have it, it counts as a storm, because models miss some of the snow in the mountains.
+- **Where a story is** also comes from GDELT, which often takes a village for a city with the same name. So `tools/namesakes.py` compares its places with `tools/namesakes.txt`, which has 33,000 cities and the regions of nearly all countries. A place that is not in there is taken for the city or region of that name in the
+  same country, unless other places in the article are closer to the village. One abroad is taken for that of the same name in the country of the newspaper, if that is not much smaller, the title names no other state or country and the article nothing else in that other country. A city that only the text names, once or twice, and that nothing else speaks for is left out, because it is mostly a street.
+  GDELT does not know some cities at all. So if the title names a city with over 50,000 people in the country of the newspaper, and no place that GDELT has, it is there, except in the US, where GDELT has them all. That leaves out names that are a part of a longer one, as in Porto Rico, and those that are mostly another word, such as Natal, which is Christmas. In Brazil the titles have two letters for a state, which count as its name. A small place can still be taken for a larger one of the same name, but in three weeks of news that was rare.
 - **Gas leaks and explosions, sinkholes, planes in turbulence and animals** that do something strange count by themselves, without any weather, and only from the news: from three sites on, and for animals from two. The place is what the articles name, which for a plane can be where it started, was going to or had to land. So a few stories of the same kind from another continent are taken for misplaced ones and left out, and of several planes in turbulence on one day only the one with the most stories stays.
   Mines of war, drones, sabotage and the like are left out, as what people did, and so are fish that died of pollution.
 - **The words** for all of this are in `tools/news.py` and `tools/incidents.py`. Such lists of words make mistakes: a headline can be about something else, or in the wrong place. GDELT said in December 2026 that one of its two addresses will no longer be kept up,
