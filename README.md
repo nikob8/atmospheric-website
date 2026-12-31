@@ -397,7 +397,7 @@ pressure, and `beyond()` in `tools/unusual.py` has the limits for each. Where mo
   the last seven days only, and the runs of GEOS-CF are kept for about two weeks, so what is missing for longer than that stays missing.
   At most 70 of these events are on the globe, 40 that were found here and 30 of the news alone, and the long flight delays come on top of that. When there are more, the least unusual ones are left out, and of the news those with the fewest sites compared with what their kind needs, but never an earthquake with an alert.
 - **When something fails**, what was known from the forecasts, the fires or the news stays for as long as it is true. The menu shows when the forecasts or the fires were last looked at. After a day without one of them, or without one of the two lists of unsafe sites, the
-  job fails, so that GitHub sends an e-mail, but the site is still published.
+  job fails, so that GitHub sends an e-mail, but the site is still published. When GitHub cannot find the new files right after the upload, which happens now and then, the job waits 45 seconds and publishes once more.
 
 Tried on 143 old forecasts from January 2025 to December 2026, corrected with only the forecasts of the other of the two years, and with that year left out of the records. An event is right if ERA5
 then had weather beyond the record there too, within a day:

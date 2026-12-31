@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 57
     environment:
       name: github-pages
-      url: ${{ steps.publish.outputs.page_url }}
+      url: ${{ steps.publish.outputs.page_url || steps.again.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/configure-pages@v5
@@ -193,3 +193,12 @@ jobs:
       - uses: actions/deploy-pages@v4
         if: ${{ !cancelled() }}
         id: publish
+        continue-on-error: true
+      # GitHub sometimes cannot find the files right after they were uploaded, so wait a moment and try once more.
+      - name: Wait a moment if that failed
+        if: ${{ !cancelled() && steps.publish.outcome == 'failure' }}
+        run: sleep 45
+      - name: Publish once more if that failed
+        uses: actions/deploy-pages@v4
+        if: ${{ !cancelled() && steps.publish.outcome == 'failure' }}
+        id: again
