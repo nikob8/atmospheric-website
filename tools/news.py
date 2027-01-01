@@ -382,6 +382,8 @@ def middle(some):
         spot = tuple(one['place'])
         weight, number = count.get(spot, (0, 0))
         count[spot] = weight + (3 if one.get('said') else 1), number + 1
+    if namesakes.ISLE in count and namesakes.AT_SEA in count:  # those that only say Hawaii are about the same island, and not about the sea
+        count[namesakes.ISLE] = tuple(map(sum, zip(count[namesakes.ISLE], count.pop(namesakes.AT_SEA))))
     return max(count, key=count.get)
 
 

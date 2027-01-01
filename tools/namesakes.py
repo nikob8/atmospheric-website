@@ -44,6 +44,7 @@ LOCAL = dict(pair.split(':') for pair in (
 ).split(';'))
 # In the title: the largest island of Hawaii, and not the kinds of weather that are named after a part of it.
 ISLAND = re.compile(' (?:big island|hawaii county|county of hawaii|kilauea|kona(?! (?:low|storm|wind)s?)) ')
+ISLE, AT_SEA = (-155.5, 19.6), (-157.53, 21.11)  # where that is, and where GDELT has the middle of the state
 
 SHORT = dict(pair.split(':') for pair in (
     'AC:Acre;AL:Alagoas;AM:Amazonas;AP:Amapá;BA:Bahia;CE:Ceará;DF:Distrito Federal;ES:Espírito Santo;GO:Goiás;MA:Maranhão;MG:Minas Gerais;MS:Mato Grosso do Sul;MT:Mato Grosso;PA:Pará;PB:Paraíba;'
@@ -109,8 +110,8 @@ def right(places, title, site):
     Without the cities that only the text names, hardly ever, and that nothing else speaks for. Those are mostly streets and parts of a city."""
     cities, regions, called, _ = known()
     title, home = f' {words(title)} ', homes().get(site)
-    if ISLAND.search(title):  # GDELT has the state in the middle, which is at sea
-        places = [(*one[:4], 19.6, -155.5) if one[3] == 'USHI' and (one[0] == '2' or words(one[1]).startswith('hawaiian islands')) else one for one in places]
+    if ISLAND.search(title):
+        places = [(*one[:4], *ISLE[::-1]) if one[3] == 'USHI' and (one[0] == '2' or words(one[1]).startswith('hawaiian islands')) else one for one in places]
     if ' piau ' not in title:  # what GDELT has for Piauí
         places = [(one[0], 'Piauí' + one[1][4:], *one[2:]) if one[2] == 'BR' and one[1].startswith('Piau,') else one for one in places]
     often = collections.Counter(places)
